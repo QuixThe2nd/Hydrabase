@@ -9,10 +9,11 @@ WORKDIR /app
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	--mount=type=cache,target=/var/lib/apt,sharing=locked \
 	apt-get update \
-	&& apt-get install -y --no-install-recommends g++ cmake make python3 git \
+	&& apt-get install -y --no-install-recommends ca-certificates g++ cmake make python3 git \
 	&& rm -rf /var/lib/apt/lists/*
 
-COPY package.json bun.lock patches ./
+COPY package.json bun.lock ./
+COPY patches ./patches
 RUN --mount=type=cache,target=/root/.bun/install/cache \
 	bun install --frozen-lockfile
 
