@@ -11,7 +11,7 @@ import { MessageEnvelopeSchema, RequestSchema } from '../types/hydrabase-schemas
 import { Trace } from '../utils/trace'
 import { Account, generatePrivateKey } from './crypto/Account'
 import { Signature } from './crypto/Signature'
-import { startDatabase } from './db'
+import { type Repositories, startDatabase } from './db'
 import MetadataManager from './metadata'
 import ITunes from './metadata/plugins/iTunes'
 import { authenticatedPeers } from './networking/authenticatedPeers'
@@ -314,7 +314,30 @@ describe('Peer discovery', () => {
     try {
       const handleDiscoveredHostnameTrace = trace.child('handleDiscoveredHostname test')
       await peerManager1.handleDiscoveredHostname(announcerAddress, announcedHostname, handleDiscoveredHostnameTrace)
-      expect(addCalls).toContain(announcedHostname)
+      expect(addCalls).toHaveLength(0)
+      expect(peerManager1.getAnnouncedHostnames(announcerAddress)).toContain(announcedHostname)
+      expect(peerManager1.getAnnouncementConnections(announcedAddress)).toContain(announcerAddress)
+    } finally {
+      peerManager1.peers.delete(announcedAddress)
+      ;(peerManager1 as unknown as { add: typeof peerManager1.add }).add = originalAdd
+    }
+  })
+
+  it('records announcements for already-connected peers', async () => {
+    const announcerAddress = '0x3333333333333333333333333333333333333333' as `0x${string}`
+    const announcedAddress = '0x4444444444444444444444444444444444444444' as `0x${string}`
+    const announcedHostname = `${config3.hostname}:${config3.port}` as `${string}:${number}`
+    const fakePeer = {
+      address: announcedAddress,
+      hostname: announcedHostname,
+    } as unknown as (typeof peerManager1.connectedPeers)[number]
+    const originalAdd = peerManager1.add.bind(peerManager1)
+
+    ;(peerManager1 as unknown as { add: typeof peerManager1.add }).add = () => Promise.resolve(false)
+    peerManager1.peers.set(announcedAddress, fakePeer)
+    try {
+      const handleDiscoveredHostnameTrace = trace.child('handleDiscoveredHostname already-connected test')
+      await peerManager1.handleDiscoveredHostname(announcerAddress, announcedHostname, handleDiscoveredHostnameTrace)
       expect(peerManager1.getAnnouncedHostnames(announcerAddress)).toContain(announcedHostname)
       expect(peerManager1.getAnnouncementConnections(announcedAddress)).toContain(announcerAddress)
     } finally {
@@ -530,8 +553,7 @@ describe('RequestManager', () => {
 
 describe('HIP2 message parsing', () => {
   it('identifies message types correctly', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const identify = (obj: any) => HIP2_Messaging.identifyType(obj)
+    const identify = (obj: Record<string, unknown>) => HIP2_Messaging.identifyType(obj)
     expect(identify({ request: { query: 'test', type: 'artists' } })).toBe('request')
     expect(identify({ response: [] })).toBe('response')
     expect(identify({ announce: { hostname: '1.2.3.4:4545' } })).toBe('announce')
@@ -692,8 +714,7 @@ describe('purge_peer_cache handler', () => {
 
   it('non-API peer cannot trigger purge_peer_cache', () => {
     const { sentMessages, socket } = makeMockSocket('0xdeadbeef1234567890deadbeef1234567890dead' as `0x${string}`)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const {repos} = (peerManager1 as any)
+    const {repos} = (peerManager1 as unknown as { repos: Repositories })
     const peer = new Peer(socket, peerManager1, repos, [], () => Promise.resolve([]))
 
     const pm = peerManager1 as unknown as { recentPeerAddresses: Map<string, unknown> }
@@ -713,8 +734,7 @@ describe('purge_peer_cache handler', () => {
 
   it('API peer receives peer_cache_purged with correct nonce', () => {
     const { sentMessages, socket } = makeMockSocket('0x0' as `0x${string}`)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const {repos} = (peerManager1 as any)
+    const {repos} = (peerManager1 as unknown as { repos: Repositories })
     const peer = new Peer(socket, peerManager1, repos, [], () => Promise.resolve([]))
 
     const handlerTrace = trace.child('purge_peer_cache API test')
@@ -760,6 +780,11 @@ describe('PeerManager reconnect hardening', () => {
     return { isClosed: () => closed, sentMessages, socket }
   }
 
+  const getAnnouncedHostnames = (messages: string[]): `${string}:${number}`[] => messages.flatMap(message => {
+    const parsed = JSON.parse(message) as { announce?: { hostname?: `${string}:${number}` } }
+    return parsed.announce?.hostname ? [parsed.announce.hostname] : []
+  })
+
   it('rejects duplicate non-API socket connections for the same peer address', async () => {
     const address = '0xfeedfacefeedfacefeedfacefeedfacefeedface' as `0x${string}`
     const hostname = 'mock-peer:4545' as `${string}:${number}`
@@ -783,8 +808,7 @@ describe('PeerManager reconnect hardening', () => {
 
     expect(await peerManager1.add(original.socket, trace.child('stale close original add'))).toBe(true)
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const {repos} = (peerManager1 as any)
+    const {repos} = (peerManager1 as unknown as { repos: Repositories })
     const replacementPeer = new Peer(replacement.socket, peerManager1, repos, [], () => Promise.resolve([]))
     peerManager1.peers.set(address, replacementPeer)
 
@@ -793,6 +817,26 @@ describe('PeerManager reconnect hardening', () => {
     expect(peerManager1.peers.get(address)).toBe(replacementPeer)
 
     replacement.socket.close()
+  })
+
+  it('announces existing peers to a newcomer immediately', async () => {
+    const firstAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as `0x${string}`
+    const secondAddress = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' as `0x${string}`
+    const firstHostname = 'mock-first:4545' as `${string}:${number}`
+    const secondHostname = 'mock-second:4545' as `${string}:${number}`
+    const first = makeMockSocket(firstAddress, firstHostname)
+    const second = makeMockSocket(secondAddress, secondHostname)
+
+    expect(await peerManager1.add(first.socket, trace.child('sync announcements first add'))).toBe(true)
+    first.sentMessages.length = 0
+
+    expect(await peerManager1.add(second.socket, trace.child('sync announcements second add'))).toBe(true)
+
+    expect(getAnnouncedHostnames(first.sentMessages)).toContain(secondHostname)
+    expect(getAnnouncedHostnames(second.sentMessages)).toContain(firstHostname)
+
+    first.socket.close()
+    second.socket.close()
   })
 })
 
@@ -805,8 +849,6 @@ describe('PeerManager reconnect hardening', () => {
 //     // Skipped: test infra does not connect peer1 to peer2, so peer2 is undefined
 //   })
 // })
-
-// TODO: reconnect to a disconnected peer
 
 const mockNode: Config['node'] = {
   connectMessage: 'Hello!',

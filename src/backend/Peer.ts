@@ -2,7 +2,7 @@
  
 import { spawn } from 'child_process'
 
-import type { ApiPeer, LogEvent, NodeStats, PeerConnectionError, PeerStats, RuntimeConfigSnapshot, Socket, StatsPulseBundle, StatsVotesPayload } from '../types/hydrabase'
+import type { ApiPeer, LogEvent, MessageReadState, NodeStats, PeerConnectionError, PeerStats, RuntimeConfigSnapshot, Socket, StatsPulseBundle, StatsVotesPayload } from '../types/hydrabase'
 import type { Album, Artist, MessageEnvelope, MetadataPlugin, Request, Response, SearchHistoryEntry, Track } from '../types/hydrabase-schemas'
 import type { Repositories } from './db'
 import type PeerManager from './PeerManager'
@@ -346,7 +346,7 @@ export class Peer {
     return response
   }
 
-  send(payload: ({ announce: Announce } | { config_error: string } | { connect_peer: ConnectPeer } | { connection_error: PeerConnectionError } | { log_event: LogEvent } | { message: MessagePacket } | { message_batch: MessageBatch } | { message_history: MessageEnvelope[] } | { message_read_state: Record<string, number> } | { peer_cache_purged: true } | { peer_stats: PeerStats } | { ping: Ping } | { pong: Pong } | { refresh_ui: string } | { request: Request } | { response: Response } | { restarting: true } | { runtime_config: RuntimeConfigSnapshot } | { runtime_config_updated: RuntimeConfigSnapshot } | { search_history: SearchHistoryEntry[] } | { stats: NodeStats } | { stats_dht_node_connected: string } | { stats_dht_nodes: NodeStats['dhtNodes'] } | { stats_peer_connected: ApiPeer } | { stats_peers: NodeStats['peers']['known'] } | { stats_pulse: StatsPulseBundle } | { stats_self: NodeStats['self'] } | { stats_votes: StatsVotesPayload }) & { nonce: number }, trace: Trace) {
+  send(payload: ({ announce: Announce } | { config_error: string } | { connect_peer: ConnectPeer } | { connection_error: PeerConnectionError } | { log_event: LogEvent } | { message: MessagePacket } | { message_batch: MessageBatch } | { message_history: MessageEnvelope[] } | { message_read_state: MessageReadState } | { peer_cache_purged: true } | { peer_stats: PeerStats } | { ping: Ping } | { pong: Pong } | { refresh_ui: string } | { request: Request } | { response: Response } | { restarting: true } | { runtime_config: RuntimeConfigSnapshot } | { runtime_config_updated: RuntimeConfigSnapshot } | { search_history: SearchHistoryEntry[] } | { stats: NodeStats } | { stats_dht_node_connected: string } | { stats_dht_nodes: NodeStats['dhtNodes'] } | { stats_peer_connected: ApiPeer } | { stats_peers: NodeStats['peers']['known'] } | { stats_pulse: StatsPulseBundle } | { stats_self: NodeStats['self'] } | { stats_votes: StatsVotesPayload }) & { nonce: number }, trace: Trace) {
     const message = JSON.stringify(payload)
     // Don't count loopback stats traffic to the local API client as real network usage
     if (this.address !== '0x0') this._ul += message.length
@@ -362,6 +362,7 @@ export class Peer {
   public readonly sendLogEvent = (log_event: LogEvent, trace: Trace) => this.send({ log_event, nonce: this.nonce++ }, trace)
   public readonly sendMessageBatch = (packets: MessagePacket[], trace: Trace) => this.send({ message_batch: { packets }, nonce: this.nonce++ }, trace)
   public readonly sendMessagePacket = (packet: MessagePacket, trace: Trace) => this.send({ message: packet, nonce: this.nonce++ }, trace)
+  public readonly sendPeerAnnouncement = (hostname: `${string}:${number}`, trace: Trace) => this.HIP4_Conn_Announce.sendAnnounce({ hostname }, trace)
   public readonly sendRefreshUi = (trace: Trace) => this.send({ nonce: this.nonce++, refresh_ui: 'backend_changed' }, trace)
   public readonly sendStatsDhtNodeConnected = (stats_dht_node_connected: string, trace: Trace) => this.send({ nonce: this.nonce++, stats_dht_node_connected }, trace)
   public readonly sendStatsDhtNodes = (stats_dht_nodes: NodeStats['dhtNodes'], trace: Trace) => this.send({ nonce: this.nonce++, stats_dht_nodes }, trace)
