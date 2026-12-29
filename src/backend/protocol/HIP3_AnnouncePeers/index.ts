@@ -14,7 +14,9 @@ export class HIP3_AnnouncePeers {
   async handleAnnounce(announce: Announce): Promise<void> {
     if (this.isSelfHostname(announce.hostname) || announce.hostname === this.peer.hostname) return
     const trace = Trace.start(`[HIP3] Discovered server through ${this.peer.address}: ${announce.hostname}`)
-    await this.peers.handleDiscoveredHostname(this.peer.address, announce.hostname, trace)
+    try {
+      await this.peers.handleDiscoveredHostname(this.peer.address, announce.hostname, trace)
+    } catch { /* Already logged with the trace, and nothing waits for this. */ }
   }
 
   sendAnnounce(announce: Announce, trace: Trace): void {

@@ -316,7 +316,13 @@ export default class PeerManager {
     trace.step(`- ${peer.username} (${truncateAddress(peer.address)}) disconnected after ${uptime}`)
     trace.success()
 
-    this.peerDisconnectedHandlers.forEach(handler => handler(peer))
+    for (const handler of this.peerDisconnectedHandlers) {
+      try {
+        handler(peer)
+      } catch (error) {
+        warn('DEVWARN:', `[PEERS] onPeerDisconnected handler failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     // It stays an announcer of other peers, so that "Announced" data survives disconnections.
     this.announcedByPeer.delete(peer.address)
     this.announcedHostnamesByPeer.delete(peer.address)
