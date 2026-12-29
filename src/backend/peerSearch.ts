@@ -45,7 +45,7 @@ const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'
   }))
 }
 
-/** Asks one peer after another and scores their answers. A peer that fails is skipped. */
+/** Asks one peer after another and scores their answers. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
 export const searchPeers = async <T extends Request['type']>(peers: PeerMap, formulas: Config['formulas'], request: Request & { type: T }, confirmedHashes: Set<bigint>, installedPlugins: Set<string>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
   const { addresses } = peers
   const results = new Map<bigint, SearchResult[T] & { confidences: number[] }>()
@@ -61,7 +61,9 @@ export const searchPeers = async <T extends Request['type']>(peers: PeerMap, for
       for (const { confidence, hash, result } of await searchPeer(formulas, request, peer, installedPlugins, confirmedHashes, trace)) {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { address: _address, confidence: _confidence, ...content } = result
-        results.set(hash, { ...content as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], confidence] })
+        const previous = results.get(hash)
+        const isBest = !previous || confidence > Math.max(...previous.confidences)
+        results.set(hash, { ...isBest ? content as Exclude<SearchResult[T], 'confidence'> : previous, confidences: [...previous?.confidences ?? [], confidence] })
       }
     } catch (err) {
       warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)
