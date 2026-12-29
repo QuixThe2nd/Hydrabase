@@ -237,6 +237,47 @@ describe('reconnecting', () => {
     expect(getFailureNotices(peerManager)).toHaveLength(1)
   })
 
+  it('keeps the same delays and limit when attempts throw, and logs each error', async () => {
+    jest.useFakeTimers()
+    const { connect, peerManager } = createTestNode()
+    const lost = createUndialablePeer('lost')
+    await connect(lost)
+    const logs = recordLogs()
+    const add = spyOn(peerManager, 'add').mockRejectedValue(new Error('disk is full'))
+
+    lost.socket.close()
+
+    for (const [attempt, seconds] of [5, 10, 20, 40, 80, 160, 300, 300, 300, 300].entries()) {
+      await advance(seconds * SECOND - 1)
+      expect(add).toHaveBeenCalledTimes(attempt)
+      await advance(1)
+      expect(add).toHaveBeenCalledTimes(attempt + 1)
+    }
+    expect(peerManager.ownsConnection('lost.test:1')).toBe(false)
+    expect(logs.filter(log => JSON.stringify(log).includes('disk is full'))).toHaveLength(10)
+    expect(logs.at(-1)).toEqual({ lv: 'WARN', m: expect.stringContaining('Giving up reconnection to lost.test:1 after 10 attempts') })
+  })
+
+  it('stops when an attempt throws after the peer was connected', async () => {
+    jest.useFakeTimers()
+    const { connect, peerManager, sqlite } = createTestNode()
+    const lost = createUndialablePeer('lost')
+    await connect(lost)
+    sqlite.run("CREATE TRIGGER reject_peer BEFORE INSERT ON ws_servers BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+    const reconnected = createUndialablePeer('lost')
+    const add = spyOn(peerManager, 'add').mockImplementationOnce(() => connect(reconnected))
+
+    lost.socket.close()
+    await advance(5 * SECOND)
+    expect(peerManager.connectedPeers.map(({ hostname }) => hostname)).toEqual(['lost.test:1'])
+    add.mockClear()
+    await advance(10 * SECOND)
+    await advance(20 * SECOND)
+
+    expect(add).not.toHaveBeenCalled()
+    expect(peerManager.connectedPeers).toHaveLength(1)
+  })
+
   it('does not happen for the API client', async () => {
     jest.useFakeTimers()
     const { connect, peerManager } = createTestNode()
@@ -287,6 +328,40 @@ describe('a new connection', () => {
     expect(listed).toEqual([true])
     expect(peerManager.connectedPeers).toEqual([])
   })
+
+  it('is removed and dialled again when a disconnect handler throws, and the other handlers still run', async () => {
+    const { connect, peerManager } = createTestNode()
+    const peer = createRemotePeer('peer')
+    await connect(peer)
+    const logs = recordLogs()
+    const told: string[] = []
+    peerManager.onPeerDisconnected(() => { throw new Error('handler is broken') })
+    peerManager.onPeerDisconnected(({ hostname }) => { told.push(hostname) })
+
+    peer.socket.close()
+
+    expect(told).toEqual(['peer.test:4100'])
+    expect(peerManager.connectedPeers).toEqual([])
+    expect(peerManager.ownsConnection('peer.test:4100')).toBe(true)
+    expect(JSON.stringify(logs)).toContain('handler is broken')
+  })
+})
+
+it('logs an announced peer that cannot be added, without an unhandled rejection', async () => {
+  const { connect, peerManager } = createTestNode()
+  const announcer = createRemotePeer('announcer')
+  await connect(announcer)
+  const logs = recordLogs()
+  spyOn(peerManager, 'add').mockRejectedValueOnce(new Error('disk is full'))
+
+  announcer.send({ announce: { hostname: 'announced.test:4100' } })
+  // An unhandled rejection is reported before the next turn of the event loop, and fails this test.
+  const { promise, resolve } = Promise.withResolvers<undefined>()
+  setImmediate(() => resolve(undefined))
+  await promise
+
+  expect(JSON.stringify(logs)).toContain('disk is full')
+  expect(peerManager.connectedPeers).toHaveLength(1)
 })
 
 it('remembers which peers announced which, until the announced peer or the announcer is lost', async () => {
