@@ -62,7 +62,7 @@ export default class ITunes implements MetadataPlugin {
   }
 
   async artistAlbums(id: string): Promise<Omit<Album, 'address' | 'soul_id'>[]> {
-    const { results } = await this.lookup(iTunesAlbumResponseSchema, 'album', 'album', id)
+    const { results } = await this.lookup(iTunesAlbumResponseSchema, 'album', 'collection', id)
     return results.map(result => this.toAlbum(result))
   }
 
@@ -114,7 +114,7 @@ export default class ITunes implements MetadataPlugin {
   }
 
   private async search<T extends z.ZodType>(schema: T, entity: string, term: string): Promise<z.infer<T>> {
-    return parseResponse(schema, await this.request('search', { entity, term: term.replace(/\s+/gu, '+') }))
+    return parseResponse(schema, await this.request('search', { entity, term }))
   }
 
   private toAlbum(result: z.infer<typeof iTunesAlbumSchema>) {

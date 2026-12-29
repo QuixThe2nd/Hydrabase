@@ -2,7 +2,8 @@ import { z } from 'zod'
 
 import type { Album, Artist, MetadataPlugin, Track } from '../../../types/hydrabase-schemas'
 
-const spotifyImagesSchema = z.array(z.object({ height: z.number().optional(), url: z.url(), width: z.number().optional() }))
+// Sizes are left out because they may be null. Spotify lists images widest first, so none are needed to pick one.
+const spotifyImagesSchema = z.array(z.object({ url: z.url() }))
 const spotifyArtistNamesSchema = z.array(z.object({ name: z.string() }))
 const spotifyExternalUrlsSchema = z.object({ spotify: z.url() })
 
@@ -19,6 +20,8 @@ const spotifyTrackSchema = z.object({
   popularity: z.number(),
   preview_url: z.url().nullable().optional(),
 })
+
+const spotifyAlbumTrackSchema = spotifyTrackSchema.omit({ album: true, popularity: true })
 
 const spotifyArtistSchema = z.object({
   external_urls: spotifyExternalUrlsSchema,
@@ -44,12 +47,22 @@ const spotifyAlbumSchema = z.object({
 
 const pageSchema = <T extends z.ZodType>(item: T) => z.object({
   items: z.array(item),
+  next: z.string().nullable(),
   total: z.number(),
 })
 
-const spotifySearchResponseSchema = z.object({ tracks: pageSchema(spotifyTrackSchema) })
-const spotifyArtistSearchResponseSchema = z.object({ artists: pageSchema(spotifyArtistSchema) })
-const spotifyAlbumSearchResponseSchema = z.object({ albums: pageSchema(spotifyAlbumSchema) })
+const spotifyAlbumPageSchema = pageSchema(spotifyAlbumSchema)
+const spotifyAlbumTrackPageSchema = pageSchema(spotifyAlbumTrackSchema)
+const spotifyAlbumWithTracksSchema = z.object({ images: spotifyImagesSchema, name: z.string(), tracks: spotifyAlbumTrackPageSchema })
+const spotifyTopTracksSchema = z.object({ tracks: z.array(spotifyTrackSchema) })
+
+const spotifyAlbumSearchSchema = z.object({ albums: spotifyAlbumPageSchema }).transform(({ albums }) => albums)
+const spotifyArtistSearchSchema = z.object({ artists: pageSchema(spotifyArtistSchema) }).transform(({ artists }) => artists)
+const spotifyTrackSearchSchema = z.object({ tracks: pageSchema(spotifyTrackSchema) }).transform(({ tracks }) => tracks)
+
+// Personal-tier apps may request 10 results at a time where Business apps may request 50, and nothing tells the two apart
+const PAGE_SIZE = 10
+const ALBUM_TRACKS_PAGE_SIZE = 50
 
 const spotifyTokenResponseSchema = z.object({
   access_token: z.string(),
@@ -64,6 +77,13 @@ const parseResponse = async <T extends z.ZodType>(schema: T, response: Response,
 }
 
 const toImageUrl = (images: z.infer<typeof spotifyImagesSchema>) => images[0]?.url ?? ''
+
+/** IDs can come from other nodes, so they must not be able to change the path. */
+const toPathSegment = (id: string) => {
+  // Escaping cannot protect dot segments, because URL parsing collapses %2e%2e too
+  if (['', '.', '..'].includes(id)) {throw new Error(`Invalid Spotify ID: "${id}"`)}
+  return encodeURIComponent(id)
+}
 
 export default class Spotify implements MetadataPlugin {
   public readonly id = 'Spotify'
@@ -80,29 +100,33 @@ export default class Spotify implements MetadataPlugin {
     if (limit > 50) {throw new Error('Maximum limit is 50')}
   }
 
+  /** Album tracks name neither their album nor its images, so this requests the album, which includes its first page of tracks. */
   async albumTracks(id: string): Promise<Omit<Track, 'address' | 'soul_id'>[]> {
-    const { tracks } = await this.request(spotifySearchResponseSchema, `albums/${id}/tracks`)
-    return tracks.items.map(track => this.toTrack(track))
+    const path = `albums/${toPathSegment(id)}`
+    const album = await this.request(spotifyAlbumWithTracksSchema, path)
+    const { items, next } = album.tracks
+    const rest = next && items.length ? await this.requestPages(spotifyAlbumTrackPageSchema, `${path}/tracks`, {}, ALBUM_TRACKS_PAGE_SIZE, items.length) : []
+    return [...items, ...rest].slice(0, this.limit).map(track => this.toTrack({ ...track, album, popularity: 0 }))
   }
 
   async artistAlbums(id: string): Promise<Omit<Album, 'address' | 'soul_id'>[]> {
-    const { albums } = await this.request(spotifyAlbumSearchResponseSchema, `artists/${id}/albums`)
-    return albums.items.map(album => this.toAlbum(album))
+    const albums = await this.requestPages(spotifyAlbumPageSchema, `artists/${toPathSegment(id)}/albums`)
+    return albums.map(album => this.toAlbum(album))
   }
 
   async artistTracks(id: string): Promise<Omit<Track, 'address' | 'soul_id'>[]> {
-    const { tracks } = await this.request(spotifySearchResponseSchema, `artists/${id}/tracks`)
-    return tracks.items.map(track => this.toTrack(track))
+    const { tracks } = await this.request(spotifyTopTracksSchema, `artists/${toPathSegment(id)}/top-tracks`)
+    return tracks.slice(0, this.limit).map(track => this.toTrack(track))
   }
 
   async searchAlbums(term: string): Promise<Omit<Album, 'address' | 'soul_id'>[]> {
-    const { albums } = await this.request(spotifyAlbumSearchResponseSchema, 'search', { q: term, type: 'album' })
-    return albums.items.map(album => this.toAlbum(album))
+    const albums = await this.requestPages(spotifyAlbumSearchSchema, 'search', { q: term, type: 'album' })
+    return albums.map(album => this.toAlbum(album))
   }
 
   async searchArtists(term: string): Promise<Omit<Artist, 'address' | 'soul_id'>[]> {
-    const { artists } = await this.request(spotifyArtistSearchResponseSchema, 'search', { q: term, type: 'artist' })
-    return artists.items.map(artist => ({
+    const artists = await this.requestPages(spotifyArtistSearchSchema, 'search', { q: term, type: 'artist' })
+    return artists.map(artist => ({
       confidence: 1,
       external_urls: artist.external_urls,
       followers: artist.followers.total,
@@ -116,8 +140,8 @@ export default class Spotify implements MetadataPlugin {
   }
 
   async searchTracks(term: string): Promise<Omit<Track, 'address' | 'soul_id'>[]> {
-    const { tracks } = await this.request(spotifySearchResponseSchema, 'search', { q: term, type: 'track' })
-    return tracks.items.map(track => this.toTrack(track))
+    const tracks = await this.requestPages(spotifyTrackSearchSchema, 'search', { q: term, type: 'track' })
+    return tracks.map(track => this.toTrack(track))
   }
 
   private async authenticate(): Promise<string> {
@@ -138,9 +162,21 @@ export default class Spotify implements MetadataPlugin {
 
   private async request<T extends z.ZodType>(schema: T, path: string, query: Record<string, string> = {}): Promise<z.infer<T>> {
     const token = await this.authenticate()
-    const params = new URLSearchParams({ limit: this.limit.toString(), market: this.market, ...query })
+    const params = new URLSearchParams({ market: this.market, ...query })
     const response = await fetch(`${this.baseUrl}${path}?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` } })
     return parseResponse(schema, response, 'API')
+  }
+
+  /** Collects items from `start` on, until `this.limit`, the last page or an empty one. */
+  private async requestPages<T>(schema: z.ZodType<{ items: T[], next: null | string }>, path: string, query: Record<string, string> = {}, pageSize = PAGE_SIZE, start = 0): Promise<T[]> {
+    const results: T[] = []
+    for (let offset = start; offset < this.limit; offset += pageSize) {
+      const limit = Math.min(pageSize, this.limit - offset)
+      const { items, next } = await this.request(schema, path, { ...query, limit: limit.toString(), offset: offset.toString() })
+      results.push(...items)
+      if (!next || !items.length) break
+    }
+    return results
   }
 
   private toAlbum(album: z.infer<typeof spotifyAlbumSchema>) {

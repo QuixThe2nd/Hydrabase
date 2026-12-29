@@ -49,7 +49,7 @@ const minimalAlbum = {
   artistName: 'Justice',
   collectionId: 20,
   collectionName: 'Cross',
-  wrapperType: 'album',
+  wrapperType: 'collection',
 }
 
 const fullAlbum = {
@@ -61,7 +61,7 @@ const fullAlbum = {
   collectionViewUrl: 'https://music.apple.com/us/album/10',
   releaseDate: '2001-03-12T08:00:00Z',
   trackCount: 14,
-  wrapperType: 'album',
+  wrapperType: 'collection',
 }
 
 const minimalArtist = { artistId: 200, artistName: 'Justice' }
@@ -102,9 +102,9 @@ describe('iTunes requests', () => {
     albumTracks: 'https://itunes.apple.com/lookup?country=US&entity=song&id=697194953+%26x&limit=200&media=music',
     artistAlbums: 'https://itunes.apple.com/lookup?country=US&entity=album&id=697194953+%26x&limit=200&media=music',
     artistTracks: 'https://itunes.apple.com/lookup?country=US&entity=song&id=697194953+%26x&limit=200&media=music',
-    searchAlbums: 'https://itunes.apple.com/search?country=US&entity=album&limit=200&media=music&term=AC%2FDC%2B%26%2BBj%C3%B6rk',
-    searchArtists: 'https://itunes.apple.com/search?country=US&entity=musicArtist&limit=200&media=music&term=AC%2FDC%2B%26%2BBj%C3%B6rk',
-    searchTracks: 'https://itunes.apple.com/search?country=US&entity=musicTrack&limit=200&media=music&term=AC%2FDC%2B%26%2BBj%C3%B6rk',
+    searchAlbums: 'https://itunes.apple.com/search?country=US&entity=album&limit=200&media=music&term=AC%2FDC++%26%09Bj%C3%B6rk',
+    searchArtists: 'https://itunes.apple.com/search?country=US&entity=musicArtist&limit=200&media=music&term=AC%2FDC++%26%09Bj%C3%B6rk',
+    searchTracks: 'https://itunes.apple.com/search?country=US&entity=musicTrack&limit=200&media=music&term=AC%2FDC++%26%09Bj%C3%B6rk',
   }
 
   for (const method of METHODS) {
@@ -124,6 +124,15 @@ describe('iTunes requests', () => {
       expect(fetchMock.mock.calls).toStrictEqual([[
         EXPECTED_URLS[method].replace('country=US', 'country=GB').replace('limit=200', 'limit=25'),
       ]])
+    })
+  }
+
+  for (const method of SEARCHES) {
+    it.each(['daft punk', 'simon & garfunkel', '+44', 'C++', '100%', '宇多田ヒカル', 'Björk'])(`${method} sends the term %p unchanged`, async term => {
+      const fetchMock = stubResults()
+
+      await new ITunes()[method](term)
+      expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('term')).toBe(term)
     })
   }
 })
@@ -257,11 +266,17 @@ describe('iTunes wrapperType filter', () => {
     })
   }
 
-  it('artistAlbums keeps only album entries', async () => {
+  it('artistAlbums keeps only collection entries', async () => {
     stubResults({ wrapperType: 'artist' }, fullAlbum, { wrapperType: 'track' }, {}, minimalAlbum)
 
     const albums = await new ITunes().artistAlbums('query')
     expect(albums.map(album => album.id)).toStrictEqual(['10', '20'])
+  })
+
+  it('artistAlbums returns nothing for an artist without albums', async () => {
+    stubResults({ ...fullArtist, wrapperType: 'artist' })
+
+    expect(await new ITunes().artistAlbums('query')).toStrictEqual([])
   })
 
   const SEARCH_RESULTS = { searchAlbums: fullAlbum, searchArtists: fullArtist, searchTracks: fullTrack }
