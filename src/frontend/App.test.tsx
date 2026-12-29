@@ -476,6 +476,33 @@ describe('messages', () => {
     await app.run(() => app.props('MessagesTab').sendMessage(ALICE, 'hello'))
     expect(sent().map(withoutNonce)).toEqual([{ send_message: { payload: 'hello', to: ALICE } }])
   })
+
+  it('shows a sent direct message once, as soon as the node echoes it, and not as unread', async () => {
+    await start('/messages')
+    await app.receive({ stats: nodeStats() })
+    await app.run(() => app.props('MessagesTab').sendMessage(ALICE, 'hello'))
+    const echo = envelope('sent', { from: OWN, payload: 'hello', to: ALICE })
+    await app.receive({ message: { envelope: echo, hops: 0 }, nonce: 9 })
+    expect(messages()).toEqual(['sent'])
+    expect(unread()).toBe(0)
+
+    // The same message again: relayed back by a peer, then in the history after a reconnect.
+    await app.receive({ message: { envelope: echo, hops: 2 }, nonce: 10 })
+    await app.receive({ message_history: [echo] })
+    expect(messages()).toEqual(['sent'])
+    expect(unread()).toBe(0)
+  })
+
+  it('holds the echo of a sent message until this node knows its own address', async () => {
+    await start('/messages')
+    await app.receive({ message: { envelope: envelope('sent', { from: OWN, timestamp: 200, to: ALICE }), hops: 0 } })
+    await app.receive({ message: { envelope: envelope('received', { timestamp: 100 }), hops: 0 } })
+    await app.receive({ message: { envelope: envelope('other', { to: BOB }), hops: 1 } })
+    expect(messages()).toEqual([])
+    await app.receive({ stats_self: nodeStats().self })
+    expect(messages()).toEqual(['received', 'sent'])
+    expect(unread()).toBe(1)
+  })
 })
 
 describe('node stats', () => {
