@@ -16,24 +16,38 @@ let app: TestDashboard
 /** Requests that fail as they do without a connection. */
 let offline: (url: string) => boolean
 let requests: string[]
+/** Requests that get no response until `answerSlow` is called. */
+let slow: (url: string) => boolean
+const waiting = new Map<string, () => void>()
 
 /** Serves the country files from the installed package, and every hostname as 8.8.8.8. */
-const network = (url: string): Promise<Response> => {
+const network = async (url: string): Promise<Response> => {
   requests.push(url)
-  if (offline(url)) return Promise.reject(new TypeError('Failed to fetch'))
+  if (offline(url)) throw new TypeError('Failed to fetch')
+  if (slow(url)) {
+    const { promise, resolve } = Promise.withResolvers<null>()
+    waiting.set(url, () => resolve(null))
+    await promise
+  }
   const file = url.match(CDN_FILE)?.groups?.['file']
-  return Promise.resolve(file
+  return file
     ? new Response(readFileSync(join(dirname(LIBRARY), file)), { headers: { 'x-jsd-version': '1' } })
-    : Response.json({ Answer: [{ data: '8.8.8.8', type: 1 }] }))
+    : Response.json({ Answer: [{ data: '8.8.8.8', type: 1 }] })
 }
 
-const start = async () => {
-  app = await mountDashboard('/', undefined, network)
+const start = async (path = '/') => {
+  app = await mountDashboard(path, undefined, network)
   await app.open()
 }
 /** Delivers a message and lets the lookups it starts finish. */
 const receive = async (message: unknown) => {
   await app.receive(message)
+  await app.run(() => undefined)
+}
+/** Lets the slow requests for `hostname` finish. */
+const answerSlow = async (hostname: string) => {
+  for (const [url, answer] of waiting) if (url.includes(hostname)) answer()
+  await app.run(() => undefined)
   await app.run(() => undefined)
 }
 const peer = (address: `0x${string}`, hostname: string): ApiPeer => ({ address, auth: { hostname: hostname as `${string}:${number}`, userAgent: 'test', username: address }, connection: undefined })
@@ -45,6 +59,8 @@ beforeAll(() => { Reflect.deleteProperty(require.cache, LIBRARY) })
 beforeEach(() => {
   offline = () => false
   requests = []
+  slow = () => false
+  waiting.clear()
 })
 afterEach(async () => { await app.unmount() })
 afterAll(restoreGlobals)
@@ -97,5 +113,53 @@ describe('a country lookup that fails', () => {
     expect(peerCountries()).toEqual([[ALICE, 'US'], [BOB, 'US']])
     await receive(update)
     expect(dnsRequests()).toBe(3)
+  })
+})
+
+describe('a slow country lookup', () => {
+  const KNOWN = '1.1.1.1:4545'
+
+  it('does not replace newer peers or DHT nodes when it finishes after theirs', async () => {
+    slow = url => url.includes('late.test')
+    await start(`/peers/${ALICE}`)
+    await receive({ stats_peers: [peer(ALICE, 'late.test:1')] })
+    await receive({ stats_dht_nodes: ['late.test:1'] })
+    await receive({ stats_peers: [peer(BOB, KNOWN)] })
+    await receive({ stats_dht_nodes: [KNOWN] })
+
+    await answerSlow('late.test')
+    expect(peerCountries()).toEqual([[BOB, 'AU']])
+    expect(dhtCountries()).toEqual([[KNOWN, 'AU']])
+    expect(app.isShown('PeerDetail')).toBe(false)
+  })
+
+  it('shows its peers and DHT nodes while a newer lookup is still running', async () => {
+    slow = url => url.includes('first.test') || url.includes('second.test')
+    await start()
+    await receive({ stats_peers: [peer(ALICE, 'first.test:1')] })
+    await receive({ stats_dht_nodes: ['first.test:1'] })
+    await receive({ stats_peers: [peer(ALICE, 'first.test:1'), peer(BOB, 'second.test:1')] })
+    await receive({ stats_dht_nodes: ['first.test:1', 'second.test:1'] })
+
+    await answerSlow('first.test')
+    expect(peerCountries()).toEqual([[ALICE, 'US']])
+    expect(dhtCountries()).toEqual([['first.test:1', 'US']])
+    await answerSlow('second.test')
+    expect(peerCountries()).toEqual([[ALICE, 'US'], [BOB, 'US']])
+    expect(dhtCountries()).toEqual([['first.test:1', 'US'], ['second.test:1', 'US']])
+  })
+
+  it('of DHT nodes is not outdated by newer peers, nor the other way round', async () => {
+    slow = url => url.includes('dht.test') || url.includes('peer.test')
+    await start()
+    await receive({ stats_dht_nodes: ['dht.test:1'] })
+    await receive({ stats_peers: [peer(ALICE, KNOWN)] })
+    await answerSlow('dht.test')
+    expect(dhtCountries()).toEqual([['dht.test:1', 'US']])
+
+    await receive({ stats_peers: [peer(BOB, 'peer.test:1')] })
+    await receive({ stats_dht_nodes: [KNOWN] })
+    await answerSlow('peer.test')
+    expect(peerCountries()).toEqual([[BOB, 'US']])
   })
 })

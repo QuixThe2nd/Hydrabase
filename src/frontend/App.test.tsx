@@ -626,6 +626,15 @@ describe('node stats', () => {
     expect(logs().slice(2)).toEqual(['INFO DHT node connected: 1.1.1.1:1', 'INFO DHT node connected: 2.2.2.2:2', 'INFO DHT node connected: 1.1.1.1:1'])
   })
 
+  it('keeps as many DHT node counts as the chart has labels', async () => {
+    await start('/dht')
+    const labels = app.props('DhtTab').tLabels.length
+    const hosts = Array.from({ length: labels + 2 }, (_, index) => `1.1.1.1:${index + 1}`)
+    for (const host of hosts) await app.receive({ stats_dht_node_connected: host })
+    expect(app.props('DhtTab').dhtNodeCounts).toEqual(Array.from({ length: labels }, (_, index) => index + 3))
+    expect(app.props('DhtTab').dhtNodes).toHaveLength(hosts.length)
+  })
+
   it.each(['stats', 'stats_self'] as const)('counts uptime every second from %s', async (kind) => {
     await start()
     await app.advance(1000)
