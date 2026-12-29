@@ -68,6 +68,16 @@ export const RequestSchema = z.object({
 })
 export const ResponseSchema = z.union([z.array(TrackSearchResultSchema), z.array(ArtistSearchResultSchema), z.array(AlbumSearchResultSchema)])
 
+/** What peers require of each row, by the type of search. They reject a whole response over one invalid row. */
+export const SearchResultSchemas: { [T in Request['type']]: z.ZodType<SearchResult[T]> } = {
+  'album.tracks': TrackSearchResultSchema,
+  albums: AlbumSearchResultSchema,
+  'artist.albums': AlbumSearchResultSchema,
+  'artist.tracks': TrackSearchResultSchema,
+  artists: ArtistSearchResultSchema,
+  tracks: TrackSearchResultSchema,
+}
+
 export const MessageEnvelopeSchema = z.object({
   from: z.string().startsWith('0x').transform(v => v as `0x${string}`),
   payload: z.string(),
