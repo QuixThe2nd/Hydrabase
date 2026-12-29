@@ -24,6 +24,7 @@ import { Node } from '../Node'
 import PeerManager from '../PeerManager'
 
 export interface TestNode {
+  address: Account['address']
   connect: (peer: { socket: Socket }) => Promise<boolean>
   node: Node
   peerManager: PeerManager
