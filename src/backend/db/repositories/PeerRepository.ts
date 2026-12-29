@@ -39,7 +39,7 @@ export class PeerRepository {
         WHERE peer.address = '${address}'
         GROUP BY peer.plugin_id
       `))) {
-        if (installedPluginIds.has(plugin_id)) continue
+        if (!installedPluginIds.has(plugin_id)) continue
         totalMatches += match
         totalMismatches += mismatch
       }
