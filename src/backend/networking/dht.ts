@@ -90,6 +90,12 @@ export class DHT_Node {
     const notResolved = Object.values(this.resolved).filter(resolved => !resolved).length
     return { notResolved, resolved }
   }
+  private readonly dial = (peer: { host: string; port: number }, source: string) => {
+    const hostname = authenticatedPeers.get(`${peer.host}:${peer.port}`)?.hostname ?? `${peer.host}:${peer.port}`
+    if (this.knownPeers.has(hostname)) return
+    this.knownPeers.add(hostname)
+    this.peers.add(hostname, Trace.start(`[DHT] ${source} ${hostname}`))
+  }
   private readonly loadCache = () => {
     const peers = this.dhtNodeRepo.getAll()
     for (const peer of peers) this.add(peer)
@@ -128,20 +134,9 @@ export class DHT_Node {
       }
       this.nodeHandlers.forEach(handler => handler())
     }))
-    this.dht.on('peer', (peer: { host: string; port: number }) => logContext('DHT', () => {
-      const hostname = authenticatedPeers.get(`${peer.host}:${peer.port}`)?.hostname ?? `${peer.host}:${peer.port}`
-      if (this.knownPeers.has(hostname)) return
-      this.knownPeers.add(hostname)
-      const trace = Trace.start(`[DHT] Discovered peer ${hostname}`)
-      this.peers.add(hostname, trace)
-    }))
+    this.dht.on('peer', (peer: { host: string; port: number }) => logContext('DHT', () => this.dial(peer, 'Discovered peer')))
     this.dht.on('announce', (peer: { host: string; port: number }, _infoHash: Buffer) => logContext('DHT', () => {
-      const hostname = authenticatedPeers.get(`${peer.host}:${peer.port}`)?.hostname ?? `${peer.host}:${peer.port}`
-      if (_infoHash.toString('hex') !== DHT_Node.getRoomId(this.config.roomSeed)) return
-      if (this.knownPeers.has(hostname)) return
-      this.knownPeers.add(hostname)
-      const trace = Trace.start(`[DHT] Received announce from ${hostname}`)
-      this.peers.add(hostname, trace)
+      if (_infoHash.toString('hex') === DHT_Node.getRoomId(this.config.roomSeed)) this.dial(peer, 'Received announce from')
     }))
   }
   // Arms the single search timer, counting from the last search so that repeated calls can

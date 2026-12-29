@@ -17,6 +17,7 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const REANNOUNCE = 15 * MINUTE
 
+const DEAD: Hostname = '203.0.113.10:4545'
 const PEER_A: StubPeer = { address: '0xa', hostname: '203.0.113.20:4545' }
 const PEER_B: StubPeer = { address: '0xb', hostname: '203.0.113.21:4545' }
 const API: StubPeer = { address: '0x0', hostname: 'API:0' }
@@ -215,5 +216,30 @@ describe('DHT peer search', () => {
     peers.disconnect(PEER_A)
     await advance(MINUTE)
     expect(dht.searches).toHaveLength(0)
+  })
+})
+
+describe('DHT peer dialling', () => {
+  const getRoom = () => Buffer.from(DHT_Node.getRoomId(dhtConfig.roomSeed), 'hex')
+
+  it('dials an address once when a lookup and an announce both report it', async () => {
+    const { dht, peers } = await startNode([DEAD])
+    dht.emit('announce', toPeer(DEAD), getRoom())
+    expect(peers.dials.map(({ hostname }) => hostname)).toEqual([DEAD])
+  })
+
+  it('dials peers that announce themselves in its room, and only those', async () => {
+    const { dht, peers } = await startNode()
+    dht.emit('announce', toPeer(PEER_A.hostname), Buffer.alloc(20))
+    dht.emit('announce', toPeer(PEER_B.hostname), getRoom())
+    expect(peers.dials.map(({ hostname }) => hostname)).toEqual([PEER_B.hostname])
+  })
+
+  it('never dials its own address', async () => {
+    const own: Hostname[] = [`${nodeConfig.hostname}:${nodeConfig.port}`, `${nodeConfig.ip}:${nodeConfig.port}`]
+    const { dht, peers } = await startNode(own)
+    own.forEach(hostname => dht.emit('announce', toPeer(hostname), getRoom()))
+    await advance(REANNOUNCE)
+    expect(peers.dials).toHaveLength(0)
   })
 })
