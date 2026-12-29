@@ -72,6 +72,13 @@ describe('stopping the node', () => {
     }, TEST_TIMEOUT_MS)
   }
 
+  it('withdraws a mapping request the router has not answered yet', async () => {
+    const { events, exit } = await stopNode('unanswered request', { 'create TCP': 'SIGTERM' })
+
+    expect(exit).toEqual({ code: 0, signal: null })
+    expect(events).toEqual(['create TCP', 'destroy TCP', 'cleanup start', 'cleanup done'])
+  }, TEST_TIMEOUT_MS)
+
   it('exits within the docker stop grace period when the router never answers', async () => {
     const { elapsedMs, events, exit } = await stopNode('silent router', { ready: 'SIGTERM' })
 

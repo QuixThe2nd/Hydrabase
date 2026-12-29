@@ -16,9 +16,10 @@ import { requestPort } from '../networking/upnp'
  * and never settles for `silent router`. createMapping() is stubbed because its
  * outcome depends on the router the machine is behind.
  */
-export type Scenario = 'mapped' | 'silent router' | 'slow router' | 'unmapped'
+export type Scenario = 'mapped' | 'silent router' | 'slow router' | 'unanswered request' | 'unmapped'
 
 const scenario = process.argv[2] as Scenario
+const mappingStates: Partial<Record<Scenario, MappingInfo['state']>> = { 'unanswered request': 'Pending', 'unmapped': 'Failure' }
 
 // Written synchronously so an event is never lost to process.exit().
 const report = (event: string): void => { writeSync(1, `EVENT ${event}\n`) }
@@ -30,7 +31,7 @@ const createMapping = (spec: MappingSpec): Mapping => {
     externalPort,
     internalPort,
     protocol,
-    state: scenario === 'unmapped' ? 'Failure' : 'Success',
+    state: mappingStates[scenario] ?? 'Success',
   }
   report(`create ${protocol}`)
   return { destroy: () => { report(`destroy ${protocol}`) }, getInfo: () => info }
