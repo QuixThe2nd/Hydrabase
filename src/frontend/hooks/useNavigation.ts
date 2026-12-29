@@ -33,7 +33,7 @@ export const useNavigation = () => {
   const [searchType, setSearchTypeState] = useState<SearchType>(() => initial.searchType)
   const [messageAddress, setMessageAddress] = useState<`0x${string}` | null>(initial.messageAddress ?? null)
   const [peer, setPeer] = useState<null | PeerWithCountry>(null)
-  /** Peer the URL asks for, until the node reports it. */
+  /** Peer the URL asks for, until the node reports it or the user leaves. */
   const requestedPeerRef = useRef(initial.peerAddress)
   const knownPeersRef = useRef<PeerWithCountry[]>([])
 
@@ -51,9 +51,8 @@ export const useNavigation = () => {
     setSearchTypeState(() => location.searchType)
     setMessageAddress(location.messageAddress ?? null)
     setPeer(null)
-    if (!location.peerAddress) return
     requestedPeerRef.current = location.peerAddress
-    openRequestedPeer(knownPeersRef.current)
+    if (location.peerAddress) openRequestedPeer(knownPeersRef.current)
   })
 
   const closePeer = () => {
@@ -68,7 +67,10 @@ export const useNavigation = () => {
       return previous
     }
     if (resolved !== 'peers' && peer !== null) setPeer(null)
-    if (resolved !== previous) updateUrlForState(resolved, searchType, 'push', messageAddress ?? undefined)
+    if (resolved !== previous) {
+      requestedPeerRef.current = undefined
+      updateUrlForState(resolved, searchType, 'push', messageAddress ?? undefined)
+    }
     return resolved
   })
 
@@ -85,6 +87,7 @@ export const useNavigation = () => {
     selectPeer: (selected: null | PeerWithCountry) => {
       setPeer(selected)
       if (!selected) return
+      requestedPeerRef.current = undefined
       setTabState('peers')
       window.history.pushState(null, '', `/peers/${selected.address}`)
     },

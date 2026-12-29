@@ -1,6 +1,6 @@
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 
-import { useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import type { SearchHistoryEntry } from '../../types/hydrabase-schemas'
 import type { SearchType } from '../types'
@@ -40,42 +40,84 @@ const useSearchHistory = (send: Send) => {
   return { historyProps: { onClearHistory, onRemoveHistory, searchHistory, setShowHistory, showHistory }, receiveHistory: setSearchHistory }
 }
 
+interface PendingSearch {
+  cancel: () => void
+  nonce: number
+  receive: (results: unknown[]) => true
+}
+
 /** Sends searches and holds the state of the newest one. */
-const useSearchRequest = (send: Send) => {
+// eslint-disable-next-line max-lines-per-function
+const useSearchRequest = (send: Send, searchType: SearchType) => {
+  const [requestedType, setRequestedType] = useState(searchType)
   const [searchResults, setSearchResults] = useState<null | unknown[]>(null)
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<null | string>(null)
   const [searchElapsed, setSearchElapsed] = useState<null | number>(null)
-  const pendingRef = useRef(new Map<unknown, (results: unknown[]) => true>())
+  const pendingRef = useRef<null | PendingSearch>(null)
+  const cancelPending = useCallback(() => {
+    pendingRef.current?.cancel()
+    pendingRef.current = null
+  }, [])
+
+  const abandon = () => {
+    cancelPending()
+    setSearchLoading(false); setSearchError(null); setSearchResults(null); setSearchElapsed(null)
+  }
+
+  // Back/Forward bypasses the type button. Keep completed results for their own type;
+  // a history pick already requests the type that its navigation commits.
+  if (requestedType !== searchType && searchLoading) {
+    setSearchLoading(false)
+    setSearchError(null)
+  }
+  useLayoutEffect(() => {
+    if (requestedType !== searchType) cancelPending()
+  }, [cancelPending, requestedType, searchType])
+  useLayoutEffect(() => cancelPending, [cancelPending])
 
   const track = (nonce: number) => {
     // The answer to an earlier search must not replace this one's.
-    pendingRef.current.clear()
-    setSearchLoading(true); setSearchError(null); setSearchResults(null); setSearchElapsed(null)
+    abandon()
+    setSearchLoading(true)
     const startedAt = performance.now()
     const timeout = setTimeout(() => {
-      if (!pendingRef.current.delete(nonce)) return
+      if (pendingRef.current?.nonce !== nonce) return
+      pendingRef.current = null
       setSearchLoading(false)
       setSearchError('Search timed out after 30s')
     }, SEARCH_TIMEOUT_MS)
-    pendingRef.current.set(nonce, (results) => {
-      clearTimeout(timeout)
-      pendingRef.current.delete(nonce)
-      setSearchElapsed(performance.now() - startedAt)
-      setSearchResults(results)
-      setSearchLoading(false)
-      send({ search_history: 'get' })
-      return true
-    })
+    pendingRef.current = {
+      cancel: () => clearTimeout(timeout),
+      nonce,
+      receive: (results) => {
+        cancelPending()
+        setSearchElapsed(performance.now() - startedAt)
+        setSearchResults(results)
+        setSearchLoading(false)
+        send({ search_history: 'get' })
+        return true
+      },
+    }
   }
 
   return {
+    abandon,
     /** Shows the results of the pending search with this nonce. Returns false if there is none. */
-    receiveResults: (nonce: unknown, results: unknown[]): boolean => pendingRef.current.get(nonce)?.(results) ?? false,
-    requestProps: { searchElapsed, searchError, searchLoading, searchResults, setSearchResults },
+    receiveResults: (nonce: unknown, results: unknown[]): boolean => {
+      const pending = pendingRef.current
+      return pending !== null && pending.nonce === nonce && pending.receive(results)
+    },
+    // Back/Forward can change the type without using the type buttons.
+    requestProps: requestedType === searchType
+      ? { searchElapsed, searchError, searchLoading, searchResults, setSearchResults }
+      : { searchElapsed: null, searchError: null, searchLoading: false, searchResults: null, setSearchResults },
     search: (text: string, type: SearchType) => {
       const query = text.trim()
-      if (query && !send({ request: { query, type } }, track)) setSearchError(NOT_CONNECTED)
+      if (!query) return
+      if (type !== requestedType) abandon()
+      setRequestedType(type)
+      if (!send({ request: { query, type } }, track)) setSearchError(NOT_CONNECTED)
     },
   }
 }
@@ -84,7 +126,7 @@ export const useSearch = (send: Send, searchType: SearchType, setSearchType: Dis
   const [searchQuery, setSearchQuery] = useState('')
   const playerProps = usePreviewPlayer()
   const { historyProps, receiveHistory } = useSearchHistory(send)
-  const { receiveResults, requestProps, search } = useSearchRequest(send)
+  const { abandon, receiveResults, requestProps, search } = useSearchRequest(send, searchType)
 
   return {
     receiveHistory,
@@ -102,7 +144,11 @@ export const useSearch = (send: Send, searchType: SearchType, setSearchType: Dis
         search(query, type)
       },
       onSearch: () => search(searchQuery, searchType),
-      searchQuery, searchType, setSearchQuery, setSearchType,
+      searchQuery, searchType, setSearchQuery,
+      setSearchType: (type: SearchType) => {
+        if (type !== searchType) abandon()
+        setSearchType(type)
+      },
     },
   }
 }

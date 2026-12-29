@@ -135,7 +135,8 @@ const formatRelativeTime = (timestamp: number): string => {
 }
 
 export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, onSearch, onTogglePlay, playingId, searchElapsed, searchError, searchHistory, searchLoading, searchQuery, searchResults, searchType, setSearchQuery, setSearchResults, setSearchType, setShowHistory, showHistory }: Props) => {
-  const [selected, setSelected] = useState<null | SearchResult[keyof SearchResult]>(null)
+  const [selection, setSelected] = useState<null | SearchResult[keyof SearchResult]>(null)
+  const selected = searchResults?.includes(selection) ? selection : null
   const handleSearch = () => {
     setSelected(null)
     setShowHistory(false)

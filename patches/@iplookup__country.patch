@@ -1,5 +1,4 @@
 diff --git a/iplookup.mjs b/iplookup.mjs
-index f7be8e7..4cb8832 100644
 --- a/iplookup.mjs
 +++ b/iplookup.mjs
 @@ -68,8 +68,8 @@ const downloadVersionArrayBuffer = async(url, retry = 3) => {
@@ -13,9 +12,13 @@ index f7be8e7..4cb8832 100644
  		if(!buf){
  //			console.log('ipv6 file cannot download')
  			return
-@@ -80,18 +80,23 @@ const Preload = {
+@@ -77,21 +77,24 @@ const Preload = {
+ 		if(buf[0]) {
+ 			Url[4] = __CDN_URL__.replace(/\/$/, '@'+buf[0]+'/');
+-			return Idx[4] = new Uint32Array(buf[1])
  		}
- 		return Idx[4] = new Uint32Array(buf)
+-		return Idx[4] = new Uint32Array(buf)
++		return Idx[4] = new Uint32Array(buf[1])
  	}),
 -	6: downloadIdx(TOP_URL + '4.idx').then(buf => {
 +	6: () => downloadIdx(TOP_URL + '6.idx').then(buf => {
@@ -26,9 +29,9 @@ index f7be8e7..4cb8832 100644
  		if(buf[0]) {
  			Url[6] = __CDN_URL__.replace(/\/$/, '@'+buf[0]+'/');
 -			return Idx[6] = new BigUint64Array(buf.slice(1))
-+			return Idx[6] = new BigUint64Array(buf[1])
  		}
- 		return Idx[6] = new BigUint64Array(buf)
+-		return Idx[6] = new BigUint64Array(buf)
++		return Idx[6] = new BigUint64Array(buf[1])
  	})
  };
 +// Lookups share a pending download, but the next one has to try again after a failure.
@@ -39,7 +42,7 @@ index f7be8e7..4cb8832 100644
  
  var browser = async (ipString) => {
  	var ip, version, isv4 = true;
-@@ -104,7 +109,7 @@ var browser = async (ipString) => {
+@@ -104,7 +107,7 @@ var browser = async (ipString) => {
  		version = 4;
  	}
  	

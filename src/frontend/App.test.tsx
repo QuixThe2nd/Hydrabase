@@ -260,10 +260,36 @@ describe('navigating', () => {
     }
   })
 
-  describe('going Back to a peer page', () => {
-    const openPeer = () => app.isShown('PeerDetail') ? app.props('PeerDetail').peer.address : null
-    const select = (address: `0x${string}`) => app.run(() => app.props('Sidebar').onSelectPeer({ ...peer(address), activity: [], country: 'N/A' }))
+  const openPeer = () => app.isShown('PeerDetail') ? app.props('PeerDetail').peer.address : null
+  const select = (address: `0x${string}`) => app.run(() => app.props('Sidebar').onSelectPeer({ ...peer(address), activity: [], country: 'N/A' }))
 
+  describe('leaving the page of a peer that is not known yet', () => {
+    const ways: [name: string, leave: () => Promise<void>, url: string, open: `0x${string}` | null][] = [
+      ['for another tab and then Peers', async () => { await setTab('dht'); await setTab('peers') }, '/peers', null],
+      ['with Back', () => app.goTo('/peers'), '/peers', null],
+      ['with Back to another tab, then Peers', async () => { await app.goTo('/dht'); await setTab('peers') }, '/peers', null],
+      ['for the page of another peer', () => select(ALICE), `/peers/${ALICE}`, ALICE],
+    ]
+
+    it.each(ways)('%s, does not open it when it connects later', async (_name, leave, url, open) => {
+      await start(`/peers/${BOB}`)
+      await app.receive({ stats_peers: [peer(ALICE)] })
+      await leave()
+      await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
+      expect({ open: openPeer(), url: app.url() }).toEqual({ open, url })
+    })
+
+    it('does not open it on Peers when it connects while another tab is open', async () => {
+      await start(`/peers/${BOB}`)
+      await setTab('dht')
+      await app.receive({ stats_peers: [peer(BOB)] })
+      expect(app.isShown('DhtTab')).toBe(true)
+      await setTab('peers')
+      expect({ open: openPeer(), url: app.url() }).toEqual({ open: null, url: '/peers' })
+    })
+  })
+
+  describe('going Back to a peer page', () => {
     it('opens a known peer at once', async () => {
       await start('/peers')
       await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
@@ -830,6 +856,8 @@ describe('search', () => {
     await app.run(() => search().onSearch())
   }
 
+  const artist = { confidence: 1, external_urls: {}, followers: 1, genres: ['house'], id: 'a1', image_url: 'a.png', name: 'Daft Punk', plugin_id: 'P', popularity: 1, soul_id: 's1' }
+
   it('sends the trimmed query, shows the results and refreshes the history', async () => {
     await start('/search/tracks')
     await query('  daft punk ')
@@ -864,6 +892,24 @@ describe('search', () => {
     expect(search().searchResults).toBeNull()
   })
 
+  it('cancels the pending search timeout on unmount', async () => {
+    await start('/search')
+    const timers = spyOn(globalThis, 'setTimeout')
+    const cleared = spyOn(globalThis, 'clearTimeout')
+    try {
+      await query('slow')
+      expect(search().searchLoading).toBe(true)
+      const index = timers.mock.calls.findIndex(([, delay]) => delay === 30_000)
+      expect(index).toBeGreaterThanOrEqual(0)
+      const timer = timers.mock.results[index]?.value
+      await app.unmount()
+      expect(cleared).toHaveBeenCalledWith(timer)
+    } finally {
+      timers.mockRestore()
+      cleared.mockRestore()
+    }
+  })
+
   it('edits the search history through the node', async () => {
     await start('/search')
     const entry: SearchHistoryEntry = { id: 4, query: 'q', resultCount: 1, timestamp: 1, type: 'albums' }
@@ -895,7 +941,6 @@ describe('search', () => {
       await app.advance(0)
     }
     const requested = () => sent().map(withoutNonce).filter(message => 'request' in message)
-    const artist = { confidence: 1, external_urls: {}, followers: 1, genres: ['house'], id: 'a1', image_url: 'a.png', name: 'Daft Punk', plugin_id: 'P', popularity: 1, soul_id: 's1' }
 
     it.each(['', 'previous'])('searches for it once, with its type, when the query was "%s"', async (previous) => {
       await start('/search/artists')
@@ -943,6 +988,132 @@ describe('search', () => {
       await app.close()
       await pick()
       expect(search()).toMatchObject({ searchError: 'WebSocket not connected', searchLoading: false, searchResults: null, searchType: 'albums' })
+    })
+  })
+
+  describe('changing the type', () => {
+    const IDLE = { searchElapsed: null, searchError: null, searchLoading: false, searchResults: null }
+    /** What the page says about a search, whichever search that is. */
+    const reported = () => ['Daft Punk', 'No results found', 'timed out'].filter(text => app.text().includes(text))
+    const startSearch = async (path: string) => {
+      await start(path)
+      await query('daft')
+      return lastNonce()
+    }
+    const changes: [clicks: string[], type: SearchType][] = [
+      [['Tracks'], 'tracks'],
+      [['Albums', 'Tracks', 'Artist.albums'], 'artist.albums'],
+      [['Tracks', 'Albums', 'Artists'], 'artists'],
+    ]
+
+    describe.each(changes)('to %j while a search is running', (clicks, type) => {
+      const abandon = async () => {
+        const nonce = await startSearch('/search/artists')
+        for (const label of clicks) await app.click(label)
+        return nonce
+      }
+
+      it.each([['results', [artist]], ['empty answer', []]])('ignores its late %s', async (_name, response) => {
+        const nonce = await abandon()
+        const requests = sent().length
+        await app.receive({ nonce, response })
+        expect(search()).toMatchObject({ ...IDLE, searchType: type })
+        expect(reported()).toEqual([])
+        expect(sent()).toHaveLength(requests)
+      })
+
+      it('ignores the timeout', async () => {
+        await abandon()
+        await app.advance(30_000)
+        expect(search()).toMatchObject(IDLE)
+        expect(reported()).toEqual([])
+      })
+
+      it('can search again at once, undisturbed by the abandoned search', async () => {
+        const abandoned = await abandon()
+        expect(search()).toMatchObject({ ...IDLE, searchType: type })
+        await app.advance(20_000)
+        await app.click('SEARCH →')
+        const nonce = lastNonce()
+        expect(sent().at(-1)).toEqual({ nonce, request: { query: 'daft', type } })
+        await app.receive({ nonce: abandoned, response: [artist] })
+        await app.advance(10_000)
+        expect(search()).toMatchObject({ ...IDLE, searchLoading: true })
+        await app.receive({ nonce, response: [] })
+        expect(search()).toMatchObject({ searchError: null, searchLoading: false, searchResults: [] })
+      })
+    })
+
+    it('with Back does not show the results, or the details of one, as the other type', async () => {
+      const nonce = await startSearch('/search/artists')
+      await app.receive({ nonce, response: [artist] })
+      await app.click('Daft Punk')
+      expect(app.text()).toContain('✕ Close')
+      await app.goTo('/search/tracks')
+      expect(search()).toMatchObject({ ...IDLE, searchType: 'tracks' })
+      expect(reported()).toEqual([])
+    })
+
+    const finishes: [name: string, finish: (nonce: number) => Promise<void>][] = [
+      ['answer', (nonce) => app.receive({ nonce, response: [artist] })],
+      ['timeout', () => app.advance(30_000)],
+    ]
+    it.each(finishes)('with Back while a search is running does not display its late %s under the other type', async (_name, finish) => {
+      const nonce = await startSearch('/search/artists')
+      await app.goTo('/search/albums')
+      await finish(nonce)
+      expect(search()).toMatchObject({ ...IDLE, searchType: 'albums' })
+      expect(reported()).toEqual([])
+    })
+
+    it.each([
+      ['reply before returning', true, (nonce: number) => app.receive({ nonce, response: [artist] })],
+      ['empty reply after returning', false, (nonce: number) => app.receive({ nonce, response: [] })],
+      ['timeout before returning', true, () => app.advance(30_000)],
+      ['timeout after returning', false, () => app.advance(30_000)],
+    ] as const)('with Back then Forward leaves the abandoned search idle (%s)', async (_name, finishFirst, finish) => {
+      const nonce = await startSearch('/search/artists')
+      const requests = sent().length
+      await app.goTo('/search/albums')
+      if (finishFirst) await finish(nonce)
+      await app.goTo('/search/artists')
+      // Capture the state before delivering an answer that reaches the original page.
+      const onReturn = search()
+      if (!finishFirst) await finish(nonce)
+      expect(onReturn).toMatchObject({ ...IDLE, searchType: 'artists' })
+      expect(search()).toMatchObject(IDLE)
+      expect(reported()).toEqual([])
+      expect(sent()).toHaveLength(requests)
+    })
+
+    it('shows completed results again when history returns to their type', async () => {
+      const nonce = await startSearch('/search/artists')
+      await app.receive({ nonce, response: [artist] })
+      await app.goTo('/search/albums')
+      expect(reported()).toEqual([])
+      await app.goTo('/search/artists')
+      expect(search()).toMatchObject({ searchLoading: false, searchResults: [artist] })
+      expect(reported()).toEqual(['Daft Punk'])
+    })
+
+    it('with Back does not show the results as the other type when the next search cannot be sent', async () => {
+      const nonce = await startSearch('/search/artists')
+      await app.receive({ nonce, response: [artist] })
+      await app.goTo('/search/albums')
+      await app.close()
+      await app.click('SEARCH →')
+      expect(search()).toMatchObject({ ...IDLE, searchError: 'WebSocket not connected' })
+      expect(reported()).toEqual([])
+    })
+
+    it('to that of a history entry abandons the running search even if the new one cannot be sent', async () => {
+      await startSearch('/search/artists')
+      await app.close()
+      await app.run(() => search().onHistorySelect({ id: 4, query: 'discovery', resultCount: 1, timestamp: 1, type: 'albums' }))
+      const failed = { ...IDLE, searchError: 'WebSocket not connected', searchType: 'albums' }
+      expect(search()).toMatchObject(failed)
+      await app.advance(30_000)
+      expect(search()).toMatchObject(failed)
     })
   })
 

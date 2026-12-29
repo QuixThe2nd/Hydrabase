@@ -53,6 +53,8 @@ To run:
 bun start
 ```
 
+`bun start` serves the production web UI without changing the backend's `NODE_ENV`. `bun run dev` serves the development UI by default.
+
 Manual installs started with `bun start` will automatically check for updates when Hydrabase starts and periodically while it is running. Auto-update only applies to clean git checkouts outside Docker.
 
 To disable this behavior:
@@ -123,6 +125,8 @@ Nonces are optional but recommended, they can be any number, but should be uniqu
   "nonce": 0
 }
 ```
+
+An empty `response: []` means no results. There is no separate search error reply. The web UI reports an unavailable WebSocket when it cannot send a search, and times out a sent search after 30 seconds without a matching reply.
 
 ### 3. Lookups
 
