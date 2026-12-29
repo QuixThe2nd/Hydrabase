@@ -217,6 +217,15 @@ describe('DHT peer search', () => {
     await advance(MINUTE)
     expect(dht.searches).toHaveLength(0)
   })
+
+  it('resumes the fast search after the system clock was set back', async () => {
+    const { dht, peers } = await startNode()
+    peers.connect(PEER_A)
+    jest.setSystemTime(Date.now() - 60 * MINUTE)
+    peers.disconnect(PEER_A)
+    await advance(MINUTE)
+    expect(dht.searches.length).toBeGreaterThan(1)
+  })
 })
 
 describe('DHT peer dialling', () => {

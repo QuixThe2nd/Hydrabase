@@ -142,16 +142,17 @@ export class DHT_Node {
   // Arms the single search timer, counting from the last search so that repeated calls can
   // neither stack timers nor keep postponing the next search. PeerManager reports a lost peer
   // before forgetting it, hence `leaving`.
+  // Uses the monotonic clock: a system clock set back would postpone the search by that much.
   private readonly scheduleSearch = (attempt = 0, leaving?: Peer) => {
     if (this.lastSearchAt === undefined) return // isReady() runs the first search
     clearTimeout(this.searchTimer)
     const { reannounce } = this.config
     const hasPeers = this.peers.connectedPeers.some(peer => peer !== leaving)
     const interval = hasPeers ? reannounce : Math.min(PEERLESS_SEARCH_INTERVAL_MS * 2 ** attempt, reannounce)
-    this.searchTimer = setTimeout(() => this.search(hasPeers ? 0 : attempt + 1), Math.max(0, this.lastSearchAt + interval - Date.now()))
+    this.searchTimer = setTimeout(() => this.search(hasPeers ? 0 : attempt + 1), Math.max(0, this.lastSearchAt + interval - performance.now()))
   }
   private readonly search = (attempt = 0) => {
-    this.lastSearchAt = Date.now()
+    this.lastSearchAt = performance.now()
     this.scheduleSearch(attempt)
     this.announce()
   }
