@@ -3,6 +3,7 @@ import { and, eq, type InferSelectModel, like, or } from 'drizzle-orm'
 import type { DB } from '..'
 import type { Album } from '../../../types/hydrabase-schemas'
 
+import { saveBatch } from '../saveBatch'
 import { schema } from '../schema'
 
 type AlbumRow = InferSelectModel<typeof schema.album>
@@ -50,26 +51,23 @@ export class AlbumRepository {
       .map(map)
   }
   
-  upsertFromPeer(result: Album, peerAddress: `0x${string}`) {
-    const set = {
-      ...result,
-      address: peerAddress,
-      artists: result.artists.join(','),
-      external_urls: JSON.stringify(result.external_urls),
-    }
-    this.db.insert(schema.album).values(set).onConflictDoUpdate({ set, target: [schema.album.id, schema.album.plugin_id, schema.album.address] }).run()
-    this.changedHandlers.forEach(h => h())
+  upsertAllFromPeer(results: Album[], peerAddress: `0x${string}`): void {
+    this.upsertAll(results, { address: peerAddress })
   }
 
-  upsertFromPlugin(result: Album) {
-    const set = {
-      ...result,
-      address: '0x0',
-      artists: result.artists.join(','),
-      confidence: 1,
-      external_urls: JSON.stringify(result.external_urls),
-    }
-    this.db.insert(schema.album).values(set).onConflictDoUpdate({ set, target: [schema.album.id, schema.album.plugin_id, schema.album.address] }).run()
-    this.changedHandlers.forEach(h => h())
+  upsertAllFromPlugin(results: Album[]): void {
+    this.upsertAll(results, { address: '0x0', confidence: 1 })
+  }
+
+  private upsertAll(results: Album[], source: { address: `0x${string}`; confidence?: number }): void {
+    saveBatch(this.db, results, (tx, result) => {
+      const set = {
+        ...result,
+        ...source,
+        artists: result.artists.join(','),
+        external_urls: JSON.stringify(result.external_urls),
+      }
+      tx.insert(schema.album).values(set).onConflictDoUpdate({ set, target: [schema.album.id, schema.album.plugin_id, schema.album.address] }).run()
+    }, this.changedHandlers)
   }
 }
