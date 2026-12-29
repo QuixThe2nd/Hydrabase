@@ -37,7 +37,7 @@ describe('saved peers', () => {
 
     await connect(createApiClient())
 
-    // A peer that disconnected stays saved until another peer connects.
+    // A peer that disconnected stays saved.
     expect(repos.wsServer.getAll()).toEqual(['first.test:4100', 'second.test:4100'])
   })
 

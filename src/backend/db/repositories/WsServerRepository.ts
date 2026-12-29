@@ -1,3 +1,5 @@
+import { sql } from 'drizzle-orm'
+
 import type { DB } from '..'
 
 import { wsServer } from '../schema'
@@ -9,8 +11,9 @@ export class WsServerRepository {
     this.db.insert(wsServer).values({ hostname }).onConflictDoNothing().run()
   }
 
+  /** In the order in which they were saved. */
   getAll(): `${string}:${number}`[] {
-    return this.db.select({ hostname: wsServer.hostname }).from(wsServer).all().map(r => r.hostname as `${string}:${number}`)
+    return this.db.select({ hostname: wsServer.hostname }).from(wsServer).orderBy(sql`rowid`).all().map(r => r.hostname as `${string}:${number}`)
   }
 
   replaceAll(hostnames: `${string}:${number}`[]): void {

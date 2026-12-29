@@ -26,6 +26,8 @@ import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
 
 const CURRENT_VERSION = VERSION.trim()
+/** Saved peers are dialled one at a time on startup, and an unreachable one can take 10 seconds. */
+const MAX_SAVED_PEERS = 50
 const SWEEP_MS = 10_000
 /** The API client is not a peer, so it has no address that could be saved or dialled. */
 const API_HOSTNAME = 'API:0'
@@ -288,7 +290,7 @@ export default class PeerManager {
       const connectTrace = Trace.start(`[PEERS] Sending connect message to ${username}`)
       this.createAndSendMessage(address, this.nodeConfig.connectMessage, connectTrace)
       connectTrace.success()
-      this.repos.wsServer.replaceAll(this.connectedPeers.map(connected => connected.hostname))
+      this.savePeers()
     }
     const normalizedHostname = normalizeHostname(hostname)
     this.knownPeers.add(normalizedHostname)
@@ -392,6 +394,13 @@ export default class PeerManager {
     return this.findConnectedPeer(normalizedHostname)?.address
       ?? this.recentPeerAddresses.get(normalizedHostname)
       ?? authenticatedPeers.get(normalizedHostname)?.address
+  }
+
+  /** Moves the connected peers to the end of the saved list, so the offline ones that connected longest ago are dropped first. */
+  private savePeers(): void {
+    const connected = this.connectedPeers.map(({ hostname }) => hostname)
+    const offline = this.repos.wsServer.getAll().filter(hostname => hostname !== API_HOSTNAME && !connected.includes(hostname))
+    this.repos.wsServer.replaceAll([...offline, ...connected].slice(-MAX_SAVED_PEERS))
   }
 
   private syncPeerAnnouncements(peer: Peer, trace: Trace): void {
