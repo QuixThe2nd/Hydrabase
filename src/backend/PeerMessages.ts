@@ -5,12 +5,26 @@ import type { PeerMap } from './PeerMap'
 import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 import { Trace } from '../utils/trace'
+import { Signature } from './crypto/Signature'
 
 const BATCH_SIZE = 50
 const MAX_HOPS = 5
 const TTL_MS = 21_600_000 // 6 hours
 
 const isExpired = ({ timestamp, ttl }: MessageEnvelope) => timestamp + ttl <= Date.now()
+
+const getSignedText = ({ from, payload, timestamp, to }: Omit<MessageEnvelope, 'sig' | 'ttl'>) => `${from}:${to}:${timestamp}:${payload}`
+
+/** Unlike `Signature.verify`, this does not log the text, because that is somebody's private message. */
+const isSignedBySender = (envelope: MessageEnvelope): boolean => {
+  // Nothing else can hold a colon before the payload, so without one here the text belongs to these fields only.
+  if (envelope.to.includes(':')) return false
+  const text = getSignedText(envelope)
+  try {
+    const signature = Signature.fromString(envelope.sig)
+    return signature.message === text && signature.recoverSigner(text) === envelope.from
+  } catch { return false } // Malformed
+}
 
 const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? '' : 's'}`
 
@@ -31,9 +45,9 @@ export class PeerMessages {
   public createAndSend(to: `0x${string}`, payload: string, trace: Trace): void {
     const from = this.account.address
     const timestamp = Date.now()
-    const sig = this.account.sign(`${from}:${to}:${timestamp}:${payload}`, trace).toString()
+    const sig = this.account.sign(getSignedText({ from, payload, timestamp, to }), trace).toString()
     const envelope: MessageEnvelope = { from, payload, sig, timestamp, to, ttl: TTL_MS }
-    this.record(envelope)
+    if (!this.isKnown(envelope)) this.history.push(envelope)
     this.send(envelope, trace)
   }
 
@@ -55,14 +69,14 @@ export class PeerMessages {
   }
 
   public handleBatch({ packets }: MessageBatch, peer: Peer, trace: Trace): void {
-    const counts = { accepted: 0, duplicate: 0, expired: 0, hop_limit: 0 }
+    const counts = { accepted: 0, duplicate: 0, expired: 0, hop_limit: 0, invalid: 0 }
     let relayed = 0
     for (const packet of packets) {
       const { forwarded, status } = this.receive(packet, peer, trace)
       counts[status]++
       relayed += forwarded
     }
-    trace.step(`[HIP2] Processed message batch from ${peer.username} (${peer.address}): ${counts.accepted} accepted, ${relayed} relayed, ${counts.duplicate} duplicates, ${counts.expired} expired, ${counts.hop_limit} over hop limit`)
+    trace.step(`[HIP2] Processed message batch from ${peer.username} (${peer.address}): ${counts.accepted} accepted, ${relayed} relayed, ${counts.duplicate} duplicates, ${counts.expired} expired, ${counts.hop_limit} over hop limit, ${counts.invalid} invalid`)
   }
 
   public send(envelope: MessageEnvelope, trace: Trace): number {
@@ -123,11 +137,18 @@ export class PeerMessages {
     if (held.length === 1) trace.step(`[HIP2] Storing messages for offline recipient ${envelope.to}`)
   }
 
+  private isKnown(envelope: MessageEnvelope): boolean {
+    const hash = Bun.hash(JSON.stringify(envelope))
+    return this.history.some(known => Bun.hash(JSON.stringify(known)) === hash)
+  }
+
   /** Processes a message without logging its outcome, which is `summary`. */
-  private receive({ envelope, hops }: MessagePacket, peer: Peer, trace: Trace): { forwarded: number; status: 'accepted' | 'duplicate' | 'expired' | 'hop_limit'; summary: string } {
+  private receive({ envelope, hops }: MessagePacket, peer: Peer, trace: Trace): { forwarded: number; status: 'accepted' | 'duplicate' | 'expired' | 'hop_limit' | 'invalid'; summary: string } {
     if (isExpired(envelope)) return { forwarded: 0, status: 'expired', summary: `[HIP2] Dropping expired message for ${envelope.to} from ${peer.address}` }
     if (hops > MAX_HOPS) return { forwarded: 0, status: 'hop_limit', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: hop limit exceeded (${hops})` }
-    if (!this.record(envelope)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${envelope.to}` }
+    if (this.isKnown(envelope)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${envelope.to}` }
+    if (!isSignedBySender(envelope)) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: invalid signature` }
+    this.history.push(envelope)
 
     this.peers.get('0x0')?.sendMessagePacket({ envelope, hops }, trace)
     this.holdIfOffline(envelope, trace)
@@ -135,14 +156,6 @@ export class PeerMessages {
 
     const forwarded = this.broadcast(envelope, hops + 1, trace, peer.address)
     return { forwarded, status: 'accepted', summary: `[HIP2] Relayed message for ${envelope.to} to ${count(forwarded, 'peer')} at hop ${hops + 1}` }
-  }
-
-  /** Adds a message to the history and returns whether it was new. */
-  private record(envelope: MessageEnvelope): boolean {
-    const hash = Bun.hash(JSON.stringify(envelope))
-    if (this.history.some(known => Bun.hash(JSON.stringify(known)) === hash)) return false
-    this.history.push(envelope)
-    return true
   }
 
   private shareHeld(peer: Peer): void {

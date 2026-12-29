@@ -31,12 +31,15 @@ export class Signature implements SignatureObj {
     const { recid, signature } = secp256k1.ecdsaSign(hashMessage(message), privKey)
     return new Signature({ message, recid, signature })
   }
+  /** The address that signed this message. Throws if the signature is malformed. */
+  public readonly recoverSigner = (message: string): string => `0x${keccak256(secp256k1.ecdsaRecover(this.signature, this.recid, hashMessage(message), false).slice(1)).slice(-40)}`
+
   public readonly toString = (): string => SuperJSON.stringify({ message: this.message, recid: this.recid, signature: this.signature } satisfies SignatureObj)
 
   public readonly verify = (message: string, address: string, trace: Trace) => {
     trace.step(`[SIGN] Verifying message '${message}' from ${address}`)
     if (message !== this.message) return trace.fail(`[SIGN] Expected '${message}' - Signed '${this.message}'`)
-    const signer = `0x${keccak256(secp256k1.ecdsaRecover(this.signature, this.recid, hashMessage(message), false).slice(1)).slice(-40)}`
+    const signer = this.recoverSigner(message)
     if (signer !== address) return trace.fail(`[SIGN] Expected ${address} - Signed by ${signer}`)
     return true
   }
