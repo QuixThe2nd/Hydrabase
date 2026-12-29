@@ -4,11 +4,12 @@ import type { Config } from '../types/hydrabase'
 import type { MessageEnvelope, Request, Response } from '../types/hydrabase-schemas'
 import type { Peer } from './Peer'
 
-import { type HydrabaseGlobal } from '../utils/log'
+import { error, type HydrabaseGlobal } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { Account, getPrivateKey } from './crypto/Account'
 import { startDatabase } from './db'
 import { startDevWatchers } from './devWatch'
+import { joinNetwork } from './joinNetwork'
 import MetadataManager from './metadata'
 import ITunes from './metadata/plugins/iTunes'
 import Spotify from './metadata/plugins/Spotify'
@@ -96,8 +97,8 @@ export class Node {
 // eslint-disable-next-line max-lines-per-function
 export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): Promise<Node> => {
   const trace = Trace.start('STARTUP')
-  trace.step('1/14 Using UPnP')
-  await requestPort(CONFIG.node)
+  trace.step('1/14 Using UPnP in background')
+  const portRequest = requestPort(CONFIG.node).catch((err: unknown) => error('ERROR:', '[UPnP] Port request failed', { err }))
   trace.step('2/14 Fetching private key')
   const key = await getPrivateKey()
   trace.step('3/14 Initialising account')
@@ -197,10 +198,13 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const dhtNode = new DHT_Node(peerManager, CONFIG.dht, CONFIG.node, repos.dhtNode)
   trace.step('12/14 Starting stats reporter')
   new StatsReporter(CONFIG.node, account, metadataManager.installedPlugins, peerManager, dhtNode, repos)
-  trace.step('13/14 Loading cached peers')
-  await peerManager.loadCache(CONFIG.bootstrapPeers.split(','), cachedPeers)
+  trace.step('13/14 Loading cached peers in background')
   trace.step('14/14 Waiting for DHT in background')
-  dhtNode.isReady()
+  joinNetwork({
+    announce: dhtNode.isReady,
+    connectToPeers: () => peerManager.loadCache(CONFIG.bootstrapPeers.split(','), cachedPeers),
+    portRequest,
+  })
   trace.success()
   return node
 }
