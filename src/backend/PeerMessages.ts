@@ -8,10 +8,12 @@ import { Trace } from '../utils/trace'
 import { Signature } from './crypto/Signature'
 
 const BATCH_SIZE = 50
+const MAX_CLOCK_LEAD_MS = 600_000 // 10 minutes
 const MAX_HOPS = 5
 const TTL_MS = 21_600_000 // 6 hours
 
-const isExpired = ({ timestamp, ttl }: MessageEnvelope) => timestamp + ttl <= Date.now()
+/** The signature does not cover `ttl`, so it can only shorten the life of a message. */
+const isExpired = ({ timestamp, ttl }: MessageEnvelope) => timestamp + Math.min(ttl, TTL_MS) <= Date.now()
 
 const getSignedText = ({ from, payload, timestamp, to }: Omit<MessageEnvelope, 'sig' | 'ttl'>) => `${from}:${to}:${timestamp}:${payload}`
 
@@ -145,6 +147,7 @@ export class PeerMessages {
   /** Processes a message without logging its outcome, which is `summary`. */
   private receive({ envelope, hops }: MessagePacket, peer: Peer, trace: Trace): { forwarded: number; status: 'accepted' | 'duplicate' | 'expired' | 'hop_limit' | 'invalid'; summary: string } {
     if (isExpired(envelope)) return { forwarded: 0, status: 'expired', summary: `[HIP2] Dropping expired message for ${envelope.to} from ${peer.address}` }
+    if (envelope.timestamp > Date.now() + MAX_CLOCK_LEAD_MS) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: timestamp too far in the future` }
     if (hops > MAX_HOPS) return { forwarded: 0, status: 'hop_limit', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: hop limit exceeded (${hops})` }
     if (this.isKnown(envelope)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${envelope.to}` }
     if (!isSignedBySender(envelope)) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: invalid signature` }
