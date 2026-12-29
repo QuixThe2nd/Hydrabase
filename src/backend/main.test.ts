@@ -800,6 +800,23 @@ describe('PeerManager reconnect hardening', () => {
     first.socket.close()
   })
 
+  it('owns the connection to a peer while it is connected or waiting to be reconnected', async () => {
+    const address = '0xcafebabecafebabecafebabecafebabecafebabe' as `0x${string}`
+    const hostname = 'mock-owned:4545' as `${string}:${number}`
+    const { socket } = makeMockSocket(address, hostname)
+    expect(peerManager1.ownsConnection(hostname)).toBe(false)
+
+    expect(await peerManager1.add(socket, trace.child('owned connection add'))).toBe(true)
+    expect(peerManager1.ownsConnection(hostname)).toBe(true)
+
+    socket.close()
+    expect(peerManager1.peers.has(address)).toBe(false)
+    expect(peerManager1.ownsConnection(hostname)).toBe(true)
+
+    peerManager1.purgePeerCache() // cancels the pending reconnect
+    expect(peerManager1.ownsConnection(hostname)).toBe(false)
+  })
+
   it('ignores stale close events from superseded peer objects', async () => {
     const address = '0xdecafbaddecafbaddecafbaddecafbaddecafbad' as `0x${string}`
     const hostname = 'mock-stale:4545' as `${string}:${number}`
