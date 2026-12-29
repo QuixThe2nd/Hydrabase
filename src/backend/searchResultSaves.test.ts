@@ -371,6 +371,26 @@ describe('follow-up searches of saved results', () => {
     expect(idsOf(await manager.albumTracks('soul_linked', address => address === PEER_ADDRESS ? 0.9 : 0.1))).toEqual(['right'])
   })
 
+  it.each(followUpSearches)('averages the confidence of $type results with that of a source only peers saved', async ({ table, type }) => {
+    await save({ albums: [album(SEED_ID)], artists: [artist(SEED_ID)] })
+    repos.album.upsertAllFromPeer([album('known', { soul_id: 'soul_peers' })], PEER_ADDRESS)
+    repos.artist.upsertAllFromPeer([artist('known', { soul_id: 'soul_peers' })], PEER_ADDRESS)
+    const plugin = createPlugin({ [table]: [makeRow[table]('found')] })
+
+    const [ownSource] = await ask(type, soulId(SEED_ID), plugin)
+    const [peerSource] = await ask(type, 'soul_peers', plugin)
+    expect(ownSource?.confidence).toBe(0.25)
+    expect(peerSource?.confidence).toBeCloseTo(0.425) // The peer's 0.25 at full trust gives the source 0.6
+  })
+
+  it.each(searches)('hashes the shortened plugin and result ID into the soul ID of $type results', async ({ followsCache, table, type }) => {
+    await save({ albums: [album(SEED_ID)], artists: [artist(SEED_ID)] })
+    const manager = new MetadataManager([createPlugin({ [table]: [makeRow[table]('found')] })], repos, 12)
+
+    const results = await manager.handleRequest({ query: followsCache ? soulId(SEED_ID) : 'found', type }, () => 1)
+    expect(results.map(({ soul_id }) => soul_id)).toEqual([`soul_${Bun.hash('TestPlugin:f')}`])
+  })
+
   it.each(artistSearches)('does not let a peer add rows to an artist through $type', async ({ table, type }) => {
     await save({ artists: [artist('known')] })
     await createPeer([{ ...makeRow[table]('claimed'), artist_id: 'known' }]).search(type, soulId('known'), trace)
