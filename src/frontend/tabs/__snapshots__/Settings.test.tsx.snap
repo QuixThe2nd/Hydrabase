@@ -1,0 +1,235 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`SettingsForm matches the recorded markup when nothing is locked 1`] = `
+"<div style="display:grid;gap:16px">
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">General</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">API Key</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value=""/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Bootstrap Peers</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="peer.example:4000"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Soul ID Cutoff</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="number" value="32"/>
+</label>
+<label style="align-items:center;display:flex;gap:8px;margin-top:22px">
+<input type="checkbox"/>
+<span style="color:#4a6070;font-size:12px">Enable Telemetry (Sentry)</span>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">Node</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Username</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="old-name"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Hostname</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="node.example"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Connect Message</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="Hello!"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Bio</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value=""/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Listen Address</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="127.0.0.1"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Port</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="number" value="4100"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Preferred Transport</span>
+<select style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1">
+<option value="TCP" selected="">TCP</option>
+<option value="UTP">UTP</option>
+</select>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Node IP (auto-managed)</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="203.0.113.7"/>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">RPC &amp; DHT</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">RPC Prefix</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="old-prefix"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Bootstrap Nodes</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="dht.example:6881"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Reannounce</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="number" value="900"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Room Seed</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="old-room"/>
+</label>
+<label style="align-items:center;display:flex;gap:8px;margin-top:22px">
+<input type="checkbox" checked=""/>
+<span style="color:#4a6070;font-size:12px">Require Ready</span>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">Formulas</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Plugin Confidence</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="x / 2"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Final Confidence</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="text" value="avg(x)"/>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">UPnP</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">UPnP Reannounce</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="number" value="1800"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">UPnP TTL</span>
+<input style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:1" type="number" value="3600"/>
+</label>
+</div>
+</div>
+</div>"
+`;
+
+exports[`SettingsForm matches the recorded markup when every setting is locked 1`] = `
+"<div style="display:grid;gap:16px">
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">General</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">API Key</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="old-key"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Bootstrap Peers</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="peer.example:4000"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Soul ID Cutoff</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="number" value="32"/>
+</label>
+<label style="align-items:center;display:flex;gap:8px;margin-top:22px">
+<input disabled="" type="checkbox" checked=""/>
+<span style="color:#4a6070;font-size:12px">Enable Telemetry (Sentry)</span>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">Node</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Username</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="old-name"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Hostname</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="node.example"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Connect Message</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="Hello!"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Bio</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="old bio"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Listen Address</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="127.0.0.1"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Port</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="number" value="4100"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Preferred Transport</span>
+<select disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7">
+<option value="TCP">TCP</option>
+<option value="UTP" selected="">UTP</option>
+</select>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Node IP (auto-managed)</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="203.0.113.7"/>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">RPC &amp; DHT</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">RPC Prefix</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="old-prefix"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Bootstrap Nodes</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="dht.example:6881"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Reannounce</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="number" value="900"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Room Seed</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="old-room"/>
+</label>
+<label style="align-items:center;display:flex;gap:8px;margin-top:22px">
+<input disabled="" type="checkbox"/>
+<span style="color:#4a6070;font-size:12px">Require Ready</span>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">Formulas</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Plugin Confidence</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="x / 2"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">Final Confidence</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="text" value="avg(x)"/>
+</label>
+</div>
+</div>
+<div style="border:1px solid #1a2535;border-radius:10px;padding:12px">
+<h3 style="margin-bottom:10px;margin-top:0">UPnP</h3>
+<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr))">
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">UPnP Reannounce</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="number" value="1800"/>
+</label>
+<label style="display:grid;gap:6px">
+<span style="color:#4a6070;font-size:12px">UPnP TTL</span>
+<input disabled="" style="background:rgba(255,255,255,.03);border:1px solid #1a2535;border-radius:8px;color:#c8d8e8;font-family:inherit;font-size:13px;padding:9px 10px;opacity:0.7" type="number" value="3600"/>
+</label>
+</div>
+</div>
+</div>"
+`;
