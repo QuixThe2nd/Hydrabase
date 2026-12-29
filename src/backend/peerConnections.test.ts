@@ -270,7 +270,6 @@ describe('a new connection', () => {
       ['Hello!'],
       ['system:connection_attempt_failed'],
       ['for newcomer'],
-      ['for newcomer', 'Hello!', 'system:connection_attempt_failed'],
       ['for offline'],
     ])
     expect(existing.take()[0]).toEqual({ announce: { hostname: 'newcomer.test:1' } })

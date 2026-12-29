@@ -132,12 +132,11 @@ describe('messages for an offline peer', () => {
     sender.send({ message: { envelope: createEnvelope(late), hops: 0 } })
 
     await connect(before)
-    expect(takeBatchedPayloads(before)).toEqual(['Hello!', 'hi'])
+    expect(takeBatchedPayloads(before)).toEqual(['hi'])
     await connect(late)
-    // Once as a held message, and once with everything else in the history that was meant for this peer.
-    expect(takeBatchedPayloads(late)).toEqual(['hi', 'hi', 'Hello!'])
+    expect(takeBatchedPayloads(late)).toEqual(['hi'])
     await connect(after)
-    expect(takeBatchedPayloads(after)).toEqual(['Hello!'])
+    expect(takeBatchedPayloads(after)).toEqual([])
   })
 
   it('are delivered 50 at a time', async () => {
@@ -147,7 +146,7 @@ describe('messages for an offline peer', () => {
 
     await connect(late)
 
-    expect(takeBatches(late).map(packets => packets.length)).toEqual([50, 50, 20, 50, 50, 21])
+    expect(takeBatches(late).map(packets => packets.length)).toEqual([50, 50, 20])
   })
 
   it('are held for the web UI when they are global chat messages, and shared only while it is closed', async () => {
@@ -158,7 +157,7 @@ describe('messages for an offline peer', () => {
     await connect(api)
     expect(takeBatchedPayloads(api)).toEqual(['hi all'])
     await connect(late)
-    expect(takeBatchedPayloads(late)).toEqual(['Hello!'])
+    expect(takeBatchedPayloads(late)).toEqual([])
   })
 
   it('are not delivered or shared once they have expired', async () => {
@@ -169,10 +168,31 @@ describe('messages for an offline peer', () => {
     jest.useFakeTimers({ now: Date.now() + MINUTE })
 
     await connect(other)
-    expect(takeBatchedPayloads(other)).toEqual(['Hello!', 'long'])
+    expect(takeBatchedPayloads(other)).toEqual(['long'])
     await connect(late)
-    expect(takeBatchedPayloads(late)).toEqual(['long', 'long', 'Hello!'])
+    expect(takeBatchedPayloads(late)).toEqual(['long'])
   })
+})
+
+it('sends a peer each message once per connection: the greeting, what was held for it, and then the rest of its history', async () => {
+  const start = Date.now()
+  jest.useFakeTimers({ now: start })
+  const [firstConnection, secondConnection, sender] = [createRemotePeer('recipient'), createRemotePeer('recipient'), createRemotePeer('sender')]
+  const { connect } = await createConnectedNode(sender)
+  await connect(firstConnection)
+  sender.send({ message: { envelope: createEnvelope(firstConnection, 'while connected'), hops: 0 } })
+  firstConnection.socket.close()
+  jest.setSystemTime(start + 1)
+  sender.send({ message: { envelope: createEnvelope(firstConnection, 'while away'), hops: 0 } })
+
+  await connect(secondConnection)
+
+  const sent = secondConnection.take().flatMap(({ message, message_batch }) => message ? [[message]] : message_batch ? [message_batch.packets] : [])
+  expect(sent.map(packets => packets.map(({ envelope: { payload, timestamp } }) => [payload, timestamp - start]))).toEqual([
+    [['Hello!', 1]],
+    [['while away', 1]],
+    [['Hello!', 0], ['while connected', 0]],
+  ])
 })
 
 describe('messages for this node itself', () => {
