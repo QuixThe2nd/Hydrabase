@@ -894,10 +894,20 @@ describe('search', () => {
 
   it('cancels the pending search timeout on unmount', async () => {
     await start('/search')
-    await query('slow')
-    expect(search().searchLoading).toBe(true)
-    await app.unmount()
-    expect(app.pendingTimers()).toBe(0)
+    const timers = spyOn(globalThis, 'setTimeout')
+    const cleared = spyOn(globalThis, 'clearTimeout')
+    try {
+      await query('slow')
+      expect(search().searchLoading).toBe(true)
+      const index = timers.mock.calls.findIndex(([, delay]) => delay === 30_000)
+      expect(index).toBeGreaterThanOrEqual(0)
+      const timer = timers.mock.results[index]?.value
+      await app.unmount()
+      expect(cleared).toHaveBeenCalledWith(timer)
+    } finally {
+      timers.mockRestore()
+      cleared.mockRestore()
+    }
   })
 
   it('edits the search history through the node', async () => {
