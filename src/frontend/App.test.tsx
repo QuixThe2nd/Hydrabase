@@ -377,6 +377,15 @@ describe('incoming messages', () => {
     expect(logs().at(-1)).toBe(expected)
   })
 
+  it('accepts peer_stats before any peer page was opened', async () => {
+    await start()
+    const consoleWarn = spyOn(console, 'warn').mockImplementation(() => undefined)
+    await app.receive({ nonce: 1, peer_stats: { address: ALICE } })
+    expect(consoleWarn).toHaveBeenCalledTimes(1)
+    consoleWarn.mockRestore()
+    expect(logs()).toHaveLength(2)
+  })
+
   it('hands peer_stats to the open peer page', async () => {
     await start('/peers')
     await app.receive({ stats_peers: [peer(ALICE, connection())] })
@@ -606,6 +615,15 @@ describe('settings', () => {
     expect(settings()).toMatchObject({ config: null, isLoading: true })
     await app.receive({ nonce: 1, runtime_config: runtimeConfig('me') })
     expect(settings()).toMatchObject({ config: { desired: { node: { username: 'me' } } }, error: null, isLoading: false })
+  })
+
+  it('loads again after a reconnect, keeping the config it had', async () => {
+    await startSettings()
+    await app.close()
+    await app.advance(5000)
+    expect(settings().isLoading).toBe(false)
+    await app.open()
+    expect(settings()).toMatchObject({ config: { desired: { node: { username: 'before' } } }, isLoading: true })
   })
 
   it('refreshes on request', async () => {
