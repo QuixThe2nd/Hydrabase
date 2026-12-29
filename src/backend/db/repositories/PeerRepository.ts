@@ -31,15 +31,8 @@ export class PeerRepository {
     let totalMismatches = 0
 
     for (const table of ['tracks', 'artists', 'albums'] as const) {
-      for (const { match, mismatch, plugin_id } of this.db.all<PluginAccuracy>(sql.raw(`
-        SELECT peer.plugin_id, COUNT(local.id) AS match, COUNT(*) - COUNT(local.id) AS mismatch
-        FROM ${table} peer
-        LEFT JOIN ${table} local
-          ON local.id = peer.id AND local.plugin_id = peer.plugin_id AND local.address = '0x0'
-        WHERE peer.address = '${address}'
-        GROUP BY peer.plugin_id
-      `))) {
-        if (installedPluginIds.has(plugin_id)) continue
+      for (const { match, mismatch, plugin_id } of this.getMatchStats(table, address)) {
+        if (!installedPluginIds.has(plugin_id)) continue
         totalMatches += match
         totalMismatches += mismatch
       }
@@ -61,7 +54,7 @@ export class PeerRepository {
 
   countByAddress(table: 'albums' | 'artists' | 'tracks', address: `0x${string}`): number {
     return this.db.all<{ n: number }>(
-      sql.raw(`SELECT COUNT(*) AS n FROM ${table} WHERE address = '${address}'`)
+      sql`SELECT COUNT(*) AS n FROM ${sql.raw(table)} WHERE address = ${address}`
     )[0]?.n ?? 0
   }
 
