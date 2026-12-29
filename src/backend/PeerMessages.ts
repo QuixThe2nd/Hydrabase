@@ -133,7 +133,8 @@ export class PeerMessages {
   }
 
   private holdIfOffline(envelope: MessageEnvelope, trace: Trace): void {
-    if (this.peers.has(envelope.to)) return
+    // This node is never in its own peer list, but it already has its messages.
+    if (envelope.to === this.account.address || this.peers.has(envelope.to)) return
     const held = this.held.get(envelope.to) ?? new Map<string, MessageEnvelope>()
     const key = getKey(envelope)
     if (held.has(key)) {
