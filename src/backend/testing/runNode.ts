@@ -6,7 +6,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { RouterScript } from './scriptedRouter'
+import type { RouterOptions } from './scriptedRouter'
 
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
@@ -20,6 +20,7 @@ const REPO_DIR = path.resolve(import.meta.dir, '../../..')
 const WAIT_TIMEOUT_MS = 30_000
 /** Docker kills a container this long after asking it to stop. */
 const STOP_GRACE_MS = 10_000
+const EVENT_PREFIX = 'EVENT '
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -51,13 +52,25 @@ const createWorkDir = (cachedPeers: Hostname[]): string => {
   return cwd
 }
 
+/** What the scripted router reported, plus `ready` once the node is up and its port request has finished. */
+const parseEvents = (stdout: string): string[] => {
+  const unfinished = ['STARTUP (', '[UPnP] Requesting port']
+  const events: string[] = []
+  for (const line of stdout.split('\n')) {
+    if (line.startsWith(EVENT_PREFIX)) events.push(line.slice(EVENT_PREFIX.length))
+    const finished = unfinished.findIndex(trace => line.includes(trace))
+    if (finished === -1) continue
+    unfinished.splice(finished, 1)
+    if (unfinished.length === 0) events.push('ready')
+  }
+  return events
+}
+
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. */
 // eslint-disable-next-line max-lines-per-function
-export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], cleanup = 'finish', router = 'grant:0' }: {
+export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router }: RouterOptions & {
   bootstrapPeers?: Hostname[]
   cachedPeers?: Hostname[]
-  cleanup?: 'finish' | 'hang'
-  router?: RouterScript
 }) => {
   const cwd = createWorkDir(cachedPeers)
   const port = await getFreePort()
@@ -74,18 +87,23 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], cleanup =
       HYDRABASE_NODE_PORT: String(port),
       HYDRABASE_NODE_PREFERTRANSPORT: 'TCP',
       PATH: process.env['PATH'],
-      TEST_ROUTER: router,
-      TEST_ROUTER_CLEANUP: cleanup,
+      TEST_ROUTER: JSON.stringify(router),
     },
     stderr: 'pipe',
     stdout: 'pipe',
   })
-  let output = ''
-  const collect = async (stream: ReadableStream<Uint8Array>) => {
+  let stderr = ''
+  let stdout = ''
+  const collect = async (stream: ReadableStream<Uint8Array>, append: (text: string) => void) => {
     const decoder = new TextDecoder()
-    for await (const chunk of stream) output += decoder.decode(chunk, { stream: true })
+    for await (const chunk of stream) append(decoder.decode(chunk, { stream: true }))
   }
-  const drained = Promise.all([collect(child.stdout), collect(child.stderr)])
+  const drained = Promise.all([
+    collect(child.stdout, text => { stdout += text }),
+    collect(child.stderr, text => { stderr += text }),
+  ])
+  const events = () => parseEvents(stdout)
+  const output = () => stdout + stderr
   cleanups.push(async () => {
     child.kill('SIGKILL')
     await child.exited
@@ -95,16 +113,25 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], cleanup =
   const waitUntil = async (what: string, isDone: () => boolean | Promise<boolean>) => {
     const deadline = Date.now() + WAIT_TIMEOUT_MS
     while (!await isDone()) {
-      if (child.exitCode !== null || Date.now() > deadline) throw new Error(`Gave up waiting for ${what} (exit code ${child.exitCode})\n${output}`)
+      if (child.exitCode !== null || Date.now() > deadline) throw new Error(`Gave up waiting for ${what} (exit code ${child.exitCode})\n${output()}`)
       await Bun.sleep(20)
     }
   }
 
   return {
     answersHttp: () => waitUntil('HTTP', () => fetch(`http://127.0.0.1:${port}/`).then(res => res.ok, () => false)),
-    finishesStartup: () => waitUntil('startup to finish', () => /STARTUP \(/u.test(output)),
-    output: () => output,
-    prints: (text: string) => waitUntil(`"${text}"`, () => output.includes(text)),
+    events,
+    exits: async () => {
+      await child.exited
+      await drained
+      return { code: child.exitCode, signal: child.signalCode }
+    },
+    finishesStartup: () => waitUntil('startup to finish', () => /STARTUP \(/u.test(stdout)),
+    kill: (signal: NodeJS.Signals) => child.kill(signal),
+    output,
+    prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
+    reports: (event: string) => waitUntil(`event "${event}"`, () => events().includes(event)),
+    stderr: () => stderr,
     terminate: async () => {
       child.kill('SIGTERM')
       const exitCode = await Promise.race([child.exited, Bun.sleep(STOP_GRACE_MS).then(() => 'still running')])

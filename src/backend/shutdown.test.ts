@@ -1,49 +1,36 @@
-import { describe, expect, it } from 'bun:test'
-import path from 'path'
+import { afterEach, describe, expect, it } from 'bun:test'
 
-import type { Scenario } from './fixtures/shutdownPreload'
+import { runNode, startPeer, stopAll } from './testing/runNode'
 
-const ENTRYPOINT = path.join(import.meta.dir, 'index.ts')
-const PRELOAD = path.join(import.meta.dir, 'fixtures', 'shutdownPreload.ts')
-const EVENT_PREFIX = 'EVENT '
 const TEST_TIMEOUT_MS = 30_000
-const CHILD_TIMEOUT_MS = 20_000
 // `docker stop` sends SIGKILL this long after SIGTERM.
 const DOCKER_STOP_GRACE_MS = 10_000
+const NO_OPEN_PORTS = '[ROUTER] open ports: none'
+const SCENARIOS = {
+  'mapped': { router: 'grant:0' },
+  'silent router': { cleanup: 'hang' },
+  'slow addon': { addon: 'slow' },
+  'slow router': { cleanup: 'slow' },
+  'unanswered request': { router: 'silent' },
+  'unmapped': { router: 'refuse:0' },
+} as const
 
-/** Runs the real entrypoint in a child process, sending each signal once the child reports its event. */
-const stopNode = async (scenario: Scenario, signals: Record<string, NodeJS.Signals>) => {
-  const child = Bun.spawn([process.execPath, '--preload', PRELOAD, ENTRYPOINT, scenario], {
-    env: { ...process.env, HYDRABASE_NODE_PORT: '4871', HYDRABASE_TELEMETRY: 'false' },
-    killSignal: 'SIGKILL',
-    stderr: 'pipe',
-    stdout: 'pipe',
-    timeout: CHILD_TIMEOUT_MS,
-  })
-  const stderr = new Response(child.stderr).text()
+const lastRouterReport = (output: string) => output.match(/\[ROUTER\] open ports: .*/gu)?.at(-1)
 
-  let stdout = ''
+/** Runs a node and sends each signal once the node reports its event. */
+const stopNode = async (scenario: keyof typeof SCENARIOS, signals: Record<string, NodeJS.Signals>) => {
+  const node = await runNode(SCENARIOS[scenario])
   let signalledAt = 0
-  const unsent = new Map(Object.entries(signals))
-  const decoder = new TextDecoder()
-  for await (const chunk of child.stdout) {
-    stdout += decoder.decode(chunk, { stream: true })
-    for (const [event, signal] of unsent) {
-      if (!stdout.includes(`${EVENT_PREFIX}${event}\n`)) continue
-      unsent.delete(event)
-      signalledAt ||= performance.now()
-      child.kill(signal)
-    }
-  }
-  await child.exited
-
-  return {
-    elapsedMs: performance.now() - signalledAt,
-    events: stdout.split('\n').filter(line => line.startsWith(EVENT_PREFIX)).map(line => line.slice(EVENT_PREFIX.length)),
-    exit: { code: child.exitCode, signal: child.signalCode },
-    stderr: await stderr,
-  }
+  await Promise.all(Object.entries(signals).map(async ([event, signal]) => {
+    await node.reports(event)
+    signalledAt ||= performance.now()
+    node.kill(signal)
+  }))
+  const exit = await node.exits()
+  return { elapsedMs: performance.now() - signalledAt, events: node.events(), exit, stderr: node.stderr() }
 }
+
+afterEach(stopAll)
 
 describe('stopping the node', () => {
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -103,4 +90,54 @@ describe('stopping the node in the middle of router work', () => {
     expect(exit).toEqual({ code: 0, signal: null })
     expect(events.slice(events.indexOf('ready'))).toEqual(['ready', 'destroy TCP', 'destroy UDP', 'cleanup start', 'cleanup done'])
   }, TEST_TIMEOUT_MS)
+})
+
+describe('stopping the node while something has not answered', () => {
+  it('releases a port the router opens after shutdown began', async () => {
+    const node = await runNode({ router: 'grant-after-sigterm:500' })
+    await node.reports('create TCP')
+    expect(await node.terminate()).toBe(0)
+    expect(lastRouterReport(node.output())).toBe(NO_OPEN_PORTS)
+    expect(node.events()).not.toContain('create UDP')
+  })
+
+  it('releases a port the router opens after a second signal', async () => {
+    const node = await runNode({ router: 'grant-after-sigterm:500' })
+    await node.reports('create TCP')
+    node.kill('SIGINT')
+    expect(await node.terminate()).toBe(0)
+    expect(lastRouterReport(node.output())).toBe(NO_OPEN_PORTS)
+  })
+
+  it('releases a port the router opened after the request timed out', async () => {
+    const node = await runNode({ router: 'grant:5500' })
+    await node.prints('[ROUTER] open ports: TCP')
+    expect(await node.terminate()).toBe(0)
+    expect(lastRouterReport(node.output())).toBe(NO_OPEN_PORTS)
+  })
+
+  it('exits while the router has not answered', async () => {
+    const node = await runNode({ router: 'silent' })
+    await node.reports('create TCP')
+    expect(await node.terminate()).toBe(0)
+  })
+
+  it('exits when the router answers neither the request nor the removal', async () => {
+    const node = await runNode({ cleanup: 'hang', router: 'silent' })
+    await node.reports('create TCP')
+    expect(await node.terminate()).toBe(0)
+  })
+
+  it('exits while a bootstrap peer has not answered', async () => {
+    const peer = startPeer({ isHeld: true })
+    const node = await runNode({ bootstrapPeers: [peer.hostname] })
+    await peer.dialed
+    expect(await node.terminate()).toBe(0)
+  })
+
+  it('exits when the port mapping client never finishes cleaning up', async () => {
+    const node = await runNode({ cleanup: 'hang' })
+    await node.answersHttp()
+    expect(await node.terminate()).toBe(0)
+  })
 })
