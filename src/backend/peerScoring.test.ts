@@ -126,3 +126,13 @@ describe('merging local results into peer results', () => {
     expect(repeated.find(({ id }) => id === '2')?.confidence).toBe(0.25)
   })
 })
+
+describe('peer answer scoring', () => {
+  const spotifyCatalog: Catalog = { ...emptyCatalog, tracks: catalog.tracks.map(track => ({ ...track, plugin_id: 'Spotify' })) }
+
+  it('gives a finite confidence when no answer can be checked locally', async () => {
+    const { local } = connectedPair([createPlugin(catalog)], [createPlugin(spotifyCatalog, 'Spotify')], { finalConfidence: 'avg(x, y, z)', pluginConfidence: 'x / (x + y)' })
+    const results = await local.node.search('tracks', QUERY)
+    expect(results.find(({ plugin_id }) => plugin_id === 'Spotify')?.confidence).toBeCloseTo(1 / 3)
+  })
+})
