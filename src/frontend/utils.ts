@@ -14,8 +14,6 @@ interface DnsResponse {
   Answer?: DnsAnswer[]
 }
 
-export const fmt = (n: null | number | undefined, d = 1): string => n === null ? '—' : Number(n).toFixed(d)
-
 export const fmtBytes = (bytes: number): string => bytes > 1024 * 1024
   ? `${(bytes / 1024 / 1024).toFixed(2)}MB`
   : bytes > 1024
@@ -102,7 +100,7 @@ const lookupDnsRecord = async (hostname: string, recordType: 'A' | 'AAAA'): Prom
   }
 }
 
-export const resolveHostnameToIp = (hostname: string): Promise<null | string> => {
+const resolveHostnameToIp = (hostname: string): Promise<null | string> => {
   const normalizedHostname = normalizeHostname(hostname)
   if (!normalizedHostname || isIpAddress(normalizedHostname)) return Promise.resolve(normalizedHostname || null)
 
@@ -119,7 +117,7 @@ export const resolveHostnameToIp = (hostname: string): Promise<null | string> =>
   return resolution
 }
 
-export const getCountry = async (ip: string): Promise<string> => {
+const getCountry = async (ip: string): Promise<string> => {
   const known = ipMap.get(ip)
   if (known) return known
   const result = await ipLookup(ip)

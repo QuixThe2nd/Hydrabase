@@ -38,21 +38,21 @@ const spotifyAlbumSchema = z.object({
   total_tracks: z.number(),
 })
 
-export const spotifySearchResponseSchema = z.object({
+const spotifySearchResponseSchema = z.object({
   tracks: z.object({
     items: z.array(spotifyTrackSchema),
     total: z.number(),
   }),
 })
 
-export const spotifyArtistSearchResponseSchema = z.object({
+const spotifyArtistSearchResponseSchema = z.object({
   artists: z.object({
     items: z.array(spotifyArtistSchema),
     total: z.number(),
   }),
 })
 
-export const spotifyAlbumSearchResponseSchema = z.object({
+const spotifyAlbumSearchResponseSchema = z.object({
   albums: z.object({
     items: z.array(spotifyAlbumSchema),
     total: z.number(),

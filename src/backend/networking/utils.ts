@@ -1,7 +1,7 @@
 import { error } from '../../utils/log'
 
-export const PEER_PORT_MIN = 4000
-export const PEER_PORT_MAX = 5000
+const PEER_PORT_MIN = 4000
+const PEER_PORT_MAX = 5000
 
 export const isPeerLocalHostname = (hostname: string): boolean =>
   hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'

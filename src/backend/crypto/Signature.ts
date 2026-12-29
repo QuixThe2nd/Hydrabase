@@ -7,7 +7,7 @@ import type { Trace } from '../../utils/trace'
 
 import { hashMessage } from './hash'
 
-export const SignatureSchema = z.object({
+const SignatureSchema = z.object({
   message: z.string().default(''),
   recid: z.number(),
   signature: z.custom<Uint8Array<ArrayBufferLike>>(v => v instanceof Uint8Array)
