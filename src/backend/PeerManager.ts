@@ -3,7 +3,7 @@ import type { UTPSocket } from 'utp-socket'
 
 import { Parser } from 'expr-eval'
 
-import type { Config, RuntimeConfigUpdate, Identity as SharedIdentity, Socket } from '../types/hydrabase'
+import type { Config, MessageReadState, RuntimeConfigUpdate, Identity as SharedIdentity, Socket } from '../types/hydrabase'
 import type { MessageEnvelope, Request, Response, SearchResult } from '../types/hydrabase-schemas'
 import type { Account } from './crypto/Account'
 import type { Repositories } from './db'
@@ -62,14 +62,13 @@ const checkPluginMatches = (peerResults: Response<Request['type']>, confirmedHas
     pluginMatches[result.plugin_id] = entry
   }
   return pluginMatches
-} // TODO: pipe all console.log's to gui
+}
 
 const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Record<string, { match: number, mismatch: number }>, installedPlugins: Set<string>) => avg(
   Object.entries(pluginMatches)
     .filter(([pluginId]) => installedPlugins.has(pluginId))
     .map(([, { match, mismatch }]) => Parser.evaluate(formulas.pluginConfidence, { x: match, y: mismatch }))
-) // 0-1
-// TODO: dedupe usernames
+)
 const saveResults = <T extends Request['type']>(formulas: Config['formulas'], peerResults: Response<T>, peerConfidence: number, results: Map<bigint, SearchResult[T] & { confidences: number[] }>, peer: Peer): Map<bigint, SearchResult[T] & { confidences: number[] }> => {
   for (const _result of peerResults) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -106,7 +105,7 @@ export default class PeerManager {
     return this.peers.get('0x0')
   }
   get connectedPeers() {
-    return [...this.peers.values()]
+    return [...this.peers.values()].filter(peer => peer.address !== '0x0')
   }
   get messageHistory(): MessageEnvelope[] {
     return this.localMessageHistory
@@ -174,7 +173,6 @@ export default class PeerManager {
     }
   }
 
-  // TODO: some mechanism to proactively propagate unsolicited votes
   // eslint-disable-next-line max-lines-per-function
   public async add(_peer: `${string}:${number}` | Socket, trace: Trace, preferTransport = this.nodeConfig.preferTransport): Promise<boolean> {
     let connectionKey: `${string}:${number}` | null = null
@@ -229,13 +227,13 @@ export default class PeerManager {
       this.peers.set(peer.address, peer)
       if (peer.address === '0x0') this.apiConnectedHandlers.forEach(handler => handler())
       else {
+        this.syncPeerAnnouncements(peer, trace)
         this.notifyPeerConnected(peer)
         const connectTrace = Trace.start(`[PEERS] Sending connect message to ${peer.username}`)
         this.createAndSendMessage(peer.address, this.nodeConfig.connectMessage, connectTrace)
         connectTrace.success()
       }
       this.repos.wsServer.replaceAll([...this.peers.values()].map(peer => peer.hostname))
-      // this.announce(peer, trace) // removed: peer lists are now sent on every ping
       this.knownPeers.add(PeerManager.normalizeHostname(peer.hostname))
       this.clearReconnectState(peer.hostname)
       this.recentPeerAddresses.set(PeerManager.normalizeHostname(peer.hostname), peer.address)
@@ -272,13 +270,13 @@ export default class PeerManager {
     return [...announcers]
   }
 
-  public getConfidence(address: `0x${string}`): number { // TODO: Soulsync plugin - https://github.com/Nezreka/SoulSync/blob/main/Support/API.md
+  public getConfidence(address: `0x${string}`): number {
     const peer = this.peers.get(address)
     if (!peer) return 0
-    return peer.historicConfidence // TODO: tit for tat
+    return peer.historicConfidence
   }
 
-  public getMessageReadState(): Record<string, number> {
+  public getMessageReadState(): MessageReadState {
     return this.repos.messageReadState.getByReader(this.ownAddress)
   }
 
@@ -323,16 +321,24 @@ export default class PeerManager {
 
   public async handleDiscoveredHostname(announcerAddress: `0x${string}`, announcedHostname: `${string}:${number}`, trace: Trace): Promise<void> {
     try {
-      const success = await this.add(announcedHostname, trace)
-      if (!success) {
-        trace.fail(`Failed to connect to discovered hostname ${announcedHostname}`)
+      this.recordPeerAnnouncedHostname(announcerAddress, announcedHostname)
+
+      const existingPeer = this.findConnectedPeerByHostname(announcedHostname)
+      if (existingPeer) {
+        this.recordPeerAnnouncement(existingPeer.address, announcerAddress)
+        trace.step(`[PEERS] Already connected to discovered hostname ${announcedHostname}; recorded announcement only`)
+        trace.success()
         return
       }
 
-      this.recordPeerAnnouncedHostname(announcerAddress, announcedHostname)
-
+      const success = await this.add(announcedHostname, trace)
       const announcedPeer = this.findConnectedPeerByHostname(announcedHostname)
       if (announcedPeer) this.recordPeerAnnouncement(announcedPeer.address, announcerAddress)
+
+      if (!success && !announcedPeer) {
+        trace.fail(`Failed to connect to discovered hostname ${announcedHostname}`)
+        return
+      }
 
       trace.success()
     } catch (error) {
@@ -374,7 +380,6 @@ export default class PeerManager {
     this.handleMessage({ envelope, hops: 0 }, peer, trace)
   }
 
-  // TODO: endpoint soulsync can call with user feedback of "spotify result x is listenbrainz result y"
   public readonly has = (address: `0x${string}`) => this.peers.has(address)
 
   public async loadCache(bootstrapPeers: string[]) {
@@ -387,7 +392,7 @@ export default class PeerManager {
       const trace = Trace.start(`[PEERS] Connecting to cached peer ${hostname}`)
       await this.add(hostname, trace)
     }
-  } // TODO: time based confidence scores - older peers = more trustworthy
+  }
 
   public markMessageRead(conversationAddress: `0x${string}`, timestamp: number): void {
     if (!Number.isFinite(timestamp) || timestamp <= 0) return
@@ -473,13 +478,10 @@ export default class PeerManager {
   }
 
   public sendRefreshUi(trace: Trace): number {
-    let sent = 0
-    for (const peer of this.connectedPeers) {
-      if (peer.address !== '0x0') continue
-      peer.sendRefreshUi(trace)
-      sent++
-    }
-    return sent
+    const peer = this.peers.get('0x0')
+    if (!peer) return 0
+    peer.sendRefreshUi(trace)
+    return 1
   }
 
   public sendStoreMessage(envelope: MessageEnvelope, trace: Trace): number {
@@ -824,6 +826,20 @@ export default class PeerManager {
     PeerManager.sendMessageBatchToPeer(peer, packets, trace)
     trace.step(`[HIP2] Synced ${packets.length} held message${packets.length === 1 ? '' : 's'} to ${peer.address}`)
     trace.success()
+  }
+
+  private syncPeerAnnouncements(peer: Peer, trace: Trace): void {
+    if (peer.address === '0x0') return
+
+    const peersToSync = this.connectedPeers.filter(candidate => candidate.address !== '0x0' && candidate.address !== peer.address)
+    if (peersToSync.length === 0) return
+
+    const syncTrace = trace.child(`[HIP3] Syncing ${peersToSync.length} peer announcement${peersToSync.length === 1 ? '' : 's'} for ${peer.username}`)
+    for (const existingPeer of peersToSync) {
+      existingPeer.sendPeerAnnouncement(peer.hostname, syncTrace)
+      peer.sendPeerAnnouncement(existingPeer.hostname, syncTrace)
+    }
+    syncTrace.success()
   }
 
   private async toPeer(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace): Promise<false | Socket> {
