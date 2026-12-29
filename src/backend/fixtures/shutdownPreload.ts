@@ -13,10 +13,11 @@ import { requestPort } from '../networking/upnp'
  * its signal handlers run without a router, the network or a database.
  *
  * init() and cleanup() stay native, but cleanup() is delayed for `slow router`
- * and never settles for `silent router`. createMapping() is stubbed because its
- * outcome depends on the router the machine is behind.
+ * and never settles for `silent router`, and `slow addon` takes a while to load.
+ * createMapping() is stubbed because its outcome depends on the router the
+ * machine is behind.
  */
-export type Scenario = 'mapped' | 'silent router' | 'slow router' | 'unanswered request' | 'unmapped'
+export type Scenario = 'mapped' | 'silent router' | 'slow addon' | 'slow router' | 'unanswered request' | 'unmapped'
 
 const scenario = process.argv[2] as Scenario
 const mappingStates: Partial<Record<Scenario, MappingInfo['state']>> = { 'unanswered request': 'Pending', 'unmapped': 'Failure' }
@@ -57,10 +58,13 @@ globalThis.fetch = (() => Promise.resolve(new Response('203.0.113.9'))) as unkno
 await plugin({
   name: 'shutdown-test-stubs',
   setup: build => {
-    build.module('node-portmapping', () => ({
-      exports: { cleanup, createMapping, init: native.init },
-      loader: 'object',
-    }))
+    build.module('node-portmapping', async () => {
+      if (scenario === 'slow addon') {
+        report('load addon')
+        await Bun.sleep(1_000)
+      }
+      return { exports: { cleanup, createMapping, init: native.init }, loader: 'object' }
+    })
     build.onLoad({ filter: /[\\/]backend[\\/]Node\.ts$/u }, () => ({
       exports: { startNode },
       loader: 'object',

@@ -71,12 +71,22 @@ describe('stopping the node', () => {
       ])
     }, TEST_TIMEOUT_MS)
   }
+})
 
+describe('stopping the node in the middle of router work', () => {
   it('withdraws a mapping request the router has not answered yet', async () => {
     const { events, exit } = await stopNode('unanswered request', { 'create TCP': 'SIGTERM' })
 
     expect(exit).toEqual({ code: 0, signal: null })
     expect(events).toEqual(['create TCP', 'destroy TCP', 'cleanup start', 'cleanup done'])
+  }, TEST_TIMEOUT_MS)
+
+  it('opens no port when the signal arrives while the addon is loading', async () => {
+    const { events, exit } = await stopNode('slow addon', { 'load addon': 'SIGTERM' })
+
+    expect(exit).toEqual({ code: 0, signal: null })
+    // Startup carries on without the port, so `ready` may still be reported.
+    expect(events.filter(event => event !== 'ready')).toEqual(['load addon', 'cleanup start', 'cleanup done'])
   }, TEST_TIMEOUT_MS)
 
   it('exits within the docker stop grace period when the router never answers', async () => {

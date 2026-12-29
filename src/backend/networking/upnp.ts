@@ -18,6 +18,8 @@ const activeMappings = new Map<string, Mapping>()
 // Requests the router has not answered yet. libplum only withdraws one of these
 // on cleanup() if it was destroyed first, otherwise a late success stays open.
 const pendingMappings = new Set<Mapping>()
+// Set once, since a new mapping or init() would race the native cleanup() thread.
+let isReleasing = false
 
 const mappingKey = (port: number, protocol: Protocol) => `${port}:${protocol}`
 
@@ -219,6 +221,7 @@ const createMappingObserver = ({
 
 const createPortMapping = async (port: number, protocol: Protocol, trace?: Trace): Promise<void> => {
   const portMapping = await getPortMappingModule(trace)
+  if (isReleasing) throw new Error('Node is shutting down')
   removeActiveMapping(port, protocol)
   await new Promise<void>((resolve, reject) => {
     let observer: (info: MappingInfo) => MappingInfo = info => info
@@ -280,6 +283,7 @@ const cleanupPortMappingModule = async (modulePromise: Promise<PortMappingModule
 }
 
 export const releasePortLeases = async () => {
+  isReleasing = true
   const trace = Trace.start('[UPnP] Releasing mapped ports')
   const mappings = [...activeMappings.entries()]
   const modulePromise = portMappingModulePromise
@@ -303,7 +307,6 @@ export const releasePortLeases = async () => {
     }
   }
 
-  portMappingModulePromise = null
   if (modulePromise) {
     try {
       await cleanupPortMappingModule(modulePromise)
