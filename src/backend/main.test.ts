@@ -1,6 +1,6 @@
 /* eslint-disable max-lines, max-lines-per-function */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import net from 'net'
 import utp from 'utp-socket'
 
@@ -343,6 +343,16 @@ describe('Peer discovery', () => {
     } finally {
       peerManager1.peers.delete(announcedAddress)
       ;(peerManager1 as unknown as { add: typeof peerManager1.add }).add = originalAdd
+    }
+  })
+
+  it('connects to the remaining known peers when one throws', async () => {
+    const add = spyOn(peerManager1, 'add').mockImplementation(peer => peer === '127.0.0.1:4001' || peer === '127.0.0.1:4003' ? Promise.reject(new Error('database is locked')) : Promise.resolve(true))
+    try {
+      await peerManager1.loadCache(['127.0.0.1:4001', '127.0.0.1:4002'], ['127.0.0.1:4003', '127.0.0.1:4004'])
+      expect(add.mock.calls.map(([peer]) => peer)).toEqual(['127.0.0.1:4001', '127.0.0.1:4002', '127.0.0.1:4003', '127.0.0.1:4004'])
+    } finally {
+      add.mockRestore()
     }
   })
 })
