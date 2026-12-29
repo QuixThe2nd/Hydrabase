@@ -1,7 +1,7 @@
 import utp from 'utp-socket'
 
 import type { Config } from '../types/hydrabase'
-import type { MessageEnvelope, Request, Response, SearchResult } from '../types/hydrabase-schemas'
+import type { MessageEnvelope, Request, Response } from '../types/hydrabase-schemas'
 import type { Peer } from './Peer'
 
 import { type HydrabaseGlobal } from '../utils/log'
@@ -62,23 +62,21 @@ export class Node {
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
     const results = await this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
     if (!searchPeers || !this.peers) return results
-    const plugins = new Set<string>()
-    const hashes = new Set<bigint>(results.map(_result => {
+    const keyedResults = results.map(_result => {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const {address, confidence, ...result} = _result
-      plugins.add(result.plugin_id)
-      return BigInt(Bun.hash(JSON.stringify(result)))
-    }))
+      return [BigInt(Bun.hash(JSON.stringify(result))), _result] as const
+    })
+    const hashes = new Set(keyedResults.map(([hash]) => hash))
+    const plugins = new Set(keyedResults.map(([, { plugin_id }]) => plugin_id))
 
     const trace = Trace.start(`Searching for ${type}: ${query}`)
     const peerResults = await this.peers.requestAll(this.formulas, { query, type }, hashes, plugins, trace)
     const noPeerResults = peerResults.size === 0
 
-    // Inject local results
-    for (let i = 0; i < results.length; i++) {
-      const hash = [...hashes.values()][i]
-      const result: SearchResult[T] | undefined = results[i]
-      if (hash && result) peerResults.set(hash, result)
+    // Inject local results, without replacing a freshly scored answer by an older cached copy of it
+    for (const [hash, result] of keyedResults) {
+      if (result.address === '0x0' || !peerResults.has(hash)) peerResults.set(hash, result)
     }
 
     if (noPeerResults) trace.fail('No peer results')
