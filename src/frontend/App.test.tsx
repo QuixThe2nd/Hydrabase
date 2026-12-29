@@ -892,6 +892,14 @@ describe('search', () => {
     expect(search().searchResults).toBeNull()
   })
 
+  it('cancels the pending search timeout on unmount', async () => {
+    await start('/search')
+    await query('slow')
+    expect(search().searchLoading).toBe(true)
+    await app.unmount()
+    expect(app.pendingTimers()).toBe(0)
+  })
+
   it('edits the search history through the node', async () => {
     await start('/search')
     const entry: SearchHistoryEntry = { id: 4, query: 'q', resultCount: 1, timestamp: 1, type: 'albums' }

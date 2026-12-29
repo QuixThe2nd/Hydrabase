@@ -1,6 +1,6 @@
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import type { SearchHistoryEntry } from '../../types/hydrabase-schemas'
 import type { SearchType } from '../types'
@@ -40,6 +40,12 @@ const useSearchHistory = (send: Send) => {
   return { historyProps: { onClearHistory, onRemoveHistory, searchHistory, setShowHistory, showHistory }, receiveHistory: setSearchHistory }
 }
 
+interface PendingSearch {
+  cancel: () => void
+  nonce: number
+  receive: (results: unknown[]) => true
+}
+
 /** Sends searches and holds the state of the newest one. */
 // eslint-disable-next-line max-lines-per-function
 const useSearchRequest = (send: Send, searchType: SearchType) => {
@@ -48,10 +54,14 @@ const useSearchRequest = (send: Send, searchType: SearchType) => {
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<null | string>(null)
   const [searchElapsed, setSearchElapsed] = useState<null | number>(null)
-  const pendingRef = useRef(new Map<unknown, (results: unknown[]) => true>())
+  const pendingRef = useRef<null | PendingSearch>(null)
+  const cancelPending = useCallback(() => {
+    pendingRef.current?.cancel()
+    pendingRef.current = null
+  }, [])
 
   const abandon = () => {
-    pendingRef.current.clear()
+    cancelPending()
     setSearchLoading(false); setSearchError(null); setSearchResults(null); setSearchElapsed(null)
   }
 
@@ -62,8 +72,9 @@ const useSearchRequest = (send: Send, searchType: SearchType) => {
     setSearchError(null)
   }
   useLayoutEffect(() => {
-    if (requestedType !== searchType) pendingRef.current.clear()
-  }, [requestedType, searchType])
+    if (requestedType !== searchType) cancelPending()
+  }, [cancelPending, requestedType, searchType])
+  useLayoutEffect(() => cancelPending, [cancelPending])
 
   const track = (nonce: number) => {
     // The answer to an earlier search must not replace this one's.
@@ -71,25 +82,32 @@ const useSearchRequest = (send: Send, searchType: SearchType) => {
     setSearchLoading(true)
     const startedAt = performance.now()
     const timeout = setTimeout(() => {
-      if (!pendingRef.current.delete(nonce)) return
+      if (pendingRef.current?.nonce !== nonce) return
+      pendingRef.current = null
       setSearchLoading(false)
       setSearchError('Search timed out after 30s')
     }, SEARCH_TIMEOUT_MS)
-    pendingRef.current.set(nonce, (results) => {
-      clearTimeout(timeout)
-      pendingRef.current.delete(nonce)
-      setSearchElapsed(performance.now() - startedAt)
-      setSearchResults(results)
-      setSearchLoading(false)
-      send({ search_history: 'get' })
-      return true
-    })
+    pendingRef.current = {
+      cancel: () => clearTimeout(timeout),
+      nonce,
+      receive: (results) => {
+        cancelPending()
+        setSearchElapsed(performance.now() - startedAt)
+        setSearchResults(results)
+        setSearchLoading(false)
+        send({ search_history: 'get' })
+        return true
+      },
+    }
   }
 
   return {
     abandon,
     /** Shows the results of the pending search with this nonce. Returns false if there is none. */
-    receiveResults: (nonce: unknown, results: unknown[]): boolean => pendingRef.current.get(nonce)?.(results) ?? false,
+    receiveResults: (nonce: unknown, results: unknown[]): boolean => {
+      const pending = pendingRef.current
+      return pending !== null && pending.nonce === nonce && pending.receive(results)
+    },
     // Back/Forward can change the type without using the type buttons.
     requestProps: requestedType === searchType
       ? { searchElapsed, searchError, searchLoading, searchResults, setSearchResults }
