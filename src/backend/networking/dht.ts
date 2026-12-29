@@ -6,6 +6,7 @@ import net from 'net'
 
 import type { Config } from '../../types/hydrabase'
 import type { DhtNodeRepository } from '../db/repositories/DhtNodeRepository'
+import type { Peer } from '../Peer'
 import type PeerManager from '../PeerManager'
 
 import { debug, error, logContext, warn } from '../../utils/log'
@@ -19,6 +20,10 @@ const COLD_BOOTSTRAP_INTERVAL_MS = 10_000
 const HEALTHY_NODE_COUNT = 20
 // Persist the routing table once it is at least this large (and still growing).
 const MIN_CACHE_PERSIST_NODES = 8
+// First wait before searching again while no peer is connected; doubles after every search
+// up to the normal reannounce interval. A lookup takes seconds and peers come online at any
+// time, so 30s finds them quickly while costing only five searches in the first 15 minutes.
+const PEERLESS_SEARCH_INTERVAL_MS = 30_000
 
 export class DHT_Node {
   public readonly resolved = {
@@ -33,9 +38,12 @@ export class DHT_Node {
   private coldBootstrapTimer: ReturnType<typeof setInterval> | undefined
   private readonly dht: DHT
   private readonly knownPeers: Set<`${string}:${number}`>
+  private lastSearchAt: number | undefined
   private readonly nodeHandlers: (() => void)[] = []
+  private searchTimer: NodeJS.Timeout | undefined
   private readonly startupTrace = Trace.start('[DHT] Startup')
-  constructor (peers: PeerManager, private readonly config: Config['dht'], private readonly node: Config['node'], private readonly dhtNodeRepo: DhtNodeRepository) {
+  private whenReady: Promise<undefined> | undefined
+  constructor (private readonly peers: PeerManager, private readonly config: Config['dht'], private readonly node: Config['node'], private readonly dhtNodeRepo: DhtNodeRepository) {
     this.knownPeers = new Set<`${string}:${number}`>([`${node.hostname}:${node.port}`,`${node.ip}:${node.port}`])
     const bootstrap = config.bootstrapNodes.split(',')
     // timeout belongs to the k-rpc-socket (k-rpc ignores it); raise per-query timeout to
@@ -52,24 +60,23 @@ export class DHT_Node {
       this.dht.addNode({ host, port: Number(port) })
     })
     this.loadCache()
-    this.registerHandlers(peers)
+    this.registerHandlers()
     this.startColdBootstrap()
   }
   static readonly getNodeId = (node: Config['node']) => SHA1.hash(`${node.hostname}:${node.port}`, 'hex')
   static readonly getRoomId = (roomSeed: string) => Bun.SHA1.hash(roomSeed + String(Math.round(Date.now()/1000/60/60)), 'hex')
   public readonly add = (node: DHTNode) => this.dht.addNode(node)
-  public readonly isReady = () => new Promise<undefined>(res => {
+  public readonly isReady = () => (this.whenReady ??= new Promise<undefined>(res => {
     const id = setInterval(() => {
       if (!this.config.requireReady) this.resolved.ready = true
       if (this.countResolved().notResolved === 0) {
         clearInterval(id)
-        this.announce()
-        setInterval(() => this.announce(), this.config.reannounce)
+        this.search()
         this.startupTrace.success()
         res(undefined)
       }
     }, 1_000)
-  })
+  }))
   public onNode(handler: () => void): void {
     this.nodeHandlers.push(handler)
   }
@@ -91,7 +98,9 @@ export class DHT_Node {
     const {notResolved,resolved} = this.countResolved()
     this.startupTrace.step(`${resolved}/${resolved+notResolved} Loaded cached nodes`)
   }
-  private readonly registerHandlers = (peers: PeerManager) => {
+  private readonly registerHandlers = () => {
+    this.peers.onPeerConnected(() => this.scheduleSearch())
+    this.peers.onPeerDisconnected(peer => { if (peer.address !== '0x0') this.scheduleSearch(0, peer) })
     this.dht.on('error', (err: unknown) => logContext('DHT', () => error('ERROR:', 'An error occurred', { err })))
     this.dht.on('ready', () => logContext('DHT', () => {
       this.resolved.ready = true
@@ -124,7 +133,7 @@ export class DHT_Node {
       if (this.knownPeers.has(hostname)) return
       this.knownPeers.add(hostname)
       const trace = Trace.start(`[DHT] Discovered peer ${hostname}`)
-      peers.add(hostname, trace)
+      this.peers.add(hostname, trace)
     }))
     this.dht.on('announce', (peer: { host: string; port: number }, _infoHash: Buffer) => logContext('DHT', () => {
       const hostname = authenticatedPeers.get(`${peer.host}:${peer.port}`)?.hostname ?? `${peer.host}:${peer.port}`
@@ -132,8 +141,24 @@ export class DHT_Node {
       if (this.knownPeers.has(hostname)) return
       this.knownPeers.add(hostname)
       const trace = Trace.start(`[DHT] Received announce from ${hostname}`)
-      peers.add(hostname, trace)
+      this.peers.add(hostname, trace)
     }))
+  }
+  // Arms the single search timer, counting from the last search so that repeated calls can
+  // neither stack timers nor keep postponing the next search. PeerManager reports a lost peer
+  // before forgetting it, hence `leaving`.
+  private readonly scheduleSearch = (attempt = 0, leaving?: Peer) => {
+    if (this.lastSearchAt === undefined) return // isReady() runs the first search
+    clearTimeout(this.searchTimer)
+    const { reannounce } = this.config
+    const hasPeers = this.peers.connectedPeers.some(peer => peer !== leaving)
+    const interval = hasPeers ? reannounce : Math.min(PEERLESS_SEARCH_INTERVAL_MS * 2 ** attempt, reannounce)
+    this.searchTimer = setTimeout(() => this.search(hasPeers ? 0 : attempt + 1), Math.max(0, this.lastSearchAt + interval - Date.now()))
+  }
+  private readonly search = (attempt = 0) => {
+    this.lastSearchAt = Date.now()
+    this.scheduleSearch(attempt)
+    this.announce()
   }
   // Aggressively traverse the DHT while the routing table is small. bittorrent-dht otherwise
   // performs a single shallow bootstrap lookup and stops, which strands the table at 1-2 nodes
