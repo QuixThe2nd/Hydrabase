@@ -186,7 +186,7 @@ describe('peer answer scoring', () => {
 
   it('ignores who an answer came from and how confident they were', async () => {
     const { local, remote } = connectedPair([createPlugin(catalog)], [createPlugin(emptyCatalog)])
-    for (const track of await local.metadataManager.searchTracks(QUERY)) remote.repos.track.upsertFromPeer({ ...track, confidence: 0.5 }, OTHER_ADDRESS)
+    for (const track of await local.metadataManager.searchTracks(QUERY)) remote.repos.track.upsertAllFromPeer([{ ...track, confidence: 0.5 }], OTHER_ADDRESS)
     expect(await searchAndCountVotes(local)).toEqual({ matches: 1, mismatches: 0 })
   })
 

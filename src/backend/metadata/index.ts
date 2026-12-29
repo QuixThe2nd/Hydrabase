@@ -74,7 +74,7 @@ export default class MetadataManager {
       return []
     }))
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) {this.db.track.upsertFromPlugin(result)}
+    this.db.track.upsertAllFromPlugin(results)
     const cached = this.db.track.lookupByArtistIds(albumIds)
     return MetadataManager.merge(results, cached)
   }
@@ -98,7 +98,7 @@ export default class MetadataManager {
       return []
     })))
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) {this.db.album.upsertFromPlugin(result)}
+    this.db.album.upsertAllFromPlugin(results)
     const cached = this.db.album.lookupByArtistIds(artistIds)
     return MetadataManager.merge(results, cached)
   }
@@ -122,7 +122,7 @@ export default class MetadataManager {
       return []
     })))
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) {this.db.track.upsertFromPlugin(result)}
+    this.db.track.upsertAllFromPlugin(results)
     const cached = this.db.track.lookupByArtistIds(artistIds)
     return MetadataManager.merge(results, cached)
   }
@@ -148,7 +148,7 @@ export default class MetadataManager {
       ...this.plugins.map(async p => (await p.searchAlbums(query)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` })))
     ])
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) this.db.album.upsertFromPlugin(result)
+    this.db.album.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
   }
 
@@ -158,7 +158,7 @@ export default class MetadataManager {
       ...this.plugins.map(async p => (await p.searchArtists(query)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` })))
     ])
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) this.db.artist.upsertFromPlugin(result)
+    this.db.artist.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
   }
 
@@ -168,7 +168,7 @@ export default class MetadataManager {
       ...this.plugins.map(async p => (await p.searchTracks(query)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` })))
     ])
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) this.db.track.upsertFromPlugin(result)
+    this.db.track.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
   }
 }
