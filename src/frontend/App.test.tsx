@@ -260,10 +260,36 @@ describe('navigating', () => {
     }
   })
 
-  describe('going Back to a peer page', () => {
-    const openPeer = () => app.isShown('PeerDetail') ? app.props('PeerDetail').peer.address : null
-    const select = (address: `0x${string}`) => app.run(() => app.props('Sidebar').onSelectPeer({ ...peer(address), activity: [], country: 'N/A' }))
+  const openPeer = () => app.isShown('PeerDetail') ? app.props('PeerDetail').peer.address : null
+  const select = (address: `0x${string}`) => app.run(() => app.props('Sidebar').onSelectPeer({ ...peer(address), activity: [], country: 'N/A' }))
 
+  describe('leaving the page of a peer that is not known yet', () => {
+    const ways: [name: string, leave: () => Promise<void>, url: string, open: `0x${string}` | null][] = [
+      ['for another tab and then Peers', async () => { await setTab('dht'); await setTab('peers') }, '/peers', null],
+      ['with Back', () => app.goTo('/peers'), '/peers', null],
+      ['with Back to another tab, then Peers', async () => { await app.goTo('/dht'); await setTab('peers') }, '/peers', null],
+      ['for the page of another peer', () => select(ALICE), `/peers/${ALICE}`, ALICE],
+    ]
+
+    it.each(ways)('%s, does not open it when it connects later', async (_name, leave, url, open) => {
+      await start(`/peers/${BOB}`)
+      await app.receive({ stats_peers: [peer(ALICE)] })
+      await leave()
+      await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
+      expect({ open: openPeer(), url: app.url() }).toEqual({ open, url })
+    })
+
+    it('does not open it on Peers when it connects while another tab is open', async () => {
+      await start(`/peers/${BOB}`)
+      await setTab('dht')
+      await app.receive({ stats_peers: [peer(BOB)] })
+      expect(app.isShown('DhtTab')).toBe(true)
+      await setTab('peers')
+      expect({ open: openPeer(), url: app.url() }).toEqual({ open: null, url: '/peers' })
+    })
+  })
+
+  describe('going Back to a peer page', () => {
     it('opens a known peer at once', async () => {
       await start('/peers')
       await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
