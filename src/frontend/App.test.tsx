@@ -830,6 +830,8 @@ describe('search', () => {
     await app.run(() => search().onSearch())
   }
 
+  const artist = { confidence: 1, external_urls: {}, followers: 1, genres: ['house'], id: 'a1', image_url: 'a.png', name: 'Daft Punk', plugin_id: 'P', popularity: 1, soul_id: 's1' }
+
   it('sends the trimmed query, shows the results and refreshes the history', async () => {
     await start('/search/tracks')
     await query('  daft punk ')
@@ -895,7 +897,6 @@ describe('search', () => {
       await app.advance(0)
     }
     const requested = () => sent().map(withoutNonce).filter(message => 'request' in message)
-    const artist = { confidence: 1, external_urls: {}, followers: 1, genres: ['house'], id: 'a1', image_url: 'a.png', name: 'Daft Punk', plugin_id: 'P', popularity: 1, soul_id: 's1' }
 
     it.each(['', 'previous'])('searches for it once, with its type, when the query was "%s"', async (previous) => {
       await start('/search/artists')
@@ -943,6 +944,102 @@ describe('search', () => {
       await app.close()
       await pick()
       expect(search()).toMatchObject({ searchError: 'WebSocket not connected', searchLoading: false, searchResults: null, searchType: 'albums' })
+    })
+  })
+
+  describe('changing the type', () => {
+    const IDLE = { searchElapsed: null, searchError: null, searchLoading: false, searchResults: null }
+    /** What the page says about a search, whichever search that is. */
+    const reported = () => ['Daft Punk', 'No results found', 'timed out'].filter(text => app.text().includes(text))
+    const startSearch = async (path: string) => {
+      await start(path)
+      await query('daft')
+      return lastNonce()
+    }
+    const changes: [clicks: string[], type: SearchType][] = [
+      [['Tracks'], 'tracks'],
+      [['Albums', 'Tracks', 'Artist.albums'], 'artist.albums'],
+      [['Tracks', 'Albums', 'Artists'], 'artists'],
+    ]
+
+    describe.each(changes)('to %j while a search is running', (clicks, type) => {
+      const abandon = async () => {
+        const nonce = await startSearch('/search/artists')
+        for (const label of clicks) await app.click(label)
+        return nonce
+      }
+
+      it.each([['results', [artist]], ['empty answer', []]])('ignores its late %s', async (_name, response) => {
+        const nonce = await abandon()
+        const requests = sent().length
+        await app.receive({ nonce, response })
+        expect(search()).toMatchObject({ ...IDLE, searchType: type })
+        expect(reported()).toEqual([])
+        expect(sent()).toHaveLength(requests)
+      })
+
+      it('ignores the timeout', async () => {
+        await abandon()
+        await app.advance(30_000)
+        expect(search()).toMatchObject(IDLE)
+        expect(reported()).toEqual([])
+      })
+
+      it('can search again at once, undisturbed by the abandoned search', async () => {
+        const abandoned = await abandon()
+        expect(search()).toMatchObject({ ...IDLE, searchType: type })
+        await app.advance(20_000)
+        await app.click('SEARCH →')
+        const nonce = lastNonce()
+        expect(sent().at(-1)).toEqual({ nonce, request: { query: 'daft', type } })
+        await app.receive({ nonce: abandoned, response: [artist] })
+        await app.advance(10_000)
+        expect(search()).toMatchObject({ ...IDLE, searchLoading: true })
+        await app.receive({ nonce, response: [] })
+        expect(search()).toMatchObject({ searchError: null, searchLoading: false, searchResults: [] })
+      })
+    })
+
+    it('with Back does not show the results, or the details of one, as the other type', async () => {
+      const nonce = await startSearch('/search/artists')
+      await app.receive({ nonce, response: [artist] })
+      await app.click('Daft Punk')
+      expect(app.text()).toContain('✕ Close')
+      await app.goTo('/search/tracks')
+      expect(search()).toMatchObject({ ...IDLE, searchType: 'tracks' })
+      expect(reported()).toEqual([])
+    })
+
+    const finishes: [name: string, finish: (nonce: number) => Promise<void>][] = [
+      ['answer', (nonce) => app.receive({ nonce, response: [artist] })],
+      ['timeout', () => app.advance(30_000)],
+    ]
+    it.each(finishes)('with Back while a search is running does not display its late %s under the other type', async (_name, finish) => {
+      const nonce = await startSearch('/search/artists')
+      await app.goTo('/search/albums')
+      await finish(nonce)
+      expect(search()).toMatchObject({ ...IDLE, searchType: 'albums' })
+      expect(reported()).toEqual([])
+    })
+
+    it('with Back does not show the results as the other type when the next search cannot be sent', async () => {
+      const nonce = await startSearch('/search/artists')
+      await app.receive({ nonce, response: [artist] })
+      await app.goTo('/search/albums')
+      await app.close()
+      await app.click('SEARCH →')
+      expect(search()).toMatchObject({ ...IDLE, searchError: 'WebSocket not connected' })
+      expect(reported()).toEqual([])
+    })
+
+    it('to that of a history entry abandons the running search even if the new one cannot be sent', async () => {
+      await startSearch('/search/artists')
+      await app.close()
+      await app.run(() => search().onHistorySelect({ id: 4, query: 'discovery', resultCount: 1, timestamp: 1, type: 'albums' }))
+      const failed = { ...IDLE, searchError: 'WebSocket not connected', searchType: 'albums' }
+      expect(search()).toMatchObject(failed)
+      await app.advance(30_000)
+      expect(search()).toMatchObject(failed)
     })
   })
 
