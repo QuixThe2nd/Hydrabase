@@ -1,16 +1,18 @@
 /* eslint-disable max-lines-per-function */
 import { afterEach, describe, expect, it, jest } from 'bun:test'
 
-import type { MessageEnvelope } from '../types/hydrabase-schemas'
-
 import { Trace } from '../utils/trace'
 import { Signature } from './crypto/Signature'
+import { createAuthor, signMessage } from './testing/messages'
 import { closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type RemotePeer } from './testing/peerManager'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
-const createEnvelope = ({ socket }: RemotePeer, payload = 'hi', ttl = HOUR): MessageEnvelope => ({ from: `0x${'a'.repeat(40)}`, payload, sig: `signed ${payload}`, timestamp: Date.now(), to: socket.identity.address, ttl })
+const author = createAuthor()
+
+/** A message for this peer from someone who is not connected to the node. */
+const createEnvelope = ({ socket }: RemotePeer, payload?: string, options?: Parameters<typeof signMessage>[3]) => signMessage(author, socket.identity.address, payload, options)
 
 /** Connects peers and drops what they are sent on connecting. */
 const createConnectedNode = async (...peers: RemotePeer[]) => {
@@ -61,7 +63,7 @@ describe('receiving messages', () => {
   it('ignores an expired message', async () => {
     const [api, other, sender] = [createApiClient(), createRemotePeer('other'), createRemotePeer('sender')]
     const { peerManager } = await createConnectedNode(api, other, sender)
-    const envelope = { ...createEnvelope(other), timestamp: Date.now() - HOUR }
+    const envelope = createEnvelope(other, 'hi', { timestamp: Date.now() - HOUR })
 
     sender.send({ message: { envelope, hops: 0 } })
 
@@ -90,7 +92,7 @@ describe('receiving messages', () => {
     const lastHop = createEnvelope(late, 'last hop')
 
     sender.send({ message_batch: { packets: [
-      { envelope: { ...createEnvelope(late, 'expired'), timestamp: 0 }, hops: 0 },
+      { envelope: createEnvelope(late, 'expired', { timestamp: 0 }), hops: 0 },
       { envelope: fresh, hops: 0 },
       { envelope: fresh, hops: 0 },
       { envelope: lastHop, hops: 5 },
@@ -151,7 +153,7 @@ describe('messages for an offline peer', () => {
   it('are held for the web UI when they are global chat messages, and shared only while it is closed', async () => {
     const [api, late, sender] = [createApiClient(), createRemotePeer('late'), createRemotePeer('sender')]
     const { connect } = await createConnectedNode(sender)
-    sender.send({ message: { envelope: { ...createEnvelope(sender, 'hi all'), to: '0x0' }, hops: 0 } })
+    sender.send({ message: { envelope: signMessage(author, '0x0', 'hi all'), hops: 0 } })
 
     await connect(api)
     expect(takeBatchedPayloads(api)).toEqual(['hi all'])
@@ -162,8 +164,8 @@ describe('messages for an offline peer', () => {
   it('are not delivered or shared once they have expired', async () => {
     const [late, other, sender] = [createRemotePeer('late'), createRemotePeer('other'), createRemotePeer('sender')]
     const { connect } = await createConnectedNode(sender)
-    sender.send({ message: { envelope: createEnvelope(late, 'short', MINUTE), hops: 0 } })
-    sender.send({ message: { envelope: createEnvelope(late, 'long', HOUR), hops: 0 } })
+    sender.send({ message: { envelope: createEnvelope(late, 'short', { ttl: MINUTE }), hops: 0 } })
+    sender.send({ message: { envelope: createEnvelope(late, 'long'), hops: 0 } })
     jest.useFakeTimers({ now: Date.now() + MINUTE })
 
     await connect(other)
@@ -177,7 +179,7 @@ it('drops expired messages from the history every 10 seconds', async () => {
   jest.useFakeTimers()
   const sender = createRemotePeer('sender')
   const { peerManager } = await createConnectedNode(sender)
-  const [expiring, lasting] = [createEnvelope(sender, 'expiring', 1_000), createEnvelope(sender, 'lasting')]
+  const [expiring, lasting] = [createEnvelope(sender, 'expiring', { ttl: 1_000 }), createEnvelope(sender, 'lasting')]
   sender.send({ message: { envelope: expiring, hops: 0 } })
   sender.send({ message: { envelope: lasting, hops: 0 } })
 
