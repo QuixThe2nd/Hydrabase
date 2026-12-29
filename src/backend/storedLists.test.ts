@@ -160,8 +160,8 @@ describe.each(TABLES)('lists stored in %s', table => {
     saveAs(peerIsOld, 'known', PEER_ADDRESS)
     saveAs(peerIsOld, 'unknown', PEER_ADDRESS)
 
-    expect(repos.peer.collectPeerStats(PEER_ADDRESS, [installedPlugin])).toMatchObject({ totalMatches: 1, totalMismatches: 1, votes: { [table]: 2 } })
-    expect(repos.peer.getHistoricConfidence(PEER_ADDRESS, [installedPlugin])).toBe(0.5)
+    expect(repos.peer.collectPeerStats(PEER_ADDRESS, [installedPlugin])).toMatchObject({ totalMatches: 1, totalMismatches: 0, votes: { [table]: 2 } })
+    expect(repos.peer.getHistoricConfidence(PEER_ADDRESS, [installedPlugin])).toBe(1)
   })
 })
 

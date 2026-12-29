@@ -1,4 +1,4 @@
-/* eslint-disable max-lines-per-function */
+/* eslint-disable max-lines, max-lines-per-function */
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -156,6 +156,42 @@ describe('merging local results into peer results', () => {
     expect(repeated.find(({ id }) => id === '1')?.confidence).toBe(1)
     expect(repeated.find(({ id }) => id === '2')?.confidence).toBe(0.25)
   })
+
+  const popular: Catalog = { ...twoArtists, artists: twoArtists.artists.map(artist => ({ ...artist, followers: 99, genres: ['Rock'], popularity: 99 })) }
+
+  it('returns an artist once, as this node has it, when only popularity, followers and genres of the peer copy differ', async () => {
+    const { local } = connectedPair([createPlugin(catalog)], [createPlugin(popular)])
+
+    const first = await local.node.search('artists', QUERY)
+    const repeated = await local.node.search('artists', QUERY)
+
+    const expected = [
+      expect.objectContaining({ address: '0x0', followers: 3, genres: ['Pop'], id: '1', popularity: 5 }),
+      expect.objectContaining({ followers: 99, genres: ['Rock'], id: '2', popularity: 99 }),
+    ]
+    expect(first).toEqual(expected)
+    expect(repeated).toEqual(expected)
+  })
+
+  it.each(['this node', 'the peer'])('prefers its own saved copy over that of a peer that left when %s saved the artist first', async first => {
+    const own: Catalog = { ...emptyCatalog }
+    const theirs: Catalog = { ...emptyCatalog }
+    const { local } = connectedPair([createPlugin(own)], [createPlugin(theirs)])
+    const answers = [() => Object.assign(own, catalog), () => Object.assign(theirs, popular)]
+    for (const answer of first === 'this node' ? answers : answers.reverse()) {
+      answer()
+      await local.node.search('artists', QUERY)
+    }
+    Object.assign(own, emptyCatalog)
+    local.peerManager.peers.delete(PEER_ADDRESS)
+
+    const results = await local.node.search('artists', QUERY)
+
+    expect(results.map(({ address, id, popularity }) => ({ address, id, popularity }))).toEqual([
+      { address: '0x0', id: '1', popularity: 5 },
+      { address: PEER_ADDRESS, id: '2', popularity: 99 },
+    ])
+  })
 })
 
 describe('peer answer scoring', () => {
@@ -221,5 +257,69 @@ describe('peer answer scoring', () => {
     const { local } = connectedPair([createPlugin(catalog)], [createPlugin(spotifyCatalog, 'Spotify')], { finalConfidence: 'avg(x, y, z)', pluginConfidence: 'x / (x + y)' })
     const results = await local.node.search('tracks', QUERY)
     expect(results.find(({ plugin_id }) => plugin_id === 'Spotify')?.confidence).toBeCloseTo(1 / 3)
+  })
+})
+
+describe('details that may differ between honest peers', () => {
+  const ignored: { changes: Partial<Artist>; field: string; type: keyof Catalog }[] = [
+    { changes: { popularity: 99 }, field: 'popularity', type: 'tracks' },
+    { changes: { popularity: 99 }, field: 'popularity', type: 'artists' },
+    { changes: { followers: 99 }, field: 'followers', type: 'artists' },
+    { changes: { genres: ['Rock'] }, field: 'genres', type: 'artists' },
+  ]
+
+  it.each(ignored)('counts a match for $type when only $field differs', async ({ changes, type }) => {
+    const { local } = connectedPair([createPlugin(catalog)], [createPlugin(mapCatalog(catalog, result => ({ ...result, ...changes })))])
+    expect(await searchAndCountVotes(local, type)).toEqual({ matches: 1, mismatches: 0 })
+  })
+
+  const common = { external_urls: { itunes: 'https://itunes.test/2' }, id: '2', image_url: 'https://image.test/2', name: 'Song 2' }
+  const compared = Object.entries({
+    albums: { ...common, album_type: 'single', artists: ['Artist 2'], release_date: '2020-01-02', total_tracks: 10 },
+    artists: common,
+    tracks: { ...common, album: 'Album 2', artists: ['Artist 2'], duration_ms: 1001, preview_url: 'https://preview.test/2' },
+  }).flatMap(([type, changes]) => Object.entries(changes).map(([field, value]) => ({ field, type: type as keyof Catalog, value })))
+
+  it.each(compared)('counts a mismatch for $type when $field differs', async ({ field, type, value }) => {
+    const { local } = connectedPair([createPlugin(catalog)], [createPlugin(mapCatalog(catalog, result => ({ ...result, [field]: value })))])
+    expect(await searchAndCountVotes(local, type)).toEqual({ matches: 0, mismatches: 1 })
+  })
+
+  const withArtists = (artists: string[]): Catalog => ({ ...emptyCatalog, albums: catalog.albums.map(album => ({ ...album, artists })), tracks: catalog.tracks.map(track => ({ ...track, artists })) })
+  const whole = ['Tyler, The Creator']
+  const split = ['Tyler', ' The Creator']
+  const copies = (['tracks', 'albums'] as const).flatMap(type => [
+    { own: whole, peer: split, title: 'this node has the whole name and the peer the split one', type },
+    { own: split, peer: whole, title: 'this node has the split name and the peer the whole one', type },
+  ])
+
+  // The second search compares with the saved copy: a whole name is stored as JSON and a split one as plain text.
+  it.each(copies)('counts a match for $type when $title, also once our copy is loaded from the database', async ({ own, peer, type }) => {
+    const results = withArtists(own)
+    const { local } = connectedPair([createPlugin(results)], [createPlugin(withArtists(peer))])
+    expect(await searchAndCountVotes(local, type)).toEqual({ matches: 1, mismatches: 0 })
+    Object.assign(results, emptyCatalog)
+    expect(await searchAndCountVotes(local, type)).toEqual({ matches: 1, mismatches: 0 })
+  })
+})
+
+describe('long-term score of a peer in a search', () => {
+  const formulas = { finalConfidence: 'z', pluginConfidence: 'x / (x + y)' }
+  const addUnknown = (known: Catalog): Catalog => {
+    const unknown = mapCatalog(catalog, result => ({ ...result, id: '2', name: `${result.name} 2` }))
+    return { albums: [...known.albums, ...unknown.albums], artists: [...known.artists, ...unknown.artists], tracks: [...known.tracks, ...unknown.tracks] }
+  }
+
+  it.each(SEARCH_TYPES)('is not lowered by correct %s this node does not know', async type => {
+    const { local } = connectedPair([createPlugin(catalog)], [createPlugin(addUnknown(catalog))], formulas)
+    await local.node.search(type, QUERY)
+    expect(local.peerManager.scores).toEqual([1, 1])
+  })
+
+  it.each(SEARCH_TYPES)('drops when %s have forged details under a correct ID', async type => {
+    const forged = mapCatalog(catalog, result => ({ ...result, name: `${result.name} (forged)` }))
+    const { local } = connectedPair([createPlugin(catalog)], [createPlugin(addUnknown(forged))], formulas)
+    await local.node.search(type, QUERY)
+    expect(local.peerManager.scores).toEqual([0, 0])
   })
 })
