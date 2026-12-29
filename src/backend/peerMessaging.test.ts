@@ -175,6 +175,31 @@ describe('messages for an offline peer', () => {
   })
 })
 
+describe('messages for this node itself', () => {
+  it('are shown and stored, but not shared with a newcomer', async () => {
+    const [api, newcomer, sender] = [createApiClient(), createRemotePeer('newcomer'), createRemotePeer('sender')]
+    const { address, connect, peerManager } = await createConnectedNode(api, sender)
+    const envelope = signMessage(author, address, 'for this node')
+
+    sender.send({ message: { envelope, hops: 0 } })
+
+    expect(api.take()).toEqual([{ message: { envelope, hops: 0 } }])
+    expect(peerManager.messageHistory.at(-1)).toEqual(envelope)
+    await connect(newcomer)
+    expect(takeBatchedPayloads(newcomer)).not.toContain('for this node')
+  })
+
+  it('are not shared with a newcomer when this node wrote them', async () => {
+    const newcomer = createRemotePeer('newcomer')
+    const { address, connect, peerManager } = await createConnectedNode()
+
+    peerManager.createAndSendMessage(address, 'note to self', Trace.start('Sending test message', true, true))
+
+    await connect(newcomer)
+    expect(takeBatchedPayloads(newcomer)).not.toContain('note to self')
+  })
+})
+
 it('drops expired messages from the history every 10 seconds', async () => {
   jest.useFakeTimers()
   const sender = createRemotePeer('sender')
