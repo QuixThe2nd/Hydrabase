@@ -1,7 +1,7 @@
 import type { Trace } from '../../../utils/trace'
 import type { Auth, Identity } from '../HIP1_Identity'
 
-import { authenticatePeer } from '../../PeerManager'
+import { authenticatePeer } from '../../networking/http'
 
 
 const authenticateHostname = async (claimedHostname: `${string}:${number}`, claimedAddress: `0x${string}`, preferTransport: 'TCP' | 'UTP', trace: Trace, identity: Identity, ip: { address: string }): Promise<[number, string] | Identity> => {

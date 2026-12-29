@@ -115,6 +115,11 @@ export const authenticateServerHTTP = async (hostname: `${string}:${number}`, tr
   }
 }
 
+export const authenticatePeer = async (hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace): Promise<[number, string] | Identity> => {
+  trace.step(`Authenticating peer with ${preferTransport}`)
+  return await logContext('HTTP', () => authenticateServerHTTP(hostname, trace))
+}
+
 export const startServer = (
   account: Account,
   peerManager: PeerManager,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, jest } from 'bun:test'
 
 import type { Album, MetadataPlugin, Track } from '../types/hydrabase-schemas'
 
@@ -21,7 +21,10 @@ const localPlugin: MetadataPlugin = {
   searchTracks: () => Promise.resolve([track('local')]),
 }
 
-afterEach(closeTestNodes)
+afterEach(async () => {
+  jest.useRealTimers()
+  await closeTestNodes()
+})
 
 // Like a formula with a typo: it only fails once a result with a negative confidence is scored.
 const formulas = { finalConfidence: 'y >= 0 ? y : typo', pluginConfidence: 'x' }
@@ -70,5 +73,63 @@ describe.each(failures)('searching while a peer $failure', ({ answer, reason }) 
     await node.search('tracks', QUERY)
 
     expect((await node.search('tracks', QUERY)).map(({ id }) => id)).toContain('recovered')
+  })
+})
+
+/** Starts a search that is waiting for the first of two peers. */
+const startSearch = async () => {
+  const asked = Promise.withResolvers<undefined>()
+  const first = createRemotePeer('first', () => { asked.resolve(undefined); return undefined })
+  const second = createRemotePeer('second', () => [track('second')])
+  const { connect, node } = createTestNode({ plugins: [localPlugin] })
+  await connect(first)
+  await connect(second)
+  second.take()
+  const search = node.search('tracks', QUERY)
+  await asked.promise
+  return { first, search, second }
+}
+
+const getIds = (results: { id: string }[]) => results.map(({ id }) => id)
+
+describe('searching several peers', () => {
+  it('asks them one at a time in the order in which they connected', async () => {
+    const { first, search, second } = await startSearch()
+    for (let i = 0; i < 100; i++) await Promise.resolve()
+    expect(second.received).toEqual([])
+
+    first.send({ nonce: first.received.at(-1)?.nonce, response: [track('first')] })
+
+    expect(getIds(await search)).toEqual(['first', 'second', 'local'])
+  })
+
+  it('goes on without a peer that disconnects before answering', async () => {
+    const { first, search } = await startSearch()
+
+    first.socket.close()
+
+    expect(getIds(await search)).toEqual(['second', 'local'])
+  })
+
+  it('goes on without a peer that has not answered after 15 seconds', async () => {
+    jest.useFakeTimers()
+    const { search, second } = await startSearch()
+
+    jest.advanceTimersByTime(14_999)
+    for (let i = 0; i < 100; i++) await Promise.resolve()
+    expect(second.received).toEqual([])
+    jest.advanceTimersByTime(1)
+    expect(getIds(await search)).toEqual(['second', 'local'])
+  })
+
+  it('averages the confidence of a result over every time it was returned', async () => {
+    const { connect, node } = createTestNode({ plugins: [localPlugin] })
+    await connect(createRemotePeer('first', () => [track('shared', 0.2), track('shared', 0.6)]))
+    await connect(createRemotePeer('second', () => [track('shared', 1)]))
+
+    const [shared] = await node.search('tracks', QUERY)
+
+    expect(shared?.id).toBe('shared')
+    expect(shared?.confidence).toBeCloseTo(0.6)
   })
 })
