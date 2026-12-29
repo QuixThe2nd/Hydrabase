@@ -107,6 +107,8 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const runtimeSettings = new RuntimeSettingsManager(CONFIG, repos, formula => repos.peer.setPluginConfidenceFormula(formula), envLockedPaths)
   runtimeSettings.loadFromStorage()
   authenticatedPeers.init(repos.authenticatedPeer)
+  // Read before any peer can connect: each new connection replaces the stored list with the peers connected at that time.
+  const cachedPeers = repos.wsServer.getAll()
   trace.step('5/14 Starting metadata manager')
   const metadataManager = new MetadataManager([new ITunes(), ... SPOTIFY_CLIENT_ID && SPOTIFY_CLIENT_SECRET ? [new Spotify({ clientId: SPOTIFY_CLIENT_ID, clientSecret: SPOTIFY_CLIENT_SECRET })] : []], repos, CONFIG.soulIdCutoff)
   trace.step('6/14 Preparing node')
@@ -196,7 +198,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   trace.step('12/14 Starting stats reporter')
   new StatsReporter(CONFIG.node, account, metadataManager.installedPlugins, peerManager, dhtNode, repos)
   trace.step('13/14 Loading cached peers')
-  await peerManager.loadCache(CONFIG.bootstrapPeers.split(','))
+  await peerManager.loadCache(CONFIG.bootstrapPeers.split(','), cachedPeers)
   trace.step('14/14 Waiting for DHT in background')
   dhtNode.isReady()
   trace.success()
