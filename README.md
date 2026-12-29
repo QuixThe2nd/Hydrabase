@@ -162,6 +162,8 @@ Hydrabase nodes can run plugins. For now, only iTunes & Spotify plugins exist. T
 
 Hydrabase nodes can query their peers to lookup metadata for them. This will trigger a local lookup on the peer's end with the results relayed.
 
+Responses to peers omit rows that fail the HIP2 schema for the requested result type. For example, tracks and albums need artwork URLs, but artists may have an empty artwork string. If no rows pass, the peer receives an empty response. This filter does not apply to the local API or web UI.
+
 ### Identities
 
 Each Hydrabase node has its own public key used to identify itself. This is used both for reputation and to de-duplicate connections and avoid connecting to itself.

@@ -15,12 +15,22 @@ import { Account, generatePrivateKey } from '../crypto/Account'
 import { AlbumRepository } from '../db/repositories/AlbumRepository'
 import { ArtistRepository } from '../db/repositories/ArtistRepository'
 import { PeerRepository } from '../db/repositories/PeerRepository'
+import { SearchHistoryRepository } from '../db/repositories/SearchHistoryRepository'
 import { TrackRepository } from '../db/repositories/TrackRepository'
 import { WsServerRepository } from '../db/repositories/WsServerRepository'
 import { schema } from '../db/schema'
 import MetadataManager from '../metadata'
 import { Node } from '../Node'
 import PeerManager from '../PeerManager'
+
+export interface TestNode {
+  address: Account['address']
+  connect: (peer: { socket: Socket }) => Promise<boolean>
+  node: Node
+  peerManager: PeerManager
+  repos: Repositories
+  sqlite: Database
+}
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -46,7 +56,7 @@ export const recordLogs = () => {
 }
 
 /** A real node on its own in-memory database, without any network of its own. */
-export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [] }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[] } = {}) => {
+export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [] }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[] } = {}): TestNode => {
   const sqlite = new Database(':memory:')
   const db = drizzle(sqlite, { schema })
   migrate(db, { migrationsFolder: path.join(import.meta.dir, '../../../drizzle') })
@@ -54,6 +64,7 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
     album: new AlbumRepository(db),
     artist: new ArtistRepository(db),
     peer: new PeerRepository(db, formulas.pluginConfidence),
+    searchHistory: new SearchHistoryRepository(db),
     track: new TrackRepository(db),
     wsServer: new WsServerRepository(db),
   } as unknown as Repositories
