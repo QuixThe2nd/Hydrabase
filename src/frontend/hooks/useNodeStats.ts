@@ -7,6 +7,8 @@ import { keepRecentPulsePoints, toPulsePoint } from '../pulse'
 import { getCountryForHost, mergePartialStats } from '../utils'
 
 const isFullStats = (update: NodeStats | PartialNodeStats): update is NodeStats => update.dhtNodes !== undefined && 'peers' in update && 'self' in update
+/** Until the node has sent its own address, `mergePartialStats` fills in `0x0`. */
+const getOwnAddress = (stats: NodeStats | null) => stats?.self.address === '0x0' ? undefined : stats?.self.address
 
 const locatePeer = async (peer: ApiPeer): Promise<PeerWithCountry> => {
   const host = peer.connection?.hostname ?? peer.auth?.hostname
@@ -63,7 +65,8 @@ export const useNodeStats = (onOwnAddress: (address: `0x${string}`) => void, onP
     statsRef.current = next
     setStats(next)
     if (update.self?.nodeStartTime) startTimeRef.current = update.self.nodeStartTime
-    onOwnAddress(next.self.address)
+    const ownAddress = getOwnAddress(next)
+    if (ownAddress) onOwnAddress(ownAddress)
 
     if (update.dhtNodes) {
       setDhtNodeCounts(current => [...current, next.dhtNodes.length])
@@ -90,6 +93,7 @@ export const useNodeStats = (onOwnAddress: (address: `0x${string}`) => void, onP
     apply,
     dhtNodeCounts,
     dhtNodes,
+    ownAddress: getOwnAddress(stats),
     peers,
     stats,
     uptime,

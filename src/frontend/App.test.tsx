@@ -503,6 +503,31 @@ describe('messages', () => {
     expect(messages()).toEqual(['received', 'sent'])
     expect(unread()).toBe(1)
   })
+
+  it.each([
+    ['stats_dht_nodes', ['1.1.1.1:1']],
+    ['stats_peer_connected', peer(BOB)],
+    ['stats_peers', [peer(BOB)]],
+  ])('keeps direct messages when %s arrives before this node\'s own address', async (kind, payload) => {
+    await start('/messages')
+    await app.receive({ message: { envelope: envelope('before', { timestamp: 100 }) } })
+    await app.receive({ [kind]: payload })
+    await app.receive({ message: { envelope: envelope('after', { timestamp: 200 }) } })
+    await app.receive({ message: { envelope: envelope('other', { to: BOB }) } })
+    expect(messages()).toEqual([])
+    await app.receive({ stats_self: nodeStats().self })
+    expect(messages()).toEqual(['before', 'after'])
+    expect(unread()).toBe(2)
+  })
+
+  it('does not count own messages as unread before this node knows its own address', async () => {
+    await start('/messages')
+    await app.receive({ stats_dht_nodes: ['1.1.1.1:1'] })
+    await app.receive({ message_history: [envelope('own', { from: OWN, to: ALICE })] })
+    expect(unread()).toBe(0)
+    await app.receive({ stats_self: nodeStats().self })
+    expect(unread()).toBe(0)
+  })
 })
 
 describe('node stats', () => {
