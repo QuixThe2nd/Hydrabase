@@ -21,11 +21,18 @@ import MetadataManager from '../metadata'
 import { Node } from '../Node'
 import PeerManager from '../PeerManager'
 
-const cleanups: (() => void)[] = []
+const cleanups: (() => Promise<void> | void)[] = []
 
 /** Closes every connection opened since the last call and cancels the reconnects that closing them schedules. */
-export const closeTestNodes = () => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+export const closeTestNodes = async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+}
+
+const close = (socket: Socket) => {
+  const { promise, resolve } = Promise.withResolvers<undefined>()
+  socket.onClose(() => resolve(undefined))
+  socket.close()
+  return promise
 }
 
 /** Collects what the node logs for the web UI. */
@@ -54,8 +61,8 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
   const nodeConfig: Config['node'] = { connectMessage: 'Hello!', hostname: '127.0.0.1', ip: '127.0.0.1', listenAddress: '127.0.0.1', port: 14545, preferTransport: 'TCP', username: 'TestNode' }
   const peerManager = new PeerManager(new Account(generatePrivateKey()), metadataManager, repos, {} as RuntimeSettingsManager, node.search, nodeConfig, null)
   node.setPeerContext(peerManager, address => peerManager.getConfidence(address))
-  cleanups.push(() => {
-    for (const { socket } of peerManager.peers.values()) socket.close()
+  cleanups.push(async () => {
+    await Promise.all([...peerManager.peers.values()].map(({ socket }) => close(socket)))
     peerManager.purgePeerCache()
     sqlite.close()
   })
@@ -85,4 +92,10 @@ export const createRemotePeer = (name: string, answer: (request: Request) => und
     },
   }
   return { socket }
+}
+
+/** The web UI's connection, with the identity a client gets for a valid API key. */
+export const createApiClient = () => {
+  const { socket } = createRemotePeer('api')
+  return { socket: { ...socket, identity: { ...socket.identity, address: '0x0', hostname: 'API:0' } } satisfies Socket }
 }

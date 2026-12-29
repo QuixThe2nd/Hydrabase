@@ -28,6 +28,8 @@ import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
 
 const CURRENT_VERSION = VERSION.trim()
+/** The API client is not a peer, so it has no address that could be saved or dialled. */
+const API_HOSTNAME = 'API:0'
 const avg = (numbers: number[]) => numbers.reduce((accumulator, currentValue) => accumulator + currentValue, 0) / numbers.length
 const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
   const parsed = parseHydrabaseUserAgent(peer.userAgent)
@@ -228,7 +230,7 @@ export default class PeerManager {
         this.createAndSendMessage(peer.address, this.nodeConfig.connectMessage, connectTrace)
         connectTrace.success()
       }
-      this.repos.wsServer.replaceAll([...this.peers.values()].map(peer => peer.hostname))
+      if (peer.address !== '0x0') this.repos.wsServer.replaceAll(this.connectedPeers.map(({ hostname }) => hostname))
       this.knownPeers.add(PeerManager.normalizeHostname(peer.hostname))
       this.clearReconnectState(peer.hostname)
       this.recentPeerAddresses.set(PeerManager.normalizeHostname(peer.hostname), peer.address)
@@ -386,7 +388,8 @@ export default class PeerManager {
       }
     }
     await Promise.all(bootstrapPeers.map(hostname => connect(hostname as `${string}:${number}`, Trace.start(`[PEERS] Connecting to bootstrap peer ${hostname}`))))
-    for (const hostname of cachedPeers) if (hostname && !bootstrapPeers.includes(hostname)) {
+    // Older versions saved the API client as a peer.
+    for (const hostname of cachedPeers) if (hostname && hostname !== API_HOSTNAME && !bootstrapPeers.includes(hostname)) {
       await connect(hostname, Trace.start(`[PEERS] Connecting to cached peer ${hostname}`))
     }
   }
@@ -738,7 +741,7 @@ export default class PeerManager {
   }
 
   private scheduleReconnect(hostname: `${string}:${number}`) {
-    if (hostname === 'API:0') return
+    if (hostname === API_HOSTNAME) return
     const normalizedHostname = PeerManager.normalizeHostname(hostname)
     const existing = this.reconnectTimers.get(normalizedHostname)
     if (existing) clearTimeout(existing)
