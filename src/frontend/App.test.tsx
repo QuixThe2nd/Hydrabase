@@ -835,6 +835,64 @@ describe('search', () => {
     expect(app.url()).toBe('/search/albums')
   })
 
+  describe('picking a search from the history', () => {
+    const PICKED: SearchHistoryEntry = { id: 4, query: 'discovery', resultCount: 1, timestamp: 1, type: 'albums' }
+    const pick = async () => {
+      await app.run(() => search().onHistorySelect(PICKED))
+      await app.advance(0)
+    }
+    const requested = () => sent().map(withoutNonce).filter(message => 'request' in message)
+    const artist = { confidence: 1, external_urls: {}, followers: 1, genres: ['house'], id: 'a1', image_url: 'a.png', name: 'Daft Punk', plugin_id: 'P', popularity: 1, soul_id: 's1' }
+
+    it.each(['', 'previous'])('searches for it once, with its type, when the query was "%s"', async (previous) => {
+      await start('/search/artists')
+      await app.run(() => search().setSearchQuery(previous))
+      await pick()
+      expect(requested()).toEqual([{ request: { query: 'discovery', type: 'albums' } }])
+      expect(search()).toMatchObject({ searchLoading: true, searchQuery: 'discovery', searchType: 'albums' })
+      await app.receive({ nonce: lastNonce(), response: [] })
+      expect(search()).toMatchObject({ searchLoading: false, searchResults: [] })
+    })
+
+    it('ignores the answer and the timeout of the search it replaces', async () => {
+      await start('/search/artists')
+      await query('slow')
+      const replaced = lastNonce()
+      await app.advance(20_000)
+      await pick()
+      const picked = lastNonce()
+      await app.receive({ nonce: replaced, response: [artist] })
+      expect(search()).toMatchObject({ searchLoading: true, searchResults: null })
+      await app.advance(10_000)
+      expect(search()).toMatchObject({ searchError: null, searchLoading: true })
+      await app.receive({ nonce: picked, response: [] })
+      expect(search()).toMatchObject({ searchLoading: false, searchResults: [] })
+    })
+
+    it('closes the details of a result of the previous search', async () => {
+      await start('/search/artists')
+      await query('daft punk')
+      await app.receive({ nonce: lastNonce(), response: [artist] })
+      await app.receive({ search_history: [PICKED] })
+      await app.click('Daft Punk')
+      expect(app.text()).toContain('✕ Close')
+      await app.run(() => search().setShowHistory(true))
+      await app.click('discovery')
+      await app.receive({ nonce: lastNonce(), response: [] })
+      expect(app.text()).toContain('No results found')
+      expect(app.text()).not.toContain('✕ Close')
+    })
+
+    it('shows an error instead of the previous results while the socket is closed', async () => {
+      await start('/search/artists')
+      await query('daft punk')
+      await app.receive({ nonce: lastNonce(), response: [artist] })
+      await app.close()
+      await pick()
+      expect(search()).toMatchObject({ searchError: 'WebSocket not connected', searchLoading: false, searchResults: null, searchType: 'albums' })
+    })
+  })
+
   it('plays one preview at a time', async () => {
     await start('/search')
     const { audio } = app.browser

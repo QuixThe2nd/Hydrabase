@@ -23,6 +23,8 @@ export type Json = Record<string, unknown>
 export interface TestDashboard {
   advance: (ms: number) => Promise<void>
   browser: FakeBrowser
+  /** Clicks the first clickable element whose text includes `text`. */
+  click: (text: string) => Promise<void>
   close: (code?: number) => Promise<void>
   /** Simulates Back/Forward: the browser changes the URL, then fires the event. */
   goTo: (url: string, event?: 'hashchange' | 'popstate') => Promise<void>
@@ -76,7 +78,7 @@ interface FakeNode {
 
 type Fetch = (url: string) => Promise<Response>
 
-interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; type: unknown }
+interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; stateNode: unknown; type: unknown }
 
 /** The components `App` renders. Their props are the dashboard's observable output, their callbacks its input. */
 interface Views {
@@ -172,9 +174,13 @@ class FakeSocket {
   }
 }
 
-const findFiber = (fiber: Fiber | null, name: string): Fiber | null => {
-  if (!fiber || (typeof fiber.type === 'function' && fiber.type.name === name)) return fiber
-  return findFiber(fiber.child, name) ?? findFiber(fiber.sibling, name)
+/** An HTML element that has a click handler. Those have a string for their type. */
+const isClickable = (fiber: Fiber): fiber is Fiber & { memoizedProps: { onClick: (event: Json) => void }; stateNode: FakeNode } =>
+  typeof fiber.type === 'string' && typeof fiber.memoizedProps === 'object' && fiber.memoizedProps !== null && 'onClick' in fiber.memoizedProps
+
+const findFiber = (fiber: Fiber | null, matches: (fiber: Fiber) => boolean): Fiber | null => {
+  if (!fiber || matches(fiber)) return fiber
+  return findFiber(fiber.child, matches) ?? findFiber(fiber.sibling, matches)
 }
 
 const realGlobals = new Map<string, PropertyDescriptor | undefined>()
@@ -272,15 +278,21 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
     if (!latest) throw new Error('No socket has been opened')
     return latest
   }
-  const find = (name: keyof Views): Fiber | null => {
+  const find = (matches: (fiber: Fiber) => boolean): Fiber | null => {
     const key = Object.keys(container).find(property => property.startsWith('__reactContainer$'))
-    return key ? findFiber((container[key] as { stateNode: { current: Fiber } }).stateNode.current, name) : null
+    return key ? findFiber((container[key] as { stateNode: { current: Fiber } }).stateNode.current, matches) : null
   }
+  const findView = (name: keyof Views) => find(({ type }) => typeof type === 'function' && type.name === name)
   await run(() => root.render(createElement(App)))
 
   return {
     advance: (ms: number) => run(() => jest.advanceTimersByTime(ms)),
     browser,
+    click: (text: string) => run(() => {
+      const fiber = find(candidate => isClickable(candidate) && candidate.stateNode.textContent.includes(text))
+      if (!fiber || !isClickable(fiber)) throw new Error(`Nothing clickable says "${text}"`)
+      fiber.memoizedProps.onClick({ stopPropagation: noop })
+    }),
     close: (code = 1006) => run(() => {
       socket().close()
       socket().onclose?.({ code })
@@ -289,7 +301,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       browser.location = new URL(url, browser.location)
       browser.listeners.get(event)?.()
     }),
-    isShown: (name: keyof Views) => find(name) !== null,
+    isShown: (name: keyof Views) => findView(name) !== null,
     open: async () => {
       await run(() => {
         socket().readyState = 1
@@ -299,7 +311,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
     },
     pendingTimers: () => jest.getTimerCount(),
     props: <Name extends keyof Views>(name: Name): Views[Name] => {
-      const fiber = find(name)
+      const fiber = findView(name)
       if (!fiber) throw new Error(`${name} is not rendered`)
       return fiber.memoizedProps as Views[Name]
     },
