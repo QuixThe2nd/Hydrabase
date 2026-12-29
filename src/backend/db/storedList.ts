@@ -24,6 +24,9 @@ export const parseList = (stored: null | string): string[] => {
   return stored.split(',')
 }
 
+/** Whether two stored lists hold the same names, also when an old version split the names of one at their commas. */
+export const isSameList = (a: null | string, b: null | string): boolean => a === b || parseList(a).join(',') === parseList(b).join(',')
+
 const hasName = (names: string[], name: string): boolean => names.includes(name)
   || (name.includes(',') && !names.some(other => other.includes(',')) && `,${names.join(',')},`.includes(`,${name},`))
 

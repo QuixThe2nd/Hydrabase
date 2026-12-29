@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test'
 
-import type { Album, MetadataPlugin, Track } from '../types/hydrabase-schemas'
+import type { Album, Artist, MetadataPlugin, Track } from '../types/hydrabase-schemas'
 
 import { closeTestNodes, createRemotePeer, createTestNode, recordLogs } from './testing/peerManager'
 
@@ -10,6 +10,7 @@ const track = (id: string, confidence = 1): Track => ({
   address: '0x0', album: 'Album', artists: ['Artist'], confidence, duration_ms: 1_000, external_urls: {}, id, image_url: 'https://image.test/1', name: `Song ${id}`, plugin_id: 'iTunes', popularity: 5, preview_url: '', soul_id: `soul_${id}`,
 })
 const album: Album = { address: '0x0', album_type: 'album', artists: ['Artist'], confidence: 1, external_urls: {}, id: 'album', image_url: 'https://image.test/1', name: 'Song Album', plugin_id: 'iTunes', release_date: '2020-01-01', soul_id: 'soul_album', total_tracks: 9 }
+const artist: Artist = { address: '0x0', confidence: 1, external_urls: {}, followers: 3, genres: ['Pop'], id: 'artist', image_url: 'https://image.test/1', name: 'Song Artist', plugin_id: 'iTunes', popularity: 5, soul_id: 'soul_artist' }
 
 const localPlugin: MetadataPlugin = {
   albumTracks: () => Promise.resolve([]),
@@ -131,5 +132,51 @@ describe('searching several peers', () => {
 
     expect(shared?.id).toBe('shared')
     expect(shared?.confidence).toBeCloseTo(0.6)
+  })
+})
+
+describe('peers returning the same result with different details', () => {
+  const sure: Partial<Artist & Track> = { confidence: 0.8, followers: 80, genres: ['Rock'], popularity: 80 }
+  const unsure: Partial<Artist & Track> = { confidence: 0.2, followers: 20, genres: ['Pop'], popularity: 20 }
+  const searchCopies = async <T extends 'artists' | 'tracks'>(type: T, copies: Partial<Artist & Track>[]) => {
+    const { connect, node } = createTestNode()
+    for (const [i, copy] of copies.entries()) await connect(createRemotePeer(`peer${i}`, () => [{ ...type === 'artists' ? artist : track('shared'), ...copy }]))
+    return node.search(type, QUERY)
+  }
+
+  const orders: { copies: Partial<Artist & Track>[]; order: string }[] = [
+    { copies: [sure, unsure], order: 'first' },
+    { copies: [unsure, sure], order: 'last' },
+  ]
+
+  it.each(orders)('keeps the copy with the highest confidence when it comes $order', async ({ copies }) => {
+    const tracks = await searchCopies('tracks', copies)
+    const artists = await searchCopies('artists', copies)
+
+    expect(tracks).toEqual([expect.objectContaining({ confidence: 0.5, id: 'shared', popularity: 80 })])
+    expect(artists).toEqual([expect.objectContaining({ confidence: 0.5, followers: 80, genres: ['Rock'], id: 'artist', popularity: 80 })])
+  })
+
+  it('compares each copy with the best one so far instead of with the average', async () => {
+    const results = await searchCopies('tracks', [{ confidence: 0.75, popularity: 1 }, { confidence: 0, popularity: 2 }, { confidence: 0.5, popularity: 3 }])
+
+    expect(results.map(({ popularity }) => popularity)).toEqual([1])
+  })
+
+  it('keeps the first copy when the confidence is the same', async () => {
+    const results = await searchCopies('tracks', [{ popularity: 1 }, { popularity: 2 }])
+
+    expect(results.map(({ popularity }) => popularity)).toEqual([1])
+  })
+
+  const spellings: { best: string[]; other: string[]; title: string }[] = [
+    { best: ['Tyler, The Creator'], other: ['Tyler', ' The Creator'], title: 'whole' },
+    { best: ['Tyler', ' The Creator'], other: ['Tyler, The Creator'], title: 'split' },
+  ]
+
+  it.each(spellings)('merges whole and split names and keeps the $title one of the surest peer', async ({ best, other }) => {
+    const results = await searchCopies('tracks', [{ artists: other, confidence: 0.2 }, { artists: best, confidence: 0.8 }])
+
+    expect(results.map(({ artists }) => artists)).toEqual([best])
   })
 })
