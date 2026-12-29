@@ -97,15 +97,14 @@ const initTelemetry = (enabled: boolean): void => {
 process.on('unhandledRejection', (err) => error('ERROR:', '[MAIN] Unhandled rejection', {err}))
 process.on('uncaughtException', (err) => error('ERROR:', '[MAIN] Uncaught exception', {err}))
 
-let isShuttingDown = false
-const cleanupUpnpLease = async () => {
-  if (isShuttingDown) return
-  isShuttingDown = true
-  try {
-    await releasePortLeases()
-  } catch (err) {
+// Shared so a repeated signal waits for the release instead of cutting it short.
+// Ctrl-C on `bun start` signals this process twice: once from the terminal, once from the supervisor.
+let upnpLeaseCleanup: null | Promise<void> = null
+const cleanupUpnpLease = (): Promise<void> => {
+  upnpLeaseCleanup ??= releasePortLeases().catch((err: unknown) => {
     error('ERROR:', '[MAIN] Failed to release UPnP leases', { err })
-  }
+  })
+  return upnpLeaseCleanup
 }
 
 process.on('SIGINT', () => {
