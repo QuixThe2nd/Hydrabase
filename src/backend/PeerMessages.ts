@@ -17,6 +17,9 @@ const isExpired = ({ timestamp, ttl }: MessageEnvelope) => timestamp + Math.min(
 
 const getSignedText = ({ from, payload, timestamp, to }: Omit<MessageEnvelope, 'sig' | 'ttl'>) => `${from}:${to}:${timestamp}:${payload}`
 
+/** Identifies a message by what its sender signed, so not by its ttl or by how its signature is written. */
+const getKey = (envelope: MessageEnvelope) => Bun.SHA256.hash(getSignedText(envelope), 'base64')
+
 /** Unlike `Signature.verify`, this does not log the text, because that is somebody's private message. */
 const isSignedBySender = (envelope: MessageEnvelope): boolean => {
   // Nothing else can hold a colon before the payload, so without one here the text belongs to these fields only.
@@ -40,7 +43,9 @@ const sendInBatches = (peer: Peer, envelopes: MessageEnvelope[], trace: Trace) =
 export class PeerMessages {
   /** Every message sent or received that has not expired, oldest first. */
   public history: MessageEnvelope[] = []
-  private readonly held = new Map<`0x${string}`, MessageEnvelope[]>()
+  private readonly held = new Map<`0x${string}`, Map<string, MessageEnvelope>>()
+  /** When each message can be forgotten, by key. Until then a copy with a longer ttl could still be accepted. */
+  private readonly known = new Map<string, number>()
 
   constructor(private readonly account: Account, private readonly peers: PeerMap) {}
 
@@ -49,7 +54,8 @@ export class PeerMessages {
     const timestamp = Date.now()
     const sig = this.account.sign(getSignedText({ from, payload, timestamp, to }), trace).toString()
     const envelope: MessageEnvelope = { from, payload, sig, timestamp, to, ttl: TTL_MS }
-    if (!this.isKnown(envelope)) this.history.push(envelope)
+    const key = getKey(envelope)
+    if (!this.known.has(key)) this.record(key, envelope)
     this.send(envelope, trace)
   }
 
@@ -64,6 +70,7 @@ export class PeerMessages {
   public dropExpired(): void {
     this.dropExpiredHeld()
     this.history = this.history.filter(envelope => !isExpired(envelope))
+    for (const [key, forgetAt] of this.known) if (forgetAt <= Date.now()) this.known.delete(key)
   }
 
   public handle(packet: MessagePacket, peer: Peer, trace: Trace): void {
@@ -102,8 +109,8 @@ export class PeerMessages {
   private deliverHeld(peer: Peer): void {
     const held = this.held.get(peer.address)
     if (!held) return
-    const trace = Trace.start(`[HIP2] Forwarding ${count(held.length, 'held message')} to ${peer.username} ${peer.address}`)
-    const valid = held.filter(envelope => !isExpired(envelope))
+    const trace = Trace.start(`[HIP2] Forwarding ${count(held.size, 'held message')} to ${peer.username} ${peer.address}`)
+    const valid = [...held.values()].filter(envelope => !isExpired(envelope))
     if (valid.length === 0) trace.step('[HIP2] All held messages had expired before delivery')
     sendInBatches(peer, valid, trace)
     this.held.delete(peer.address)
@@ -120,28 +127,23 @@ export class PeerMessages {
 
   private dropExpiredHeld(): void {
     for (const [recipient, envelopes] of this.held) {
-      const valid = envelopes.filter(envelope => !isExpired(envelope))
-      if (valid.length === 0) this.held.delete(recipient)
-      else this.held.set(recipient, valid)
+      for (const [key, envelope] of envelopes) if (isExpired(envelope)) envelopes.delete(key)
+      if (envelopes.size === 0) this.held.delete(recipient)
     }
   }
 
   private holdIfOffline(envelope: MessageEnvelope, trace: Trace): void {
     if (this.peers.has(envelope.to)) return
-    const held = this.held.get(envelope.to) ?? []
-    if (held.some(({ sig }) => sig === envelope.sig)) {
+    const held = this.held.get(envelope.to) ?? new Map<string, MessageEnvelope>()
+    const key = getKey(envelope)
+    if (held.has(key)) {
       trace.step(`[HIP2] Skipped duplicate held message for offline recipient ${envelope.to}`)
       return
     }
-    held.push(envelope)
+    held.set(key, envelope)
     this.held.set(envelope.to, held)
     // Only log the first message for a recipient, to reduce spam
-    if (held.length === 1) trace.step(`[HIP2] Storing messages for offline recipient ${envelope.to}`)
-  }
-
-  private isKnown(envelope: MessageEnvelope): boolean {
-    const hash = Bun.hash(JSON.stringify(envelope))
-    return this.history.some(known => Bun.hash(JSON.stringify(known)) === hash)
+    if (held.size === 1) trace.step(`[HIP2] Storing messages for offline recipient ${envelope.to}`)
   }
 
   /** Processes a message without logging its outcome, which is `summary`. */
@@ -149,9 +151,10 @@ export class PeerMessages {
     if (isExpired(envelope)) return { forwarded: 0, status: 'expired', summary: `[HIP2] Dropping expired message for ${envelope.to} from ${peer.address}` }
     if (envelope.timestamp > Date.now() + MAX_CLOCK_LEAD_MS) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: timestamp too far in the future` }
     if (hops > MAX_HOPS) return { forwarded: 0, status: 'hop_limit', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: hop limit exceeded (${hops})` }
-    if (this.isKnown(envelope)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${envelope.to}` }
+    const key = getKey(envelope)
+    if (this.known.has(key)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${envelope.to}` }
     if (!isSignedBySender(envelope)) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: invalid signature` }
-    this.history.push(envelope)
+    this.record(key, envelope)
 
     this.peers.get('0x0')?.sendMessagePacket({ envelope, hops }, trace)
     this.holdIfOffline(envelope, trace)
@@ -161,10 +164,15 @@ export class PeerMessages {
     return { forwarded, status: 'accepted', summary: `[HIP2] Relayed message for ${envelope.to} to ${count(forwarded, 'peer')} at hop ${hops + 1}` }
   }
 
+  private record(key: string, envelope: MessageEnvelope): void {
+    this.known.set(key, envelope.timestamp + TTL_MS)
+    this.history.push(envelope)
+  }
+
   private shareHeld(peer: Peer): void {
     const trace = Trace.start(`[HIP2] Syncing held message memory to ${peer.username} ${peer.address}`)
     this.dropExpiredHeld()
-    const envelopes = [...this.held.values()].flat()
+    const envelopes = [...this.held.values()].flatMap(held => [...held.values()])
     sendInBatches(peer, envelopes, trace)
     trace.step(`[HIP2] Synced ${count(envelopes.length, 'held message')} to ${peer.address}`)
     trace.success()
