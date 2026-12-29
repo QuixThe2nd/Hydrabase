@@ -137,7 +137,11 @@ export const startPeer = ({ isHeld = false } = {}) => {
     // A node only messages a peer once it has added it, so the first message proves the peer was added.
     websocket: { message: () => connected.resolve(undefined) },
   })
-  cleanups.push(() => server.stop(true))
+  cleanups.push(async () => {
+    // Bun 1.3 waits for open requests even when told to close them, so answer a held one first.
+    held.resolve(undefined)
+    await server.stop(true)
+  })
   return { answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, hostname: `127.0.0.1:${server.port}` as Hostname }
 }
 
