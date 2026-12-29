@@ -8,10 +8,11 @@ import { schema } from '../schema'
 
 type AlbumRow = InferSelectModel<typeof schema.album>
 
-const map = (row: AlbumRow): Album => ({
+const map = (row: AlbumRow): Album & { artist_id: null } => ({
   ...row,
   address: row.address as `0x${string}`,
   album_type: row.album_type ?? '',
+  artist_id: null, // Only used by lookups. Results have always carried null here, so a stored ID must not show up in them.
   artists: row.artists?.split(',') ?? [],
   external_urls: JSON.parse(row.external_urls ?? ''),
   image_url: row.image_url ?? '',
@@ -25,6 +26,7 @@ export class AlbumRepository {
   constructor(private readonly db: DB) {}
 
   lookupByArtistIds(artistIds: Map<string, string>, includePeers = true): Album[] {
+    if (artistIds.size === 0) return [] // Drizzle drops an empty or(), which would select every row
     return this.db.select().from(schema.album)
       .where(and(or(...Array.from(artistIds.entries()).map(([pluginId, artistId]: [string, string]) => and(eq(schema.album.plugin_id, pluginId), eq(schema.album.artist_id, artistId)))), includePeers ? undefined : eq(schema.album.address, '0x0')))
       .all()
@@ -55,15 +57,17 @@ export class AlbumRepository {
     this.upsertAll(results, { address: peerAddress })
   }
 
-  upsertAllFromPlugin(results: Album[]): void {
-    this.upsertAll(results, { address: '0x0', confidence: 1 })
+  /** `artistIds` holds, per plugin, the artist the results were looked up for. Without it, IDs stored earlier are kept. */
+  upsertAllFromPlugin(results: Album[], artistIds?: Map<string, string>): void {
+    this.upsertAll(results, { address: '0x0', confidence: 1 }, artistIds)
   }
 
-  private upsertAll(results: Album[], source: { address: `0x${string}`; confidence?: number }): void {
+  private upsertAll(results: Album[], source: { address: `0x${string}`; confidence?: number }, artistIds?: Map<string, string>): void {
     saveBatch(this.db, results, (tx, result) => {
       const set = {
         ...result,
         ...source,
+        artist_id: artistIds?.get(result.plugin_id), // Drizzle does not update a column whose value is undefined
         artists: result.artists.join(','),
         external_urls: JSON.stringify(result.external_urls),
       }

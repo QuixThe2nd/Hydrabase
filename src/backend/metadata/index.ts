@@ -57,25 +57,27 @@ export default class MetadataManager {
 
   async albumTracks(albumSoulId: string, getPeerConfidence: (address: `0x${string}`) => number): Promise<Response<'album.tracks'>> {
     const albums = this.db.album.lookupBySoulId(albumSoulId)
-    const albumIds = new Map<string, string>()
+    const resolvedAlbums: Album[] = []
     const pluginResults = await Promise.all(this.plugins.map(async p => {
       const pluginAlbums = albums.filter(({plugin_id}) => plugin_id === p.id)
-      const {id} = pluginAlbums.find(({address}) => address === '0x0') ?? {}
-      if (id) {
-        albumIds.set(p.id, id)
-        return (await p.albumTracks(id)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
+      const ownAlbum = pluginAlbums.find(({address}) => address === '0x0')
+      if (ownAlbum?.id) {
+        resolvedAlbums.push(ownAlbum)
+        return (await p.albumTracks(ownAlbum.id)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
       }
 
       const bestId = matchId(pluginAlbums, getPeerConfidence)
       if (bestId) {
-        albumIds.set(p.id, bestId.id)
+        // Peers may disagree about the name and artists behind this ID, so match on the most trusted peer's copy
+        const [bestAlbum] = pluginAlbums.filter(({id}) => id === bestId.id).sort((a, b) => getPeerConfidence(b.address) - getPeerConfidence(a.address))
+        if (bestAlbum) resolvedAlbums.push(bestAlbum)
         return (await p.albumTracks(bestId.id)).map(result => ({ ...result, confidence: (result.confidence+bestId.confidence)/2, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
       }
       return []
     }))
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
     this.db.track.upsertAllFromPlugin(results)
-    const cached = this.db.track.lookupByArtistIds(albumIds)
+    const cached = resolvedAlbums.flatMap(album => this.db.track.lookupByAlbum(album))
     return MetadataManager.merge(results, cached)
   }
 
@@ -98,7 +100,7 @@ export default class MetadataManager {
       return []
     })))
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    this.db.album.upsertAllFromPlugin(results)
+    this.db.album.upsertAllFromPlugin(results, artistIds)
     const cached = this.db.album.lookupByArtistIds(artistIds)
     return MetadataManager.merge(results, cached)
   }
@@ -122,7 +124,7 @@ export default class MetadataManager {
       return []
     })))
     const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    this.db.track.upsertAllFromPlugin(results)
+    this.db.track.upsertAllFromPlugin(results, artistIds)
     const cached = this.db.track.lookupByArtistIds(artistIds)
     return MetadataManager.merge(results, cached)
   }
