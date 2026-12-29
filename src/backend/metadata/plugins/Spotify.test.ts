@@ -168,6 +168,8 @@ const RESULTS = {
 /** The key each response keeps its page under, or null where the response is the page. */
 const PAGE_KEYS = { albumTracks: 'tracks', artistAlbums: null, searchAlbums: 'albums', searchArtists: 'artists', searchTracks: 'tracks' }
 
+const OMITTED_ON_PERSONAL_TIER = ['followers', 'genres', 'popularity']
+
 /** `count` results for `method`, with the IDs '0', '1', '2'... */
 const numbered = (method: typeof METHODS[number], count: number) => Array.from({ length: count }, (_, index) => ({ ...RESULTS[method], id: String(index) }))
 const ids = (count: number) => Array.from({ length: count }, (_, index) => String(index))
@@ -473,6 +475,22 @@ describe('Spotify artist results', () => {
   })
 })
 
+describe('Spotify Personal tier', () => {
+  it('searchArtists accepts artists without followers, genres or popularity', async () => {
+    stubFetch(BODIES.searchArtists({ ...fullArtist, followers: undefined, genres: undefined, popularity: undefined }))
+
+    const artists = await new Spotify(KEYS).searchArtists('query')
+    expect(artists.map(({ followers, genres, id, popularity }) => ({ followers, genres, id, popularity }))).toStrictEqual([{ followers: 0, genres: [], id: 'r1', popularity: 0 }])
+  })
+
+  it('searchTracks accepts tracks without popularity', async () => {
+    stubFetch(BODIES.searchTracks({ ...fullTrack, popularity: undefined }))
+
+    const tracks = await new Spotify(KEYS).searchTracks('query')
+    expect(tracks.map(({ id, popularity }) => ({ id, popularity }))).toStrictEqual([{ id: 't1', popularity: 0 }])
+  })
+})
+
 describe('Spotify authentication', () => {
   it('requests a client-credentials token with the configured keys', async () => {
     const fetchMock = stubFetch(EMPTY_BODY)
@@ -569,7 +587,7 @@ describe('Spotify failures', () => {
 
     it(`${method} rejects the whole response when a result field is missing`, async () => {
       const result = RESULTS[method]
-      for (const field of Object.keys(result)) {
+      for (const field of Object.keys(result).filter(field => !OMITTED_ON_PERSONAL_TIER.includes(field))) {
         stubFetch(BODIES[method](result, { ...result, [field]: undefined }))
 
         await expect(new Spotify(KEYS)[method]('query')).rejects.toThrow(new RegExp(`^Invalid Spotify API response: [^]*"${method === 'artistTracks' ? 'tracks' : 'items'}",\\s+1,\\s+"${field}"`, 'u'))

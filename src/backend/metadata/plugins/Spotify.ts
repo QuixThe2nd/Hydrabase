@@ -7,6 +7,7 @@ const spotifyImagesSchema = z.array(z.object({ url: z.url() }))
 const spotifyArtistNamesSchema = z.array(z.object({ name: z.string() }))
 const spotifyExternalUrlsSchema = z.object({ spotify: z.url() })
 
+// Personal-tier responses leave out popularity, followers and genres, so those fall back to 0 or nothing
 const spotifyTrackSchema = z.object({
   album: z.object({
     images: spotifyImagesSchema,
@@ -17,7 +18,7 @@ const spotifyTrackSchema = z.object({
   external_urls: spotifyExternalUrlsSchema,
   id: z.string(),
   name: z.string(),
-  popularity: z.number(),
+  popularity: z.number().default(0),
   preview_url: z.url().nullable().optional(),
 })
 
@@ -25,12 +26,12 @@ const spotifyAlbumTrackSchema = spotifyTrackSchema.omit({ album: true, popularit
 
 const spotifyArtistSchema = z.object({
   external_urls: spotifyExternalUrlsSchema,
-  followers: z.object({ total: z.number() }),
-  genres: z.array(z.string()),
+  followers: z.object({ total: z.number() }).default({ total: 0 }),
+  genres: z.array(z.string()).default([]),
   id: z.string(),
   images: spotifyImagesSchema,
   name: z.string(),
-  popularity: z.number(),
+  popularity: z.number().default(0),
 })
 
 const spotifyAlbumSchema = z.object({
