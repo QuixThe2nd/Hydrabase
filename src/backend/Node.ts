@@ -18,6 +18,7 @@ import { startServer } from './networking/http'
 import { requestPort } from './networking/upnp'
 import { UTPClient } from './networking/utp/client'
 import PeerManager from './PeerManager'
+import { getResultKey } from './resultKey'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { StatsReporter } from './StatsReporter'
 import { buildWebUI } from './webui'
@@ -62,13 +63,11 @@ export class Node {
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
     const results = await this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
     if (!searchPeers || !this.peers) return results
-    const keyedResults = results.map(_result => {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const {address, confidence, ...result} = _result
-      return [BigInt(Bun.hash(JSON.stringify(result))), _result] as const
-    })
-    const hashes = new Set(keyedResults.map(([hash]) => hash))
-    const plugins = new Set(keyedResults.map(([, { plugin_id }]) => plugin_id))
+    const keyedResults = results.map(result => [getResultKey(result), result] as const)
+    // Cached peer answers are included in results, but only first-hand ones may confirm what a peer says
+    const firstHandResults = keyedResults.filter(([, { address }]) => address === '0x0')
+    const hashes = new Set(firstHandResults.map(([hash]) => hash))
+    const plugins = new Set(firstHandResults.map(([, { plugin_id }]) => plugin_id))
 
     const trace = Trace.start(`Searching for ${type}: ${query}`)
     const peerResults = await this.peers.requestAll(this.formulas, { query, type }, hashes, plugins, trace)
