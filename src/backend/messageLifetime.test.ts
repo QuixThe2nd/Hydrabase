@@ -152,10 +152,10 @@ describe('a message that is not known yet', () => {
   it.each<{ change: (envelope: MessageEnvelope) => MessageEnvelope; description: string }>([
     { change: envelope => ({ ...envelope, sig: 'signature' }), description: 'with a malformed signature' },
     { change: envelope => ({ ...envelope, sig: signMessage(createAuthor(), OFFLINE).sig }), description: 'signed by someone else' },
-    { change: envelope => ({ ...envelope, ttl: 0 }), description: 'that says it has expired' },
+    { change: envelope => ({ ...envelope, ttl: 1 }), description: 'that says it has expired' },
   ])('is accepted after a copy $description', async ({ change }) => {
     const { api, other, sender } = await createNode()
-    const envelope = signMessage(author, OFFLINE)
+    const envelope = signMessage(author, OFFLINE, 'hi', { timestamp: NOW - 1 })
 
     sender.send({ message: { envelope: change(envelope), hops: 0 } })
     sender.send({ message: { envelope, hops: 0 } })
