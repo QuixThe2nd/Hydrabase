@@ -10,13 +10,16 @@ type PortMappingModule = typeof import('node-portmapping')
 
 // `docker stop` sends SIGKILL 10s after SIGTERM. libplum allows a router 10s per
 // request, so one that stops answering would use up that whole window.
-const CLEANUP_TIMEOUT_MS = 8_000
+const RELEASE_TIMEOUT_MS = 8_000
+// The part of it spent waiting for unanswered requests. A UPnP router is only
+// asked once libplum has probed for PCP, 3.75s after the first request.
+const ANSWER_TIMEOUT_MS = 6_000
 
 let portMappingModulePromise: null | Promise<PortMappingModule> = null
 let portMappingInitError: Error | null = null
 const activeMappings = new Map<string, Mapping>()
-// Requests the router has not answered yet. libplum only withdraws one of these
-// on cleanup() if it was destroyed first, otherwise a late success stays open.
+// Requests the router has not answered yet. libplum never closes a UPnP port that
+// was granted after destroy(), so these are kept until the router answers.
 const pendingMappings = new Set<Mapping>()
 // Set once, since a new mapping or init() would race the native cleanup() thread.
 let isReleasing = false
@@ -96,6 +99,10 @@ const handleMappingState = ({
   trace: Trace | undefined
 }): MappingInfo => {
   if (info.state === 'Success') {
+    if (isReleasing) {
+      destroyMapping(mapping)
+      return info
+    }
     pendingMappings.delete(mapping)
     activeMappings.set(mappingKey(port, protocol), mapping)
     describeSuccess(port, protocol, info, trace)
@@ -125,12 +132,12 @@ const createObserverFinish = () => {
 
   return {
     finish: (callback: () => void): void => {
-      if (settled) return
+      // A stopping node must not carry on starting, so a request no longer settles.
+      if (settled || isReleasing) return
       settled = true
       if (timeoutId) clearTimeout(timeoutId)
       callback()
     },
-    isSettled: (): boolean => settled,
     setTimeoutId: (nextTimeoutId: ReturnType<typeof setTimeout>): void => {
       timeoutId = nextTimeoutId
     },
@@ -139,7 +146,6 @@ const createObserverFinish = () => {
 
 const createObserverInfoHandler = ({
   finish,
-  isSettled,
   mapping,
   port,
   protocol,
@@ -148,7 +154,6 @@ const createObserverInfoHandler = ({
   trace,
 }: {
   finish: (callback: () => void) => void
-  isSettled: () => boolean
   mapping: Mapping
   port: number
   protocol: Protocol
@@ -156,7 +161,8 @@ const createObserverInfoHandler = ({
   resolve: () => void
   trace: Trace | undefined
 }) => (info: MappingInfo): MappingInfo => {
-  if (isSettled()) return info
+  // A request that timed out can still be answered. Later updates are renewals.
+  if (!pendingMappings.has(mapping)) return info
 
   handleMappingState({
     info,
@@ -180,19 +186,16 @@ const createObserverInfoHandler = ({
 
 const scheduleObserverTimeout = ({
   finish,
-  mapping,
   port,
   protocol,
   reject,
 }: {
   finish: (callback: () => void) => void
-  mapping: Mapping
   port: number
   protocol: Protocol
   reject: (reason?: unknown) => void
 }): ReturnType<typeof setTimeout> => setTimeout(() => {
   finish(() => {
-    destroyMapping(mapping)
     reject(new Error(`Port mapping timeout after 5s for ${protocol} port ${port}`))
   })
 }, 5000)
@@ -212,10 +215,10 @@ const createMappingObserver = ({
   resolve: () => void
   trace: Trace | undefined
 }) => {
-  const { finish, isSettled, setTimeoutId } = createObserverFinish()
-  const onInfo = createObserverInfoHandler({ finish, isSettled, mapping, port, protocol, reject, resolve, trace })
+  const { finish, setTimeoutId } = createObserverFinish()
+  const onInfo = createObserverInfoHandler({ finish, mapping, port, protocol, reject, resolve, trace })
 
-  setTimeoutId(scheduleObserverTimeout({ finish, mapping, port, protocol, reject }))
+  setTimeoutId(scheduleObserverTimeout({ finish, port, protocol, reject }))
   return onInfo
 }
 
@@ -269,12 +272,17 @@ export const requestPort = async (node: Config['node']) => {
   trace.success()
 }
 
+const waitForAnswers = async (): Promise<void> => {
+  const deadline = performance.now() + ANSWER_TIMEOUT_MS
+  while (pendingMappings.size > 0 && performance.now() < deadline) await Bun.sleep(50)
+}
+
 /** Waits for the router to confirm the removals, which only cleanup() reports. */
-const cleanupPortMappingModule = async (modulePromise: Promise<PortMappingModule>): Promise<void> => {
+const cleanupPortMappingModule = async (modulePromise: Promise<PortMappingModule>, timeoutMs: number): Promise<void> => {
   const { promise: timeout, reject } = Promise.withResolvers<never>()
   const timeoutId = setTimeout(() => {
-    reject(new Error(`no answer from the router after ${CLEANUP_TIMEOUT_MS / 1000}s, mapped ports stay open until their lease expires`))
-  }, CLEANUP_TIMEOUT_MS)
+    reject(new Error(`no answer from the router after ${RELEASE_TIMEOUT_MS / 1000}s, mapped ports stay open until their lease expires`))
+  }, timeoutMs)
   try {
     await Promise.race([modulePromise.then(mod => mod.cleanup()), timeout])
   } finally {
@@ -284,6 +292,7 @@ const cleanupPortMappingModule = async (modulePromise: Promise<PortMappingModule
 
 export const releasePortLeases = async () => {
   isReleasing = true
+  const deadline = performance.now() + RELEASE_TIMEOUT_MS
   const trace = Trace.start('[UPnP] Releasing mapped ports')
   const mappings = [...activeMappings.entries()]
   const modulePromise = portMappingModulePromise
@@ -292,8 +301,6 @@ export const releasePortLeases = async () => {
     trace.softFail('No active mappings to release')
     return
   }
-
-  for (const mapping of pendingMappings) destroyMapping(mapping)
 
   const errors: string[] = []
   for (const [mappingId, mapping] of mappings) {
@@ -307,9 +314,13 @@ export const releasePortLeases = async () => {
     }
   }
 
+  await waitForAnswers()
+  // Before cleanup(), which only withdraws a request that was destroyed first.
+  for (const mapping of pendingMappings) destroyMapping(mapping)
+
   if (modulePromise) {
     try {
-      await cleanupPortMappingModule(modulePromise)
+      await cleanupPortMappingModule(modulePromise, deadline - performance.now())
     } catch (err) {
       errors.push(`cleanup: ${toError(err).message}`)
     }

@@ -381,15 +381,17 @@ export default class PeerManager {
 
   public readonly has = (address: `0x${string}`) => this.peers.has(address)
 
-  public async loadCache(bootstrapPeers: string[]) {
-    await Promise.all(bootstrapPeers.map(async hostname => {
-      const trace = Trace.start(`[PEERS] Connecting to bootstrap peer ${hostname}`)
-      await this.add(hostname as `${string}:${number}`, trace)
-    }))
-    const hostnames = this.repos.wsServer.getAll()
-    for (const hostname of hostnames) if (hostname && !bootstrapPeers.includes(hostname)) {
-      const trace = Trace.start(`[PEERS] Connecting to cached peer ${hostname}`)
-      await this.add(hostname, trace)
+  public async loadCache(bootstrapPeers: string[], cachedPeers: `${string}:${number}`[]) {
+    const connect = async (hostname: `${string}:${number}`, trace: Trace) => {
+      try {
+        await this.add(hostname, trace)
+      } catch (err) {
+        trace.fail(err instanceof Error ? err.message : String(err))
+      }
+    }
+    await Promise.all(bootstrapPeers.map(hostname => connect(hostname as `${string}:${number}`, Trace.start(`[PEERS] Connecting to bootstrap peer ${hostname}`))))
+    for (const hostname of cachedPeers) if (hostname && !bootstrapPeers.includes(hostname)) {
+      await connect(hostname, Trace.start(`[PEERS] Connecting to cached peer ${hostname}`))
     }
   }
 
