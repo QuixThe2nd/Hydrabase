@@ -23,6 +23,7 @@ import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
 import { Peer } from './Peer'
 import { PeerMap } from './PeerMap'
+import { getResultKey } from './resultKey'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
 
@@ -52,28 +53,26 @@ export const authenticatePeer = async (hostname: `${string}:${number}`, preferTr
 
 const checkPluginMatches = (peerResults: Response<Request['type']>, confirmedHashes: Set<bigint>) => {
   const pluginMatches: Record<string, { match: number, mismatch: number }> = {}
-  for (const _result of peerResults) {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { address, confidence, ...result } = _result
-    const hash = BigInt(Bun.hash(JSON.stringify(_result)))
+  for (const result of peerResults) {
     const entry = pluginMatches[result.plugin_id] ?? { match: 0, mismatch: 0 }
-    if (confirmedHashes.has(hash)) entry.match++
+    if (confirmedHashes.has(getResultKey(result))) entry.match++
     else entry.mismatch++
     pluginMatches[result.plugin_id] = entry
   }
   return pluginMatches
 }
 
-const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Record<string, { match: number, mismatch: number }>, installedPlugins: Set<string>) => avg(
-  Object.entries(pluginMatches)
+const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Record<string, { match: number, mismatch: number }>, installedPlugins: Set<string>) => {
+  const scores = Object.entries(pluginMatches)
     .filter(([pluginId]) => installedPlugins.has(pluginId))
     .map(([, { match, mismatch }]) => Parser.evaluate(formulas.pluginConfidence, { x: match, y: mismatch }))
-)
+  return scores.length > 0 ? avg(scores) : 0
+}
 const saveResults = <T extends Request['type']>(formulas: Config['formulas'], peerResults: Response<T>, peerConfidence: number, results: Map<bigint, SearchResult[T] & { confidences: number[] }>, peer: Peer): Map<bigint, SearchResult[T] & { confidences: number[] }> => {
   for (const _result of peerResults) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { address, confidence, ...result } = _result
-    const hash = BigInt(Bun.hash(JSON.stringify(result)))
+    const hash = getResultKey(_result)
     const finalConfidence = parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: confidence, z: peer.historicConfidence })
     results.set(hash, { ...result as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], finalConfidence] })
   }
