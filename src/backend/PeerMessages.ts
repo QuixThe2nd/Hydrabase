@@ -59,11 +59,17 @@ export class PeerMessages {
     this.send(envelope, trace)
   }
 
-  /** Gives a newly connected peer the messages it missed, and the ones held for others. */
-  public deliverTo(peer: Peer): void {
-    this.deliverHeld(peer)
+  /** Gives a newly connected peer the messages it missed, and the ones held for others. `history` is what `getHistoryFor` returned before it connected. */
+  public deliverTo(peer: Peer, history: MessageEnvelope[]): void {
+    const held = this.held.get(peer.address)
+    if (held) this.deliverHeld(peer, held)
     if (peer.address === '0x0') return
-    this.deliverHistory(peer)
+    const rest = history.filter(envelope => !held?.has(getKey(envelope)))
+    if (rest.length > 0) {
+      const trace = Trace.start(`[HIP2] Forwarding ${count(rest.length, 'local history message')} to ${peer.username} ${peer.address}`)
+      sendInBatches(peer, rest, trace)
+      trace.success()
+    }
     this.shareHeld(peer)
   }
 
@@ -71,6 +77,11 @@ export class PeerMessages {
     this.dropExpiredHeld()
     this.history = this.history.filter(envelope => !isExpired(envelope))
     for (const [key, forgetAt] of this.known) if (forgetAt <= Date.now()) this.known.delete(key)
+  }
+
+  /** Every message for this address. Once it is connected, this includes messages that were sent to it right away. */
+  public getHistoryFor(address: `0x${string}`): MessageEnvelope[] {
+    return this.history.filter(envelope => envelope.to === address && !isExpired(envelope))
   }
 
   public handle(packet: MessagePacket, peer: Peer, trace: Trace): void {
@@ -106,22 +117,12 @@ export class PeerMessages {
     return receivers.length
   }
 
-  private deliverHeld(peer: Peer): void {
-    const held = this.held.get(peer.address)
-    if (!held) return
+  private deliverHeld(peer: Peer, held: Map<string, MessageEnvelope>): void {
     const trace = Trace.start(`[HIP2] Forwarding ${count(held.size, 'held message')} to ${peer.username} ${peer.address}`)
     const valid = [...held.values()].filter(envelope => !isExpired(envelope))
     if (valid.length === 0) trace.step('[HIP2] All held messages had expired before delivery')
     sendInBatches(peer, valid, trace)
     this.held.delete(peer.address)
-    trace.success()
-  }
-
-  private deliverHistory(peer: Peer): void {
-    const envelopes = this.history.filter(envelope => envelope.to === peer.address && !isExpired(envelope))
-    if (envelopes.length === 0) return
-    const trace = Trace.start(`[HIP2] Forwarding ${count(envelopes.length, 'local history message')} to ${peer.username} ${peer.address}`)
-    sendInBatches(peer, envelopes, trace)
     trace.success()
   }
 

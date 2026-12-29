@@ -279,6 +279,7 @@ export default class PeerManager {
     warnIfPeerHasNewerBranchVersion(peer)
     socket.onClose(() => logContext('PEERS', () => this.handleClose(peer)))
 
+    const history = this.messages.getHistoryFor(address)
     this.peers.set(address, peer)
     if (address === '0x0') this.apiConnectedHandlers.forEach(handler => handler())
     else {
@@ -294,7 +295,7 @@ export default class PeerManager {
     this.reconnectAttempts.cancel(normalizedHostname)
     this.recentPeerAddresses.set(normalizedHostname, address)
     if (address !== '0x0') this.notifyPeerOfRecentConnectionFailure(peer, normalizedHostname, trace)
-    this.messages.deliverTo(peer)
+    this.messages.deliverTo(peer, history)
     return true
   }
 
