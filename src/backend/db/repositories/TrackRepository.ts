@@ -5,6 +5,7 @@ import type { Album, Track } from '../../../types/hydrabase-schemas'
 
 import { saveBatch } from '../saveBatch'
 import { schema } from '../schema'
+import { parseList, serializeList, shareName } from '../storedList'
 
 type TrackRow = InferSelectModel<typeof schema.track>
 
@@ -12,7 +13,7 @@ const map = (row: TrackRow): Track & { artist_id: null } => ({
   ...row,
   address: row.address as `0x${string}`,
   artist_id: null, // Only used by lookups. Results have always carried null here, so a stored ID must not show up in them.
-  artists: row.artists.split(','),
+  artists: parseList(row.artists),
   external_urls: JSON.parse(row.external_urls),
 })
 
@@ -22,14 +23,13 @@ export class TrackRepository {
 
   /** Tracks store no album ID, so this matches the album's name and at least one of its artists within the same plugin. */
   lookupByAlbum({ artists, name, plugin_id }: Album): Track[] {
-    const albumArtists = new Set(artists.filter(artist => artist !== '')) // An empty list is stored as '' and read back as ['']
-    if (!name || albumArtists.size === 0) return []
+    if (!name || artists.every(artist => artist === '')) return []
     return this.db.select().from(schema.track)
       .where(and(eq(schema.track.plugin_id, plugin_id), eq(schema.track.album, name)))
       .all()
       .filter(row => row.name && row.image_url && row.external_urls)
       .map(map)
-      .filter(track => track.artists.some(artist => albumArtists.has(artist)))
+      .filter(track => shareName(track.artists, artists))
   }
 
   lookupByArtistIds(artistIds: Map<string, string>, includePeers = true): Track[] {
@@ -67,7 +67,7 @@ export class TrackRepository {
         ...result,
         ...source,
         artist_id: artistIds?.get(result.plugin_id), // Drizzle does not update a column whose value is undefined
-        artists: result.artists.join(','),
+        artists: serializeList(result.artists),
         external_urls: JSON.stringify(result.external_urls),
       }
       tx.insert(schema.track).values(set).onConflictDoUpdate({ set, target: [schema.track.id, schema.track.plugin_id, schema.track.address] }).run()
