@@ -99,3 +99,17 @@ describe('match and mismatch totals of a peer', () => {
     })
   })
 })
+
+describe('peer address in a stats request', () => {
+  // The request accepts any text starting with 0x, so the address is not safe to paste into a query.
+  it('is treated as an unknown peer when it contains SQL', () => {
+    saveFromPlugin(INSTALLED, { tracks: ['1'] })
+    saveFromPeer(PEER_ADDRESS, INSTALLED, { tracks: ['1', '2'] })
+
+    expect(repos.peer.collectPeerStats("0x' OR '1'='1", installedPlugins)).toMatchObject({
+      totalMatches: 0,
+      totalMismatches: 0,
+      votes: { albums: 0, artists: 0, tracks: 0 },
+    })
+  })
+})

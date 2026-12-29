@@ -54,7 +54,7 @@ export class PeerRepository {
 
   countByAddress(table: 'albums' | 'artists' | 'tracks', address: `0x${string}`): number {
     return this.db.all<{ n: number }>(
-      sql.raw(`SELECT COUNT(*) AS n FROM ${table} WHERE address = '${address}'`)
+      sql`SELECT COUNT(*) AS n FROM ${sql.raw(table)} WHERE address = ${address}`
     )[0]?.n ?? 0
   }
 
