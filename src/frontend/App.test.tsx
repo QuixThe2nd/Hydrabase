@@ -97,6 +97,10 @@ describe('opening a URL', () => {
     ['/message/alice', { tab: 'overview', url: '/message/alice' }],
     ['/message', { tab: 'overview', url: '/message' }],
 
+    ['/peers/0xA11ce', { tab: 'peers', url: '/peers/0xA11ce' }],
+    ['/peers/0xA11ce?tab=peers', { tab: 'peers', url: '/peers/0xA11ce?tab=peers' }],
+    ['/peers/0xA11ce?searchType=albums#dht', { tab: 'peers', url: '/peers/0xA11ce?searchType=albums#dht' }],
+
     ['/search', { searchType: 'artists', tab: 'search', url: '/search/artists' }],
     ['/search/', { searchType: 'artists', tab: 'search', url: '/search/artists' }],
     ['/search/album-tracks', { searchType: 'album.tracks', tab: 'search', url: '/search/album-tracks' }],
@@ -108,6 +112,7 @@ describe('opening a URL', () => {
     ['/search/tracks/', { searchType: 'tracks', tab: 'search', url: '/search/tracks' }],
     ['/search/album.tracks', { tab: 'overview', url: '/search/album.tracks' }],
     ['/search/podcasts', { tab: 'overview', url: '/search/podcasts' }],
+    ['/search/constructor', { tab: 'overview', url: '/search/constructor' }],
 
     ['/?searchType=album.tracks', { searchType: 'album.tracks', tab: 'search', url: '/search/album-tracks?searchType=album.tracks' }],
     ['/votes?searchType=albums&tab=dht', { searchType: 'albums', tab: 'search', url: '/search/albums?searchType=albums&tab=search' }],
@@ -242,6 +247,45 @@ describe('navigating', () => {
     expect(app.isShown('PeersTab')).toBe(true)
 
     expect(app.browser.history).toEqual([['push', `/peers/${ALICE}`]])
+  })
+
+  it.each(['/?searchType=albums', '/#dht', '/#/dht', '/?tab=peers', '/?searchType=albums&tab=peers#dht'])('opens the page last navigated to when reloaded after starting from %s', async (path) => {
+    await mount(path)
+    for (const tab of ['settings', 'votes', 'peers', 'messages', 'dht', 'overview'] as const) {
+      await setTab(tab)
+      const url = app.url()
+      await app.unmount()
+      await mount(url)
+      expect(app.props('Sidebar').tab).toBe(tab)
+    }
+  })
+
+  describe('going Back to a peer page', () => {
+    const openPeer = () => app.isShown('PeerDetail') ? app.props('PeerDetail').peer.address : null
+    const select = (address: `0x${string}`) => app.run(() => app.props('Sidebar').onSelectPeer({ ...peer(address), activity: [], country: 'N/A' }))
+
+    it('opens a known peer at once', async () => {
+      await start('/peers')
+      await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
+      await select(ALICE)
+      await setTab('dht')
+      await app.goTo(`/peers/${ALICE}`)
+      expect(openPeer()).toBe(ALICE)
+
+      await select(BOB)
+      await app.goTo(`/peers/${ALICE}`)
+      expect(openPeer()).toBe(ALICE)
+    })
+
+    it('opens an unknown peer once it is known, and no other peer until then', async () => {
+      await start('/peers')
+      await app.receive({ stats_peers: [peer(ALICE)] })
+      await select(ALICE)
+      await app.goTo(`/peers/${BOB}`)
+      expect(openPeer()).toBeNull()
+      await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
+      expect(openPeer()).toBe(BOB)
+    })
   })
 })
 

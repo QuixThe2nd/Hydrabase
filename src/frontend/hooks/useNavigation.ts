@@ -35,13 +35,25 @@ export const useNavigation = () => {
   const [peer, setPeer] = useState<null | PeerWithCountry>(null)
   /** Peer the URL asks for, until the node reports it. */
   const requestedPeerRef = useRef(initial.peerAddress)
+  const knownPeersRef = useRef<PeerWithCountry[]>([])
+
+  /** Opens the peer the URL asks for if it is among `peers`, the peers the node last reported. */
+  const openRequestedPeer = (peers: PeerWithCountry[]) => {
+    knownPeersRef.current = peers
+    const requested = peers.find(({ address }) => address === requestedPeerRef.current)
+    if (!requested) return
+    setPeer(requested)
+    requestedPeerRef.current = undefined
+  }
 
   useUrlChanges((location) => {
     setTabState(location.tab)
     setSearchTypeState(() => location.searchType)
     setMessageAddress(location.messageAddress ?? null)
-    if (location.peerAddress) requestedPeerRef.current = location.peerAddress
-    else setPeer(null)
+    setPeer(null)
+    if (!location.peerAddress) return
+    requestedPeerRef.current = location.peerAddress
+    openRequestedPeer(knownPeersRef.current)
   })
 
   const closePeer = () => {
@@ -63,13 +75,7 @@ export const useNavigation = () => {
   return {
     closePeer,
     messageAddress,
-    /** Opens the peer the URL asks for if it is among `peers`. */
-    openRequestedPeer: (peers: PeerWithCountry[]) => {
-      const requested = peers.find(({ address }) => address === requestedPeerRef.current)
-      if (!requested) return
-      setPeer(requested)
-      requestedPeerRef.current = undefined
-    },
+    openRequestedPeer,
     peer,
     searchType,
     selectMessageAddress: (address: `0x${string}` | null) => {
