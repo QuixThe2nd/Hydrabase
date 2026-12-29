@@ -68,22 +68,18 @@ const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Re
     .map(([, { match, mismatch }]) => Parser.evaluate(formulas.pluginConfidence, { x: match, y: mismatch }))
   return scores.length > 0 ? avg(scores) : 0
 }
-const saveResults = <T extends Request['type']>(formulas: Config['formulas'], peerResults: Response<T>, peerConfidence: number, results: Map<bigint, SearchResult[T] & { confidences: number[] }>, peer: Peer): Map<bigint, SearchResult[T] & { confidences: number[] }> => {
-  for (const _result of peerResults) {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { address, confidence, ...result } = _result
-    const hash = getResultKey(_result)
-    const finalConfidence = parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: confidence, z: peer.historicConfidence })
-    results.set(hash, { ...result as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], finalConfidence] })
-  }
-  return results
-}
 
-const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, results: Map<bigint, SearchResult[T] & { confidences: number[] }>, installedPlugins: Set<string>, confirmedHashes: Set<bigint>, trace: Trace): Promise<Map<bigint, SearchResult[T] & { confidences: number[] }>> => {
+const scoreResults = <T extends Request['type']>(formulas: Config['formulas'], peerResults: Response<T>, peerConfidence: number, peer: Peer) => peerResults.map(result => ({
+  confidence: parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: result.confidence, z: peer.historicConfidence }),
+  hash: getResultKey(result),
+  result,
+}))
+
+const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, installedPlugins: Set<string>, confirmedHashes: Set<bigint>, trace: Trace) => {
   const peerResults = await peer.search(request.type, request.query, trace)
   const pluginMatches = checkPluginMatches(peerResults, confirmedHashes)
   const peerConfidence = calculatePeerConfidence(formulas, pluginMatches, installedPlugins)
-  return saveResults(formulas, peerResults, peerConfidence, results, peer)
+  return scoreResults(formulas, peerResults, peerConfidence, peer)
 }
 
 const isPeer = (peer: Peer | undefined, address: `0x${string}`): peer is Peer => peer ? true : warn('DEVWARN:', `[PEERS] Peer not found ${address}`)
@@ -458,9 +454,15 @@ export default class PeerManager {
       const peer = this.peers.get(address)
       if (!isPeer(peer, address)) continue
       if (!isOpened(peer, address)) continue
-      const searchResult = await searchPeer(formulas, request, peer, results, installedPlugins, confirmedHashes, trace)
-      for (const [hash, item] of searchResult.entries()) {
-        results.set(BigInt(hash), item)
+      try {
+        // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
+        for (const { confidence, hash, result } of await searchPeer(formulas, request, peer, installedPlugins, confirmedHashes, trace)) {
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          const { address: _address, confidence: _confidence, ...content } = result
+          results.set(hash, { ...content as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], confidence] })
+        }
+      } catch (err) {
+        warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
     trace.step(`[PEERS] Received ${results.size} results`)
