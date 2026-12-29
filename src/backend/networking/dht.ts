@@ -24,6 +24,13 @@ const MIN_CACHE_PERSIST_NODES = 8
 // up to the normal reannounce interval. A lookup takes seconds and peers come online at any
 // time, so 30s finds them quickly while costing only five searches in the first 15 minutes.
 const PEERLESS_SEARCH_INTERVAL_MS = 30_000
+// One search reports the same address many times, and dead addresses linger in the DHT, so
+// leave an address alone for longer than one full connection attempt (authentication plus both
+// transports, about 50s) before dialling it again.
+const PEER_REDIAL_DELAY_MS = 60_000
+// Addresses dialled within that delay; further ones wait for a later search. Bounds both memory
+// and the dial rate if the room is flooded with fake addresses.
+const MAX_RECENT_DIALS = 512
 
 export class DHT_Node {
   public readonly resolved = {
@@ -37,14 +44,13 @@ export class DHT_Node {
   private cacheSize = 0
   private coldBootstrapTimer: ReturnType<typeof setInterval> | undefined
   private readonly dht: DHT
-  private readonly knownPeers: Set<`${string}:${number}`>
   private lastSearchAt: number | undefined
   private readonly nodeHandlers: (() => void)[] = []
+  private readonly recentDials = new Map<`${string}:${number}`, number>() // hostname → dialled at, oldest first
   private searchTimer: NodeJS.Timeout | undefined
   private readonly startupTrace = Trace.start('[DHT] Startup')
   private whenReady: Promise<undefined> | undefined
   constructor (private readonly peers: PeerManager, private readonly config: Config['dht'], private readonly node: Config['node'], private readonly dhtNodeRepo: DhtNodeRepository) {
-    this.knownPeers = new Set<`${string}:${number}`>([`${node.hostname}:${node.port}`,`${node.ip}:${node.port}`])
     const bootstrap = config.bootstrapNodes.split(',')
     // timeout belongs to the k-rpc-socket (k-rpc ignores it); raise per-query timeout to
     // 5s so slow-but-live routers are not dropped, and widen fan-out for faster traversal.
@@ -90,11 +96,22 @@ export class DHT_Node {
     const notResolved = Object.values(this.resolved).filter(resolved => !resolved).length
     return { notResolved, resolved }
   }
+  // The result of add() is ignored: false can also mean "already connected". ownsConnection()
+  // covers live connections, and any other address may be dialled again after the delay.
   private readonly dial = (peer: { host: string; port: number }, source: string) => {
-    const hostname = authenticatedPeers.get(`${peer.host}:${peer.port}`)?.hostname ?? `${peer.host}:${peer.port}`
-    if (this.knownPeers.has(hostname)) return
-    this.knownPeers.add(hostname)
-    this.peers.add(hostname, Trace.start(`[DHT] ${source} ${hostname}`))
+    const address = `${peer.host}:${peer.port}` as const
+    const hostname = authenticatedPeers.get(address)?.hostname ?? address
+    const own = [`${this.node.hostname}:${this.node.port}`, `${this.node.ip}:${this.node.port}`]
+    if (own.includes(address) || own.includes(hostname) || this.peers.ownsConnection(hostname)) return
+    const now = performance.now()
+    for (const [dialled, dialledAt] of this.recentDials) {
+      if (now - dialledAt < PEER_REDIAL_DELAY_MS) break
+      this.recentDials.delete(dialled)
+    }
+    if (this.recentDials.has(hostname) || this.recentDials.size >= MAX_RECENT_DIALS) return
+    this.recentDials.set(hostname, now)
+    const trace = Trace.start(`[DHT] ${source} ${hostname}`)
+    this.peers.add(hostname, trace).catch((err: unknown) => trace.fail(err instanceof Error ? err.message : String(err)))
   }
   private readonly loadCache = () => {
     const peers = this.dhtNodeRepo.getAll()

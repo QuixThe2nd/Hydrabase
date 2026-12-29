@@ -148,7 +148,7 @@ As Hydrabase is under active development, this section will be incomplete. Here 
 
 Hydrabase nodes connect to BitTorrent's DHT network and query it for an infohash of a torrent that doesn't exist, then announce that they're seeding it. This infohash can be anything, as long as all peers use the same one. This allows for peers to find each other without a centralised tracker or signalling server.
 
-The search repeats every 15 minutes (`dht.reannounce`). While a node has no peers it searches sooner: after 30 seconds, then doubling the wait each time up to the normal interval.
+The search repeats every 15 minutes (`dht.reannounce`). While a node has no peers it searches sooner: after 30 seconds, then doubling the wait each time up to the normal interval. An address that could not be reached is tried again when a later search finds it, at most once a minute.
 
 #### Gossip Network
 

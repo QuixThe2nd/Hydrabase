@@ -1,4 +1,4 @@
-/* eslint-disable max-lines-per-function */
+/* eslint-disable max-lines, max-lines-per-function */
 
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import { EventEmitter } from 'events'
@@ -250,5 +250,75 @@ describe('DHT peer dialling', () => {
     own.forEach(hostname => dht.emit('announce', toPeer(hostname), getRoom()))
     await advance(REANNOUNCE)
     expect(peers.dials).toHaveLength(0)
+  })
+
+  it('connects to an address that failed at first and works later', async () => {
+    const { peers } = await startNode([PEER_A.hostname])
+    expect(peers.dials).toHaveLength(1)
+    expect(peers.connectedPeers).toHaveLength(0)
+
+    peers.dial = () => {
+      peers.connect(PEER_A)
+      return Promise.resolve(true)
+    }
+    await advance(5 * MINUTE)
+    expect(peers.connectedPeers).toEqual([PEER_A])
+
+    // Later searches keep reporting it, but a connected peer is never dialled again.
+    const { length } = peers.dials
+    await advance(REANNOUNCE * 3)
+    expect(peers.dials).toHaveLength(length)
+  })
+
+  it('retries a dead address without hammering it', async () => {
+    const { dht, peers } = await startNode([DEAD])
+    for (let second = 0; second < 5 * 60; second++) {
+      dht.emit('announce', toPeer(DEAD), getRoom())
+      await advance(SECOND)
+    }
+    const waits = gaps(peers.dials.map(({ at }) => at))
+    expect(waits.length).toBeGreaterThan(0)
+    waits.forEach(wait => expect(wait).toBeGreaterThanOrEqual(30 * SECOND))
+  })
+
+  it('does not dial an address again while the first attempt is still running', async () => {
+    const { node, peers } = createNode([DEAD])
+    const { promise, resolve } = Promise.withResolvers<boolean>()
+    peers.dial = () => promise
+    node.isReady()
+    await advance(10 * MINUTE)
+    expect(peers.dials).toHaveLength(1)
+
+    resolve(false)
+    await advance(REANNOUNCE)
+    expect(peers.dials.length).toBeGreaterThan(1)
+  })
+
+  it('survives add() rejecting and tries the address again', async () => {
+    const { node, peers } = createNode([DEAD])
+    peers.dial = () => Promise.reject(new Error('database is locked'))
+    node.isReady()
+    await advance(5 * MINUTE)
+    expect(peers.dials.length).toBeGreaterThan(1)
+  })
+
+  it('bounds what it dials and remembers when flooded with addresses, then recovers', async () => {
+    const { dht, node, peers } = await startNode()
+    const flood = (subnet: number) => {
+      for (let i = 0; i < 1_000; i++) dht.emit('peer', { host: `198.18.${subnet}.${i % 250}`, port: 4_000 + i }, getRoom())
+    }
+    const countRemembered = () => Object.values(node).reduce<number>((total, field) => total + (field instanceof Map || field instanceof Set ? field.size : 0), 0)
+    flood(1)
+    const dialled = peers.dials.length
+    const remembered = countRemembered()
+    flood(2)
+    flood(1)
+    expect(peers.dials).toHaveLength(dialled)
+    expect(countRemembered()).toBe(remembered)
+
+    await advance(5 * MINUTE)
+    dht.emit('announce', toPeer(PEER_A.hostname), getRoom())
+    expect(peers.dials.at(-1)?.hostname).toBe(PEER_A.hostname)
+    expect(countRemembered()).toBeLessThan(remembered)
   })
 })

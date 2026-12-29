@@ -418,6 +418,11 @@ export default class PeerManager {
     this.peerDisconnectedHandlers.push(handler)
   }
 
+  /** Whether this address is connected, being connected, or waiting to be reconnected, so nobody else should dial it. */
+  public ownsConnection(hostname: `${string}:${number}`): boolean {
+    return this.hasSatisfiedConnection(hostname) || this.reconnectTimers.has(PeerManager.normalizeHostname(hostname))
+  }
+
   public purgePeerCache(): void {
     this.repos.wsServer.replaceAll([])
     authenticatedPeers.clear()
