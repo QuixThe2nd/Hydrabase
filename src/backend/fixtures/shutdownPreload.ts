@@ -12,10 +12,11 @@ import { requestPort } from '../networking/upnp'
  * Preloaded into a child process by shutdown.test.ts so the real entrypoint and
  * its signal handlers run without a router, the network or a database.
  *
- * init() and cleanup() stay native. createMapping() is stubbed because its
- * outcome depends on the router the machine is behind.
+ * init() and cleanup() stay native, except that cleanup() never settles in the
+ * `silent router` scenario. createMapping() is stubbed because its outcome
+ * depends on the router the machine is behind.
  */
-export type Scenario = 'mapped' | 'unmapped'
+export type Scenario = 'mapped' | 'silent router' | 'unmapped'
 
 const scenario = process.argv[2] as Scenario
 
@@ -29,7 +30,7 @@ const createMapping = (spec: MappingSpec): Mapping => {
     externalPort,
     internalPort,
     protocol,
-    state: scenario === 'mapped' ? 'Success' : 'Failure',
+    state: scenario === 'unmapped' ? 'Failure' : 'Success',
   }
   report(`create ${protocol}`)
   return { destroy: () => { report(`destroy ${protocol}`) }, getInfo: () => info }
@@ -37,7 +38,7 @@ const createMapping = (spec: MappingSpec): Mapping => {
 
 const cleanup = async (): Promise<void> => {
   report('cleanup start')
-  await native.cleanup()
+  await (scenario === 'silent router' ? Promise.withResolvers().promise : native.cleanup())
   report('cleanup done')
 }
 

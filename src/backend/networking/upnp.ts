@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import type { Mapping, MappingInfo, Protocol } from 'node-portmapping'
 
 import type { Config } from '../../types/hydrabase'
@@ -6,6 +7,10 @@ import { debug } from '../../utils/log'
 import { Trace } from '../../utils/trace'
 
 type PortMappingModule = typeof import('node-portmapping')
+
+// `docker stop` sends SIGKILL 10s after SIGTERM. libplum allows a router 10s per
+// request, so one that stops answering would use up that whole window.
+const CLEANUP_TIMEOUT_MS = 8_000
 
 let portMappingModulePromise: null | Promise<PortMappingModule> = null
 let portMappingInitError: Error | null = null
@@ -255,6 +260,19 @@ export const requestPort = async (node: Config['node']) => {
   trace.success()
 }
 
+/** Waits for the router to confirm the removals, which only cleanup() reports. */
+const cleanupPortMappingModule = async (modulePromise: Promise<PortMappingModule>): Promise<void> => {
+  const { promise: timeout, reject } = Promise.withResolvers<never>()
+  const timeoutId = setTimeout(() => {
+    reject(new Error(`no answer from the router after ${CLEANUP_TIMEOUT_MS / 1000}s, mapped ports stay open until their lease expires`))
+  }, CLEANUP_TIMEOUT_MS)
+  try {
+    await Promise.race([modulePromise.then(mod => mod.cleanup()), timeout])
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
 export const releasePortLeases = async () => {
   const trace = Trace.start('[UPnP] Releasing mapped ports')
   const mappings = [...activeMappings.entries()]
@@ -280,8 +298,7 @@ export const releasePortLeases = async () => {
   portMappingModulePromise = null
   if (modulePromise) {
     try {
-      const mod = await modulePromise
-      await mod.cleanup()
+      await cleanupPortMappingModule(modulePromise)
     } catch (err) {
       errors.push(`cleanup: ${toError(err).message}`)
     }
