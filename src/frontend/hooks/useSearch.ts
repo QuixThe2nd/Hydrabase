@@ -40,21 +40,21 @@ const useSearchHistory = (send: Send) => {
   return { historyProps: { onClearHistory, onRemoveHistory, searchHistory, setShowHistory, showHistory }, receiveHistory: setSearchHistory }
 }
 
-export const useSearch = (send: Send, searchType: SearchType, setSearchType: Dispatch<SetStateAction<SearchType>>) => {
-  const [searchQuery, setSearchQuery] = useState('')
+/** Sends searches and holds the state of the newest one. */
+const useSearchRequest = (send: Send) => {
   const [searchResults, setSearchResults] = useState<null | unknown[]>(null)
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<null | string>(null)
   const [searchElapsed, setSearchElapsed] = useState<null | number>(null)
   const pendingRef = useRef(new Map<unknown, (results: unknown[]) => true>())
-  const playerProps = usePreviewPlayer()
-  const { historyProps, receiveHistory } = useSearchHistory(send)
 
   const track = (nonce: number) => {
+    // The answer to an earlier search must not replace this one's.
+    pendingRef.current.clear()
     setSearchLoading(true); setSearchError(null); setSearchResults(null); setSearchElapsed(null)
     const startedAt = performance.now()
     const timeout = setTimeout(() => {
-      pendingRef.current.delete(nonce)
+      if (!pendingRef.current.delete(nonce)) return
       setSearchLoading(false)
       setSearchError('Search timed out after 30s')
     }, SEARCH_TIMEOUT_MS)
@@ -69,24 +69,40 @@ export const useSearch = (send: Send, searchType: SearchType, setSearchType: Dis
     })
   }
 
-  const onSearch = () => {
-    const query = searchQuery.trim()
-    if (query && !send({ request: { query, type: searchType } }, track)) setSearchError(NOT_CONNECTED)
+  return {
+    /** Shows the results of the pending search with this nonce. Returns false if there is none. */
+    receiveResults: (nonce: unknown, results: unknown[]): boolean => pendingRef.current.get(nonce)?.(results) ?? false,
+    requestProps: { searchElapsed, searchError, searchLoading, searchResults, setSearchResults },
+    search: (text: string, type: SearchType) => {
+      const query = text.trim()
+      if (query && !send({ request: { query, type } }, track)) setSearchError(NOT_CONNECTED)
+    },
   }
+}
+
+export const useSearch = (send: Send, searchType: SearchType, setSearchType: Dispatch<SetStateAction<SearchType>>) => {
+  const [searchQuery, setSearchQuery] = useState('')
+  const playerProps = usePreviewPlayer()
+  const { historyProps, receiveHistory } = useSearchHistory(send)
+  const { receiveResults, requestProps, search } = useSearchRequest(send)
 
   return {
     receiveHistory,
-    /** Shows the results of the pending search with this nonce. Returns false if there is none. */
-    receiveResults: (nonce: unknown, results: unknown[]): boolean => pendingRef.current.get(nonce)?.(results) ?? false,
+    receiveResults,
     tabProps: {
       ...playerProps,
       ...historyProps,
-      onHistorySelect: (entry: SearchHistoryEntry) => {
-        setSearchQuery(entry.query); setSearchType(entry.type)
+      ...requestProps,
+      onHistorySelect: ({ query, type }: SearchHistoryEntry) => {
+        setSearchQuery(query)
+        setSearchType(type)
+        // Results of the previous type cannot be shown as this one, and stay if the socket is closed.
+        requestProps.setSearchResults(null)
         historyProps.setShowHistory(false)
-        setTimeout(onSearch, 0)
+        search(query, type)
       },
-      onSearch, searchElapsed, searchError, searchLoading, searchQuery, searchResults, searchType, setSearchQuery, setSearchResults, setSearchType,
+      onSearch: () => search(searchQuery, searchType),
+      searchQuery, searchType, setSearchQuery, setSearchType,
     },
   }
 }

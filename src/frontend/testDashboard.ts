@@ -23,6 +23,8 @@ export type Json = Record<string, unknown>
 export interface TestDashboard {
   advance: (ms: number) => Promise<void>
   browser: FakeBrowser
+  /** Clicks the first clickable element whose text includes `text`. */
+  click: (text: string) => Promise<void>
   close: (code?: number) => Promise<void>
   /** Simulates Back/Forward: the browser changes the URL, then fires the event. */
   goTo: (url: string, event?: 'hashchange' | 'popstate') => Promise<void>
@@ -54,6 +56,8 @@ interface FakeAudio {
 
 interface FakeBrowser {
   audio: FakeAudio[]
+  /** Answers every request the dashboard makes. 404 unless a test replaces it. */
+  fetch: Fetch
   history: [mode: 'push' | 'replace', url: string][]
   listeners: Map<string, () => void>
   location: URL
@@ -72,7 +76,9 @@ interface FakeNode {
   readonly textContent: string
 }
 
-interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; type: unknown }
+type Fetch = (url: string) => Promise<Response>
+
+interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; stateNode: unknown; type: unknown }
 
 /** The components `App` renders. Their props are the dashboard's observable output, their callbacks its input. */
 interface Views {
@@ -94,6 +100,7 @@ interface Views {
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
 const TEXT_NODE = 3
 const noop = () => undefined
+const notFound: Fetch = () => Promise.resolve(new Response(null, { status: 404 }))
 
 /** The few DOM features react-dom needs to mount the dashboard and run its effects. */
 const createNode = (nodeName: string, nodeType: number, ownerDocument?: FakeNode): FakeNode => {
@@ -167,9 +174,13 @@ class FakeSocket {
   }
 }
 
-const findFiber = (fiber: Fiber | null, name: string): Fiber | null => {
-  if (!fiber || (typeof fiber.type === 'function' && fiber.type.name === name)) return fiber
-  return findFiber(fiber.child, name) ?? findFiber(fiber.sibling, name)
+/** An HTML element that has a click handler. Those have a string for their type. */
+const isClickable = (fiber: Fiber): fiber is Fiber & { memoizedProps: { onClick: (event: Json) => void }; stateNode: FakeNode } =>
+  typeof fiber.type === 'string' && typeof fiber.memoizedProps === 'object' && fiber.memoizedProps !== null && 'onClick' in fiber.memoizedProps
+
+const findFiber = (fiber: Fiber | null, matches: (fiber: Fiber) => boolean): Fiber | null => {
+  if (!fiber || matches(fiber)) return fiber
+  return findFiber(fiber.child, matches) ?? findFiber(fiber.sibling, matches)
 }
 
 const realGlobals = new Map<string, PropertyDescriptor | undefined>()
@@ -183,8 +194,11 @@ const setGlobals = (globals: Json): void => {
 
 /** Call once per test file, after all dashboards are unmounted. */
 export const restoreGlobals = (): void => {
-  // App evaluates this module under the fake fetch; drop it so later test files load their own copy.
-  Reflect.deleteProperty(require.cache, Bun.resolveSync('@iplookup/country', import.meta.dir))
+  // App and the modules it loads keep state and saw the fake fetch; drop them so later test files load their own copies.
+  const library = Bun.resolveSync('@iplookup/country', import.meta.dir)
+  for (const path of Object.keys(require.cache)) {
+    if (path === library || path.startsWith(`${import.meta.dir}/`)) Reflect.deleteProperty(require.cache, path)
+  }
   for (const [name, descriptor] of realGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor)
     else Reflect.deleteProperty(globalThis, name)
@@ -193,12 +207,13 @@ export const restoreGlobals = (): void => {
   jest.useRealTimers()
 }
 
-/** Mounts the real `App` at `path` with a fake browser, clock and socket. */
-export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }): Promise<TestDashboard> => {
+/** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
+export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
   jest.useFakeTimers({ now: NOW })
   jest.clearAllTimers()
   const browser: FakeBrowser = {
     audio: [],
+    fetch,
     history: [],
     listeners: new Map(),
     location: new URL(path, 'https://dash.test'),
@@ -214,6 +229,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
   }
   const reload = () => { browser.reloads += 1 }
   setGlobals({
+    __CDN_URL__: 'https://cdn.jsdelivr.net/npm/@iplookup/country/',
     Audio: new Proxy(Object, {
       construct: (_target, [url]: [string]) => {
         const audio: FakeAudio = { pause: () => { audio.playing = false }, play: () => { audio.playing = true }, playing: false, url }
@@ -222,7 +238,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       },
     }),
     document,
-    fetch: () => Promise.resolve(new Response(null, { status: 404 })),
+    fetch: (url: string) => browser.fetch(url),
     IS_REACT_ACT_ENVIRONMENT: true,
     localStorage: {
       getItem: (key: string) => browser.stored[key] ?? null,
@@ -262,15 +278,21 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
     if (!latest) throw new Error('No socket has been opened')
     return latest
   }
-  const find = (name: keyof Views): Fiber | null => {
+  const find = (matches: (fiber: Fiber) => boolean): Fiber | null => {
     const key = Object.keys(container).find(property => property.startsWith('__reactContainer$'))
-    return key ? findFiber((container[key] as { stateNode: { current: Fiber } }).stateNode.current, name) : null
+    return key ? findFiber((container[key] as { stateNode: { current: Fiber } }).stateNode.current, matches) : null
   }
+  const findView = (name: keyof Views) => find(({ type }) => typeof type === 'function' && type.name === name)
   await run(() => root.render(createElement(App)))
 
   return {
     advance: (ms: number) => run(() => jest.advanceTimersByTime(ms)),
     browser,
+    click: (text: string) => run(() => {
+      const fiber = find(candidate => isClickable(candidate) && candidate.stateNode.textContent.includes(text))
+      if (!fiber || !isClickable(fiber)) throw new Error(`Nothing clickable says "${text}"`)
+      fiber.memoizedProps.onClick({ stopPropagation: noop })
+    }),
     close: (code = 1006) => run(() => {
       socket().close()
       socket().onclose?.({ code })
@@ -279,7 +301,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       browser.location = new URL(url, browser.location)
       browser.listeners.get(event)?.()
     }),
-    isShown: (name: keyof Views) => find(name) !== null,
+    isShown: (name: keyof Views) => findView(name) !== null,
     open: async () => {
       await run(() => {
         socket().readyState = 1
@@ -289,7 +311,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
     },
     pendingTimers: () => jest.getTimerCount(),
     props: <Name extends keyof Views>(name: Name): Views[Name] => {
-      const fiber = find(name)
+      const fiber = findView(name)
       if (!fiber) throw new Error(`${name} is not rendered`)
       return fiber.memoizedProps as Views[Name]
     },

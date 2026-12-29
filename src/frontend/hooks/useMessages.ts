@@ -6,6 +6,8 @@ import type { Send } from './useNodeSocket'
 
 import { GLOBAL_CHAT_ADDRESS, mergeMessages, mergeReadState } from '../messages'
 
+const isFromOrTo = ({ from, to }: MessageEnvelope, address: `0x${string}` | undefined): boolean => from === address || to === address
+
 export const useMessages = (send: Send) => {
   const [messages, setMessages] = useState<MessageEnvelope[]>([])
   const [readState, setReadState] = useState<ConversationReadState>({})
@@ -27,16 +29,17 @@ export const useMessages = (send: Send) => {
     markRead,
     messages,
     readState,
+    /** Takes messages to the global chat, to this node, and from it: the node echoes what it sends. */
     receive: (envelope: MessageEnvelope) => {
-      if (envelope.to === GLOBAL_CHAT_ADDRESS || envelope.to === ownAddressRef.current) append([envelope])
+      if (envelope.to === GLOBAL_CHAT_ADDRESS || isFromOrTo(envelope, ownAddressRef.current)) append([envelope])
       else if (!ownAddressRef.current) unaddressedRef.current.push(envelope)
     },
     receiveReadState: (incoming: ConversationReadState) => setReadState(current => mergeReadState(current, incoming)),
     sendMessage: (to: `0x${string}`, payload: string) => { send({ send_message: { payload, to } }) },
     setOwnAddress: (address: `0x${string}`) => {
       ownAddressRef.current = address
-      append(unaddressedRef.current.filter(({ to }) => to === address))
-      unaddressedRef.current = unaddressedRef.current.filter(({ to }) => to !== address)
+      append(unaddressedRef.current.filter(envelope => isFromOrTo(envelope, address)))
+      unaddressedRef.current = unaddressedRef.current.filter(envelope => !isFromOrTo(envelope, address))
     },
   }
 }

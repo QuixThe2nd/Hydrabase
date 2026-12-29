@@ -97,6 +97,10 @@ describe('opening a URL', () => {
     ['/message/alice', { tab: 'overview', url: '/message/alice' }],
     ['/message', { tab: 'overview', url: '/message' }],
 
+    ['/peers/0xA11ce', { tab: 'peers', url: '/peers/0xA11ce' }],
+    ['/peers/0xA11ce?tab=peers', { tab: 'peers', url: '/peers/0xA11ce?tab=peers' }],
+    ['/peers/0xA11ce?searchType=albums#dht', { tab: 'peers', url: '/peers/0xA11ce?searchType=albums#dht' }],
+
     ['/search', { searchType: 'artists', tab: 'search', url: '/search/artists' }],
     ['/search/', { searchType: 'artists', tab: 'search', url: '/search/artists' }],
     ['/search/album-tracks', { searchType: 'album.tracks', tab: 'search', url: '/search/album-tracks' }],
@@ -108,6 +112,7 @@ describe('opening a URL', () => {
     ['/search/tracks/', { searchType: 'tracks', tab: 'search', url: '/search/tracks' }],
     ['/search/album.tracks', { tab: 'overview', url: '/search/album.tracks' }],
     ['/search/podcasts', { tab: 'overview', url: '/search/podcasts' }],
+    ['/search/constructor', { tab: 'overview', url: '/search/constructor' }],
 
     ['/?searchType=album.tracks', { searchType: 'album.tracks', tab: 'search', url: '/search/album-tracks?searchType=album.tracks' }],
     ['/votes?searchType=albums&tab=dht', { searchType: 'albums', tab: 'search', url: '/search/albums?searchType=albums&tab=search' }],
@@ -242,6 +247,45 @@ describe('navigating', () => {
     expect(app.isShown('PeersTab')).toBe(true)
 
     expect(app.browser.history).toEqual([['push', `/peers/${ALICE}`]])
+  })
+
+  it.each(['/?searchType=albums', '/#dht', '/#/dht', '/?tab=peers', '/?searchType=albums&tab=peers#dht'])('opens the page last navigated to when reloaded after starting from %s', async (path) => {
+    await mount(path)
+    for (const tab of ['settings', 'votes', 'peers', 'messages', 'dht', 'overview'] as const) {
+      await setTab(tab)
+      const url = app.url()
+      await app.unmount()
+      await mount(url)
+      expect(app.props('Sidebar').tab).toBe(tab)
+    }
+  })
+
+  describe('going Back to a peer page', () => {
+    const openPeer = () => app.isShown('PeerDetail') ? app.props('PeerDetail').peer.address : null
+    const select = (address: `0x${string}`) => app.run(() => app.props('Sidebar').onSelectPeer({ ...peer(address), activity: [], country: 'N/A' }))
+
+    it('opens a known peer at once', async () => {
+      await start('/peers')
+      await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
+      await select(ALICE)
+      await setTab('dht')
+      await app.goTo(`/peers/${ALICE}`)
+      expect(openPeer()).toBe(ALICE)
+
+      await select(BOB)
+      await app.goTo(`/peers/${ALICE}`)
+      expect(openPeer()).toBe(ALICE)
+    })
+
+    it('opens an unknown peer once it is known, and no other peer until then', async () => {
+      await start('/peers')
+      await app.receive({ stats_peers: [peer(ALICE)] })
+      await select(ALICE)
+      await app.goTo(`/peers/${BOB}`)
+      expect(openPeer()).toBeNull()
+      await app.receive({ stats_peers: [peer(ALICE), peer(BOB)] })
+      expect(openPeer()).toBe(BOB)
+    })
   })
 })
 
@@ -476,6 +520,58 @@ describe('messages', () => {
     await app.run(() => app.props('MessagesTab').sendMessage(ALICE, 'hello'))
     expect(sent().map(withoutNonce)).toEqual([{ send_message: { payload: 'hello', to: ALICE } }])
   })
+
+  it('shows a sent direct message once, as soon as the node echoes it, and not as unread', async () => {
+    await start('/messages')
+    await app.receive({ stats: nodeStats() })
+    await app.run(() => app.props('MessagesTab').sendMessage(ALICE, 'hello'))
+    const echo = envelope('sent', { from: OWN, payload: 'hello', to: ALICE })
+    await app.receive({ message: { envelope: echo, hops: 0 }, nonce: 9 })
+    expect(messages()).toEqual(['sent'])
+    expect(unread()).toBe(0)
+
+    // The same message again: relayed back by a peer, then in the history after a reconnect.
+    await app.receive({ message: { envelope: echo, hops: 2 }, nonce: 10 })
+    await app.receive({ message_history: [echo] })
+    expect(messages()).toEqual(['sent'])
+    expect(unread()).toBe(0)
+  })
+
+  it('holds the echo of a sent message until this node knows its own address', async () => {
+    await start('/messages')
+    await app.receive({ message: { envelope: envelope('sent', { from: OWN, timestamp: 200, to: ALICE }), hops: 0 } })
+    await app.receive({ message: { envelope: envelope('received', { timestamp: 100 }), hops: 0 } })
+    await app.receive({ message: { envelope: envelope('other', { to: BOB }), hops: 1 } })
+    expect(messages()).toEqual([])
+    await app.receive({ stats_self: nodeStats().self })
+    expect(messages()).toEqual(['received', 'sent'])
+    expect(unread()).toBe(1)
+  })
+
+  it.each([
+    ['stats_dht_nodes', ['1.1.1.1:1']],
+    ['stats_peer_connected', peer(BOB)],
+    ['stats_peers', [peer(BOB)]],
+  ])('keeps direct messages when %s arrives before this node\'s own address', async (kind, payload) => {
+    await start('/messages')
+    await app.receive({ message: { envelope: envelope('before', { timestamp: 100 }) } })
+    await app.receive({ [kind]: payload })
+    await app.receive({ message: { envelope: envelope('after', { timestamp: 200 }) } })
+    await app.receive({ message: { envelope: envelope('other', { to: BOB }) } })
+    expect(messages()).toEqual([])
+    await app.receive({ stats_self: nodeStats().self })
+    expect(messages()).toEqual(['before', 'after'])
+    expect(unread()).toBe(2)
+  })
+
+  it('does not count own messages as unread before this node knows its own address', async () => {
+    await start('/messages')
+    await app.receive({ stats_dht_nodes: ['1.1.1.1:1'] })
+    await app.receive({ message_history: [envelope('own', { from: OWN, to: ALICE })] })
+    expect(unread()).toBe(0)
+    await app.receive({ stats_self: nodeStats().self })
+    expect(unread()).toBe(0)
+  })
 })
 
 describe('node stats', () => {
@@ -528,6 +624,15 @@ describe('node stats', () => {
     expect(app.props('DhtTab').dhtNodes.map(({ host }) => host)).toEqual(['1.1.1.1:1', '2.2.2.2:2'])
     expect(app.props('DhtTab').dhtNodeCounts).toEqual([1, 2])
     expect(logs().slice(2)).toEqual(['INFO DHT node connected: 1.1.1.1:1', 'INFO DHT node connected: 2.2.2.2:2', 'INFO DHT node connected: 1.1.1.1:1'])
+  })
+
+  it('keeps as many DHT node counts as the chart has labels', async () => {
+    await start('/dht')
+    const labels = app.props('DhtTab').tLabels.length
+    const hosts = Array.from({ length: labels + 2 }, (_, index) => `1.1.1.1:${index + 1}`)
+    for (const host of hosts) await app.receive({ stats_dht_node_connected: host })
+    expect(app.props('DhtTab').dhtNodeCounts).toEqual(Array.from({ length: labels }, (_, index) => index + 3))
+    expect(app.props('DhtTab').dhtNodes).toHaveLength(hosts.length)
   })
 
   it.each(['stats', 'stats_self'] as const)('counts uptime every second from %s', async (kind) => {
@@ -781,6 +886,64 @@ describe('search', () => {
     await app.run(() => search().onHistorySelect({ id: 4, query: 'daft', resultCount: 1, timestamp: 1, type: 'albums' }))
     expect(search()).toMatchObject({ searchQuery: 'daft', searchType: 'albums', showHistory: false })
     expect(app.url()).toBe('/search/albums')
+  })
+
+  describe('picking a search from the history', () => {
+    const PICKED: SearchHistoryEntry = { id: 4, query: 'discovery', resultCount: 1, timestamp: 1, type: 'albums' }
+    const pick = async () => {
+      await app.run(() => search().onHistorySelect(PICKED))
+      await app.advance(0)
+    }
+    const requested = () => sent().map(withoutNonce).filter(message => 'request' in message)
+    const artist = { confidence: 1, external_urls: {}, followers: 1, genres: ['house'], id: 'a1', image_url: 'a.png', name: 'Daft Punk', plugin_id: 'P', popularity: 1, soul_id: 's1' }
+
+    it.each(['', 'previous'])('searches for it once, with its type, when the query was "%s"', async (previous) => {
+      await start('/search/artists')
+      await app.run(() => search().setSearchQuery(previous))
+      await pick()
+      expect(requested()).toEqual([{ request: { query: 'discovery', type: 'albums' } }])
+      expect(search()).toMatchObject({ searchLoading: true, searchQuery: 'discovery', searchType: 'albums' })
+      await app.receive({ nonce: lastNonce(), response: [] })
+      expect(search()).toMatchObject({ searchLoading: false, searchResults: [] })
+    })
+
+    it('ignores the answer and the timeout of the search it replaces', async () => {
+      await start('/search/artists')
+      await query('slow')
+      const replaced = lastNonce()
+      await app.advance(20_000)
+      await pick()
+      const picked = lastNonce()
+      await app.receive({ nonce: replaced, response: [artist] })
+      expect(search()).toMatchObject({ searchLoading: true, searchResults: null })
+      await app.advance(10_000)
+      expect(search()).toMatchObject({ searchError: null, searchLoading: true })
+      await app.receive({ nonce: picked, response: [] })
+      expect(search()).toMatchObject({ searchLoading: false, searchResults: [] })
+    })
+
+    it('closes the details of a result of the previous search', async () => {
+      await start('/search/artists')
+      await query('daft punk')
+      await app.receive({ nonce: lastNonce(), response: [artist] })
+      await app.receive({ search_history: [PICKED] })
+      await app.click('Daft Punk')
+      expect(app.text()).toContain('✕ Close')
+      await app.run(() => search().setShowHistory(true))
+      await app.click('discovery')
+      await app.receive({ nonce: lastNonce(), response: [] })
+      expect(app.text()).toContain('No results found')
+      expect(app.text()).not.toContain('✕ Close')
+    })
+
+    it('shows an error instead of the previous results while the socket is closed', async () => {
+      await start('/search/artists')
+      await query('daft punk')
+      await app.receive({ nonce: lastNonce(), response: [artist] })
+      await app.close()
+      await pick()
+      expect(search()).toMatchObject({ searchError: 'WebSocket not connected', searchLoading: false, searchResults: null, searchType: 'albums' })
+    })
   })
 
   it('plays one preview at a time', async () => {

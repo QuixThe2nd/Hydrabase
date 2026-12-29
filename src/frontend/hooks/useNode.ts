@@ -131,7 +131,7 @@ export const useNode = ({ apiKey, onPeers, searchType, setSearchType, socket }: 
     wsRef,
   })
   const restart = useRestart(send, wsState)
-  const ownAddress = nodeStats.stats?.self.address
+  const { ownAddress } = nodeStats
   const unreadMessages = useMemo(() => countUnreadMessages(messages.messages, ownAddress, messages.readState), [messages.messages, messages.readState, ownAddress])
 
   return {

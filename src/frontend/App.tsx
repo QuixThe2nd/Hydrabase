@@ -9,6 +9,7 @@ import { Sidebar } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
 import { useNavigation } from './hooks/useNavigation'
 import { useNode } from './hooks/useNode'
+import { DHT_SAMPLES } from './hooks/useNodeStats'
 import { filterPeers } from './peers'
 import { DhtTab } from './tabs/dht'
 import { MessagesTab } from './tabs/Messages'
@@ -20,7 +21,7 @@ import { SettingsTab } from './tabs/Settings'
 import { VotesTab } from './tabs/votes'
 import { BG, GLOBAL_STYLES, TEXT } from './theme'
 
-const DHT_TIME_LABELS = Array.from({ length: 60 }, (_, index) => `${index + 1}s`)
+const DHT_TIME_LABELS = Array.from({ length: DHT_SAMPLES }, (_, index) => `${index + 1}s`)
 
 const Dashboard = ({ apiKey, socket }: { apiKey: string; socket: string }) => {
   const { closePeer, messageAddress, openRequestedPeer, peer, searchType, selectMessageAddress, selectPeer, setSearchType, setTab, tab } = useNavigation()

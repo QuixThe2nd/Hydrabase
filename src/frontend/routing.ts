@@ -44,7 +44,7 @@ const getPath = (): string => window.location.pathname.replace(/\/+$/u, '') || '
 const getNamedTab = (): LocationState | undefined => {
   const path = getPath()
   const slug = path.match(/^\/search\/(?<slug>[a-z-]+)$/u)?.groups?.['slug']
-  const pathSearchType = slug && PATH_SEARCH_TYPES[slug]
+  const pathSearchType = slug && Object.hasOwn(PATH_SEARCH_TYPES, slug) && PATH_SEARCH_TYPES[slug]
   if (pathSearchType) return { searchType: pathSearchType, tab: 'search' }
 
   const params = new URLSearchParams(window.location.search)
@@ -62,14 +62,19 @@ export const getLocationState = (): LocationState => {
   return getNamedTab() ?? { searchType: 'artists', tab: 'overview' }
 }
 
-/** Whether the URL may be rewritten to its canonical form. Unknown deep links are left as they are. */
-export const shouldCanonicalizeTabUrl = (): boolean => /^\/messages\/0x[0-9a-fA-F]+$/u.test(getPath()) || getNamedTab() !== undefined
+/** Whether the URL may be rewritten to its canonical form. Peer pages and unknown deep links are left as they are. */
+export const shouldCanonicalizeTabUrl = (): boolean => getLocationState().peerAddress === undefined && (/^\/messages\/0x[0-9a-fA-F]+$/u.test(getPath()) || getNamedTab() !== undefined)
 
 export const updateUrlForState = (tab: Tab, searchType: SearchType, mode: 'push' | 'replace' = 'push', messageAddress?: `0x${string}`): void => {
   const url = new URL(window.location.href)
   if (tab === 'search') url.pathname = `/search/${SEARCH_TYPE_PATHS[searchType]}`
   else if (tab === 'messages' && messageAddress) url.pathname = `/message/${messageAddress}`
   else url.pathname = TAB_PATHS[tab]
+  // These win over the path when the page loads, so only the link they came with may keep them.
+  if (mode === 'push') {
+    url.searchParams.delete('searchType')
+    url.hash = ''
+  }
   if (url.searchParams.has('tab')) url.searchParams.set('tab', tab)
 
   const next = `${url.pathname}${url.search}${url.hash}`
