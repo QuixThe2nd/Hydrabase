@@ -34,3 +34,6 @@ export const authenticatedPeers: AuthenticatedPeersStore = {
     return [...identities.values()]
   },
 }
+
+/** The hostname by which this node identifies the peer at this address. */
+export const normalizeHostname = (hostname: `${string}:${number}`): `${string}:${number}` => authenticatedPeers.get(hostname)?.hostname ?? hostname

@@ -1,0 +1,69 @@
+import { Parser } from 'expr-eval'
+
+import type { Config } from '../types/hydrabase'
+import type { Request, Response, SearchResult } from '../types/hydrabase-schemas'
+import type { Trace } from '../utils/trace'
+import type { Peer } from './Peer'
+import type { PeerMap } from './PeerMap'
+
+import { warn } from '../utils/log'
+import { getResultKey } from './resultKey'
+
+const avg = (numbers: number[]) => numbers.reduce((accumulator, currentValue) => accumulator + currentValue, 0) / numbers.length
+
+const parser = new Parser()
+parser.functions.avg = (...args: number[]) => avg(args)
+
+const checkPluginMatches = (peerResults: Response<Request['type']>, confirmedHashes: Set<bigint>) => {
+  const pluginMatches: Record<string, { match: number, mismatch: number }> = {}
+  for (const result of peerResults) {
+    const entry = pluginMatches[result.plugin_id] ?? { match: 0, mismatch: 0 }
+    if (confirmedHashes.has(getResultKey(result))) entry.match++
+    else entry.mismatch++
+    pluginMatches[result.plugin_id] = entry
+  }
+  return pluginMatches
+}
+
+const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Record<string, { match: number, mismatch: number }>, installedPlugins: Set<string>) => {
+  const scores = Object.entries(pluginMatches)
+    .filter(([pluginId]) => installedPlugins.has(pluginId))
+    .map(([, { match, mismatch }]) => Parser.evaluate(formulas.pluginConfidence, { x: match, y: mismatch }))
+  return scores.length > 0 ? avg(scores) : 0
+}
+
+const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, installedPlugins: Set<string>, confirmedHashes: Set<bigint>, trace: Trace) => {
+  const peerResults = await peer.search(request.type, request.query, trace)
+  const peerConfidence = calculatePeerConfidence(formulas, checkPluginMatches(peerResults, confirmedHashes), installedPlugins)
+  return peerResults.map(result => ({
+    confidence: parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: result.confidence, z: peer.historicConfidence }),
+    hash: getResultKey(result),
+    result,
+  }))
+}
+
+/** Asks one peer after another and scores their answers. A peer that fails is skipped. */
+export const searchPeers = async <T extends Request['type']>(peers: PeerMap, formulas: Config['formulas'], request: Request & { type: T }, confirmedHashes: Set<bigint>, installedPlugins: Set<string>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
+  const { addresses } = peers
+  const results = new Map<bigint, SearchResult[T] & { confidences: number[] }>()
+  trace.step(`[PEERS] Searching ${addresses.length} peer${addresses.length === 1 ? '' : 's'} for ${request.type}: ${request.query}`)
+  for (const address of addresses) {
+    const peer = peers.get(address)
+    if (!peer) {
+      warn('DEVWARN:', `[PEERS] Peer not found ${address}`)
+      continue
+    }
+    try {
+      // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
+      for (const { confidence, hash, result } of await searchPeer(formulas, request, peer, installedPlugins, confirmedHashes, trace)) {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { address: _address, confidence: _confidence, ...content } = result
+        results.set(hash, { ...content as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], confidence] })
+      }
+    } catch (err) {
+      warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  trace.step(`[PEERS] Received ${results.size} results`)
+  return new Map([...results].map(([hash, result]) => [hash, { ...result, confidence: avg(result.confidences) }]))
+}
