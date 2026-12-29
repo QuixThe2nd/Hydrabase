@@ -55,6 +55,7 @@
     "node-portmapping"
   ],
   "patchedDependencies": {
-    "@iplookup/country@1.0.20260331": "patches/@iplookup__country.patch"
+    "@iplookup/country@1.0.20260331": "patches/@iplookup__country.patch",
+    "node-portmapping@0.3.4": "patches/node-portmapping.patch"
   }
 }

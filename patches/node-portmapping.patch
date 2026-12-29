@@ -1,0 +1,12 @@
+diff --git a/src/wrapper.cpp b/src/wrapper.cpp
+--- a/src/wrapper.cpp
++++ b/src/wrapper.cpp
+@@ -79,7 +79,7 @@ public:
+     void OnError(const Napi::Error &error) override { mDeferred.Reject(error.Value()); }
+ 
+ private:
+-    Napi::Promise::Deferred &mDeferred;
++    Napi::Promise::Deferred mDeferred;
+ };
+ 
+ Napi::Value Wrapper::cleanup(const Napi::CallbackInfo &info) {

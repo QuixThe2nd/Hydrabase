@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import type { Mapping, MappingInfo, Protocol } from 'node-portmapping'
 
 import type { Config } from '../../types/hydrabase'
@@ -7,9 +8,18 @@ import { Trace } from '../../utils/trace'
 
 type PortMappingModule = typeof import('node-portmapping')
 
+// `docker stop` sends SIGKILL 10s after SIGTERM. libplum allows a router 10s per
+// request, so one that stops answering would use up that whole window.
+const CLEANUP_TIMEOUT_MS = 8_000
+
 let portMappingModulePromise: null | Promise<PortMappingModule> = null
 let portMappingInitError: Error | null = null
 const activeMappings = new Map<string, Mapping>()
+// Requests the router has not answered yet. libplum only withdraws one of these
+// on cleanup() if it was destroyed first, otherwise a late success stays open.
+const pendingMappings = new Set<Mapping>()
+// Set once, since a new mapping or init() would race the native cleanup() thread.
+let isReleasing = false
 
 const mappingKey = (port: number, protocol: Protocol) => `${port}:${protocol}`
 
@@ -48,6 +58,7 @@ const getPortMappingModule = (trace?: Trace): Promise<PortMappingModule> => {
 }
 
 const destroyMapping = (mapping: Mapping): void => {
+  pendingMappings.delete(mapping)
   try {
     mapping.destroy()
   } catch {
@@ -85,6 +96,7 @@ const handleMappingState = ({
   trace: Trace | undefined
 }): MappingInfo => {
   if (info.state === 'Success') {
+    pendingMappings.delete(mapping)
     activeMappings.set(mappingKey(port, protocol), mapping)
     describeSuccess(port, protocol, info, trace)
     resolve()
@@ -209,11 +221,13 @@ const createMappingObserver = ({
 
 const createPortMapping = async (port: number, protocol: Protocol, trace?: Trace): Promise<void> => {
   const portMapping = await getPortMappingModule(trace)
+  if (isReleasing) throw new Error('Node is shutting down')
   removeActiveMapping(port, protocol)
   await new Promise<void>((resolve, reject) => {
     let observer: (info: MappingInfo) => MappingInfo = info => info
     const onInfo = (info: MappingInfo): MappingInfo => observer(info)
     const mapping = portMapping.createMapping({ externalPort: port, internalPort: port, protocol }, onInfo)
+    pendingMappings.add(mapping)
     observer = createMappingObserver({ mapping, port, protocol, reject, resolve, trace })
     tryReadMappingInfo(mapping, observer)
   })
@@ -255,7 +269,21 @@ export const requestPort = async (node: Config['node']) => {
   trace.success()
 }
 
+/** Waits for the router to confirm the removals, which only cleanup() reports. */
+const cleanupPortMappingModule = async (modulePromise: Promise<PortMappingModule>): Promise<void> => {
+  const { promise: timeout, reject } = Promise.withResolvers<never>()
+  const timeoutId = setTimeout(() => {
+    reject(new Error(`no answer from the router after ${CLEANUP_TIMEOUT_MS / 1000}s, mapped ports stay open until their lease expires`))
+  }, CLEANUP_TIMEOUT_MS)
+  try {
+    await Promise.race([modulePromise.then(mod => mod.cleanup()), timeout])
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
 export const releasePortLeases = async () => {
+  isReleasing = true
   const trace = Trace.start('[UPnP] Releasing mapped ports')
   const mappings = [...activeMappings.entries()]
   const modulePromise = portMappingModulePromise
@@ -264,6 +292,8 @@ export const releasePortLeases = async () => {
     trace.softFail('No active mappings to release')
     return
   }
+
+  for (const mapping of pendingMappings) destroyMapping(mapping)
 
   const errors: string[] = []
   for (const [mappingId, mapping] of mappings) {
@@ -277,11 +307,9 @@ export const releasePortLeases = async () => {
     }
   }
 
-  portMappingModulePromise = null
   if (modulePromise) {
     try {
-      const mod = await modulePromise
-      await mod.cleanup()
+      await cleanupPortMappingModule(modulePromise)
     } catch (err) {
       errors.push(`cleanup: ${toError(err).message}`)
     }
