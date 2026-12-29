@@ -1,7 +1,7 @@
 import { Parser } from 'expr-eval'
 
 import type { Config } from '../types/hydrabase'
-import type { Request, Response, SearchResult } from '../types/hydrabase-schemas'
+import type { Request, SearchResult } from '../types/hydrabase-schemas'
 import type { Trace } from '../utils/trace'
 import type { Peer } from './Peer'
 import type { PeerMap } from './PeerMap'
@@ -14,11 +14,11 @@ const avg = (numbers: number[]) => numbers.reduce((accumulator, currentValue) =>
 const parser = new Parser()
 parser.functions.avg = (...args: number[]) => avg(args)
 
-const checkPluginMatches = (peerResults: Response<Request['type']>, confirmedHashes: Set<bigint>) => {
+const checkPluginMatches = (peerResults: { hash: bigint; result: { plugin_id: string } }[], confirmedHashes: Set<bigint>) => {
   const pluginMatches: Record<string, { match: number, mismatch: number }> = {}
-  for (const result of peerResults) {
+  for (const { hash, result } of peerResults) {
     const entry = pluginMatches[result.plugin_id] ?? { match: 0, mismatch: 0 }
-    if (confirmedHashes.has(getResultKey(result))) entry.match++
+    if (confirmedHashes.has(hash)) entry.match++
     else entry.mismatch++
     pluginMatches[result.plugin_id] = entry
   }
@@ -33,11 +33,14 @@ const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Re
 }
 
 const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, installedPlugins: Set<string>, confirmedHashes: Set<bigint>, trace: Trace) => {
-  const peerResults = await peer.search(request.type, request.query, trace)
+  const response = await peer.search(request.type, request.query, trace)
+  if (response.length === 0) return []
+  const peerResults = response.map(result => ({ hash: getResultKey(result), result }))
   const peerConfidence = calculatePeerConfidence(formulas, checkPluginMatches(peerResults, confirmedHashes), installedPlugins)
-  return peerResults.map(result => ({
-    confidence: parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: result.confidence, z: peer.historicConfidence }),
-    hash: getResultKey(result),
+  const { historicConfidence } = peer // Every read checks all saved answers of the peer
+  return peerResults.map(({ hash, result }) => ({
+    confidence: parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: result.confidence, z: historicConfidence }),
+    hash,
     result,
   }))
 }
