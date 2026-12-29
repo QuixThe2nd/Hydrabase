@@ -28,6 +28,8 @@ import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
 
 const CURRENT_VERSION = VERSION.trim()
+/** The API client is not a peer, so it has no address that could be saved or dialled. */
+const API_HOSTNAME = 'API:0'
 const avg = (numbers: number[]) => numbers.reduce((accumulator, currentValue) => accumulator + currentValue, 0) / numbers.length
 const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
   const parsed = parseHydrabaseUserAgent(peer.userAgent)
@@ -68,22 +70,18 @@ const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Re
     .map(([, { match, mismatch }]) => Parser.evaluate(formulas.pluginConfidence, { x: match, y: mismatch }))
   return scores.length > 0 ? avg(scores) : 0
 }
-const saveResults = <T extends Request['type']>(formulas: Config['formulas'], peerResults: Response<T>, peerConfidence: number, results: Map<bigint, SearchResult[T] & { confidences: number[] }>, peer: Peer): Map<bigint, SearchResult[T] & { confidences: number[] }> => {
-  for (const _result of peerResults) {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { address, confidence, ...result } = _result
-    const hash = getResultKey(_result)
-    const finalConfidence = parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: confidence, z: peer.historicConfidence })
-    results.set(hash, { ...result as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], finalConfidence] })
-  }
-  return results
-}
 
-const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, results: Map<bigint, SearchResult[T] & { confidences: number[] }>, installedPlugins: Set<string>, confirmedHashes: Set<bigint>, trace: Trace): Promise<Map<bigint, SearchResult[T] & { confidences: number[] }>> => {
+const scoreResults = <T extends Request['type']>(formulas: Config['formulas'], peerResults: Response<T>, peerConfidence: number, peer: Peer) => peerResults.map(result => ({
+  confidence: parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: result.confidence, z: peer.historicConfidence }),
+  hash: getResultKey(result),
+  result,
+}))
+
+const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, installedPlugins: Set<string>, confirmedHashes: Set<bigint>, trace: Trace) => {
   const peerResults = await peer.search(request.type, request.query, trace)
   const pluginMatches = checkPluginMatches(peerResults, confirmedHashes)
   const peerConfidence = calculatePeerConfidence(formulas, pluginMatches, installedPlugins)
-  return saveResults(formulas, peerResults, peerConfidence, results, peer)
+  return scoreResults(formulas, peerResults, peerConfidence, peer)
 }
 
 const isPeer = (peer: Peer | undefined, address: `0x${string}`): peer is Peer => peer ? true : warn('DEVWARN:', `[PEERS] Peer not found ${address}`)
@@ -232,7 +230,7 @@ export default class PeerManager {
         this.createAndSendMessage(peer.address, this.nodeConfig.connectMessage, connectTrace)
         connectTrace.success()
       }
-      this.repos.wsServer.replaceAll([...this.peers.values()].map(peer => peer.hostname))
+      if (peer.address !== '0x0') this.repos.wsServer.replaceAll(this.connectedPeers.map(({ hostname }) => hostname))
       this.knownPeers.add(PeerManager.normalizeHostname(peer.hostname))
       this.clearReconnectState(peer.hostname)
       this.recentPeerAddresses.set(PeerManager.normalizeHostname(peer.hostname), peer.address)
@@ -390,7 +388,8 @@ export default class PeerManager {
       }
     }
     await Promise.all(bootstrapPeers.map(hostname => connect(hostname as `${string}:${number}`, Trace.start(`[PEERS] Connecting to bootstrap peer ${hostname}`))))
-    for (const hostname of cachedPeers) if (hostname && !bootstrapPeers.includes(hostname)) {
+    // Older versions saved the API client as a peer.
+    for (const hostname of cachedPeers) if (hostname && hostname !== API_HOSTNAME && !bootstrapPeers.includes(hostname)) {
       await connect(hostname, Trace.start(`[PEERS] Connecting to cached peer ${hostname}`))
     }
   }
@@ -458,9 +457,15 @@ export default class PeerManager {
       const peer = this.peers.get(address)
       if (!isPeer(peer, address)) continue
       if (!isOpened(peer, address)) continue
-      const searchResult = await searchPeer(formulas, request, peer, results, installedPlugins, confirmedHashes, trace)
-      for (const [hash, item] of searchResult.entries()) {
-        results.set(BigInt(hash), item)
+      try {
+        // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
+        for (const { confidence, hash, result } of await searchPeer(formulas, request, peer, installedPlugins, confirmedHashes, trace)) {
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          const { address: _address, confidence: _confidence, ...content } = result
+          results.set(hash, { ...content as Exclude<SearchResult[T], 'confidence'>, confidences: [...results.get(hash)?.confidences ?? [], confidence] })
+        }
+      } catch (err) {
+        warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
     trace.step(`[PEERS] Received ${results.size} results`)
@@ -736,7 +741,7 @@ export default class PeerManager {
   }
 
   private scheduleReconnect(hostname: `${string}:${number}`) {
-    if (hostname === 'API:0') return
+    if (hostname === API_HOSTNAME) return
     const normalizedHostname = PeerManager.normalizeHostname(hostname)
     const existing = this.reconnectTimers.get(normalizedHostname)
     if (existing) clearTimeout(existing)
