@@ -5,6 +5,7 @@ import type { Album } from '../../../types/hydrabase-schemas'
 
 import { saveBatch } from '../saveBatch'
 import { schema } from '../schema'
+import { parseList, serializeList } from '../storedList'
 
 type AlbumRow = InferSelectModel<typeof schema.album>
 
@@ -13,7 +14,7 @@ const map = (row: AlbumRow): Album & { artist_id: null } => ({
   address: row.address as `0x${string}`,
   album_type: row.album_type ?? '',
   artist_id: null, // Only used by lookups. Results have always carried null here, so a stored ID must not show up in them.
-  artists: row.artists?.split(',') ?? [],
+  artists: parseList(row.artists),
   external_urls: JSON.parse(row.external_urls ?? ''),
   image_url: row.image_url ?? '',
   name: row.name ?? '',
@@ -68,7 +69,7 @@ export class AlbumRepository {
         ...result,
         ...source,
         artist_id: artistIds?.get(result.plugin_id), // Drizzle does not update a column whose value is undefined
-        artists: result.artists.join(','),
+        artists: serializeList(result.artists),
         external_urls: JSON.stringify(result.external_urls),
       }
       tx.insert(schema.album).values(set).onConflictDoUpdate({ set, target: [schema.album.id, schema.album.plugin_id, schema.album.address] }).run()

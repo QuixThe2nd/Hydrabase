@@ -5,6 +5,7 @@ import type { Artist } from '../../../types/hydrabase-schemas'
 
 import { saveBatch } from '../saveBatch'
 import { schema } from '../schema'
+import { parseList, serializeList } from '../storedList'
 
 type ArtistRow = InferSelectModel<typeof schema.artist>
 
@@ -12,7 +13,7 @@ const map = (row: ArtistRow): Artist => ({
   ...row,
   address: row.address as `0x${string}`,
   external_urls: JSON.parse(row.external_urls),
-  genres: row.genres.split(','),
+  genres: parseList(row.genres),
 })
 
 export class ArtistRepository {
@@ -51,7 +52,7 @@ export class ArtistRepository {
         ...result,
         ...source,
         external_urls: JSON.stringify(result.external_urls),
-        genres: result.genres.join(','),
+        genres: serializeList(result.genres),
       }
       tx.insert(schema.artist).values(set).onConflictDoUpdate({ set, target: [schema.artist.id, schema.artist.plugin_id, schema.artist.address] }).run()
     }, this.changedHandlers)
