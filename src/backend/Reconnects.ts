@@ -43,8 +43,14 @@ export class Reconnects extends Map<`${string}:${number}`, number> {
     this.set(hostname, attempt)
     this.timers.set(hostname, setTimeout(async () => {
       this.timers.delete(hostname)
+      let isReconnected = false
+      try {
+        isReconnected = await this.reconnect(hostname, trace)
+      } catch (error) {
+        trace.fail(error instanceof Error ? error.message : String(error))
+      }
       // Only the attempts end here: the peer may have been lost again in the meantime, which set a new timer.
-      if (await this.reconnect(hostname, trace)) this.delete(hostname)
+      if (isReconnected) this.delete(hostname)
       else this.schedule(hostname)
     }, delay))
   }

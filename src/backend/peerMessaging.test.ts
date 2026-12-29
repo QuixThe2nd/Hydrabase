@@ -1,16 +1,18 @@
 /* eslint-disable max-lines-per-function */
 import { afterEach, describe, expect, it, jest } from 'bun:test'
 
-import type { MessageEnvelope } from '../types/hydrabase-schemas'
-
 import { Trace } from '../utils/trace'
 import { Signature } from './crypto/Signature'
+import { createAuthor, signMessage } from './testing/messages'
 import { closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type RemotePeer } from './testing/peerManager'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
-const createEnvelope = ({ socket }: RemotePeer, payload = 'hi', ttl = HOUR): MessageEnvelope => ({ from: `0x${'a'.repeat(40)}`, payload, sig: `signed ${payload}`, timestamp: Date.now(), to: socket.identity.address, ttl })
+const author = createAuthor()
+
+/** A message for this peer from someone who is not connected to the node. */
+const createEnvelope = ({ socket }: RemotePeer, payload?: string, options?: Parameters<typeof signMessage>[3]) => signMessage(author, socket.identity.address, payload, options)
 
 /** Connects peers and drops what they are sent on connecting. */
 const createConnectedNode = async (...peers: RemotePeer[]) => {
@@ -61,7 +63,7 @@ describe('receiving messages', () => {
   it('ignores an expired message', async () => {
     const [api, other, sender] = [createApiClient(), createRemotePeer('other'), createRemotePeer('sender')]
     const { peerManager } = await createConnectedNode(api, other, sender)
-    const envelope = { ...createEnvelope(other), timestamp: Date.now() - HOUR }
+    const envelope = createEnvelope(other, 'hi', { timestamp: Date.now() - HOUR })
 
     sender.send({ message: { envelope, hops: 0 } })
 
@@ -90,7 +92,7 @@ describe('receiving messages', () => {
     const lastHop = createEnvelope(late, 'last hop')
 
     sender.send({ message_batch: { packets: [
-      { envelope: { ...createEnvelope(late, 'expired'), timestamp: 0 }, hops: 0 },
+      { envelope: createEnvelope(late, 'expired', { timestamp: 0 }), hops: 0 },
       { envelope: fresh, hops: 0 },
       { envelope: fresh, hops: 0 },
       { envelope: lastHop, hops: 5 },
@@ -130,12 +132,11 @@ describe('messages for an offline peer', () => {
     sender.send({ message: { envelope: createEnvelope(late), hops: 0 } })
 
     await connect(before)
-    expect(takeBatchedPayloads(before)).toEqual(['Hello!', 'hi'])
+    expect(takeBatchedPayloads(before)).toEqual(['hi'])
     await connect(late)
-    // Once as a held message, and once with everything else in the history that was meant for this peer.
-    expect(takeBatchedPayloads(late)).toEqual(['hi', 'hi', 'Hello!'])
+    expect(takeBatchedPayloads(late)).toEqual(['hi'])
     await connect(after)
-    expect(takeBatchedPayloads(after)).toEqual(['Hello!'])
+    expect(takeBatchedPayloads(after)).toEqual([])
   })
 
   it('are delivered 50 at a time', async () => {
@@ -145,31 +146,77 @@ describe('messages for an offline peer', () => {
 
     await connect(late)
 
-    expect(takeBatches(late).map(packets => packets.length)).toEqual([50, 50, 20, 50, 50, 21])
+    expect(takeBatches(late).map(packets => packets.length)).toEqual([50, 50, 20])
   })
 
   it('are held for the web UI when they are global chat messages, and shared only while it is closed', async () => {
     const [api, late, sender] = [createApiClient(), createRemotePeer('late'), createRemotePeer('sender')]
     const { connect } = await createConnectedNode(sender)
-    sender.send({ message: { envelope: { ...createEnvelope(sender, 'hi all'), to: '0x0' }, hops: 0 } })
+    sender.send({ message: { envelope: signMessage(author, '0x0', 'hi all'), hops: 0 } })
 
     await connect(api)
     expect(takeBatchedPayloads(api)).toEqual(['hi all'])
     await connect(late)
-    expect(takeBatchedPayloads(late)).toEqual(['Hello!'])
+    expect(takeBatchedPayloads(late)).toEqual([])
   })
 
   it('are not delivered or shared once they have expired', async () => {
     const [late, other, sender] = [createRemotePeer('late'), createRemotePeer('other'), createRemotePeer('sender')]
     const { connect } = await createConnectedNode(sender)
-    sender.send({ message: { envelope: createEnvelope(late, 'short', MINUTE), hops: 0 } })
-    sender.send({ message: { envelope: createEnvelope(late, 'long', HOUR), hops: 0 } })
+    sender.send({ message: { envelope: createEnvelope(late, 'short', { ttl: MINUTE }), hops: 0 } })
+    sender.send({ message: { envelope: createEnvelope(late, 'long'), hops: 0 } })
     jest.useFakeTimers({ now: Date.now() + MINUTE })
 
     await connect(other)
-    expect(takeBatchedPayloads(other)).toEqual(['Hello!', 'long'])
+    expect(takeBatchedPayloads(other)).toEqual(['long'])
     await connect(late)
-    expect(takeBatchedPayloads(late)).toEqual(['long', 'long', 'Hello!'])
+    expect(takeBatchedPayloads(late)).toEqual(['long'])
+  })
+})
+
+it('sends a peer each message once per connection: the greeting, what was held for it, and then the rest of its history', async () => {
+  const start = Date.now()
+  jest.useFakeTimers({ now: start })
+  const [firstConnection, secondConnection, sender] = [createRemotePeer('recipient'), createRemotePeer('recipient'), createRemotePeer('sender')]
+  const { connect } = await createConnectedNode(sender)
+  await connect(firstConnection)
+  sender.send({ message: { envelope: createEnvelope(firstConnection, 'while connected'), hops: 0 } })
+  firstConnection.socket.close()
+  jest.setSystemTime(start + 1)
+  sender.send({ message: { envelope: createEnvelope(firstConnection, 'while away'), hops: 0 } })
+
+  await connect(secondConnection)
+
+  const sent = secondConnection.take().flatMap(({ message, message_batch }) => message ? [[message]] : message_batch ? [message_batch.packets] : [])
+  expect(sent.map(packets => packets.map(({ envelope: { payload, timestamp } }) => [payload, timestamp - start]))).toEqual([
+    [['Hello!', 1]],
+    [['while away', 1]],
+    [['Hello!', 0], ['while connected', 0]],
+  ])
+})
+
+describe('messages for this node itself', () => {
+  it('are shown and stored, but not shared with a newcomer', async () => {
+    const [api, newcomer, sender] = [createApiClient(), createRemotePeer('newcomer'), createRemotePeer('sender')]
+    const { address, connect, peerManager } = await createConnectedNode(api, sender)
+    const envelope = signMessage(author, address, 'for this node')
+
+    sender.send({ message: { envelope, hops: 0 } })
+
+    expect(api.take()).toEqual([{ message: { envelope, hops: 0 } }])
+    expect(peerManager.messageHistory.at(-1)).toEqual(envelope)
+    await connect(newcomer)
+    expect(takeBatchedPayloads(newcomer)).not.toContain('for this node')
+  })
+
+  it('are not shared with a newcomer when this node wrote them', async () => {
+    const newcomer = createRemotePeer('newcomer')
+    const { address, connect, peerManager } = await createConnectedNode()
+
+    peerManager.createAndSendMessage(address, 'note to self', Trace.start('Sending test message', true, true))
+
+    await connect(newcomer)
+    expect(takeBatchedPayloads(newcomer)).not.toContain('note to self')
   })
 })
 
@@ -177,7 +224,7 @@ it('drops expired messages from the history every 10 seconds', async () => {
   jest.useFakeTimers()
   const sender = createRemotePeer('sender')
   const { peerManager } = await createConnectedNode(sender)
-  const [expiring, lasting] = [createEnvelope(sender, 'expiring', 1_000), createEnvelope(sender, 'lasting')]
+  const [expiring, lasting] = [createEnvelope(sender, 'expiring', { ttl: 1_000 }), createEnvelope(sender, 'lasting')]
   sender.send({ message: { envelope: expiring, hops: 0 } })
   sender.send({ message: { envelope: lasting, hops: 0 } })
 
