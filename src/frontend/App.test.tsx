@@ -1048,6 +1048,36 @@ describe('search', () => {
       expect(reported()).toEqual([])
     })
 
+    it.each([
+      ['reply before returning', true, (nonce: number) => app.receive({ nonce, response: [artist] })],
+      ['empty reply after returning', false, (nonce: number) => app.receive({ nonce, response: [] })],
+      ['timeout before returning', true, () => app.advance(30_000)],
+      ['timeout after returning', false, () => app.advance(30_000)],
+    ] as const)('with Back then Forward leaves the abandoned search idle (%s)', async (_name, finishFirst, finish) => {
+      const nonce = await startSearch('/search/artists')
+      const requests = sent().length
+      await app.goTo('/search/albums')
+      if (finishFirst) await finish(nonce)
+      await app.goTo('/search/artists')
+      // Capture the state before delivering an answer that reaches the original page.
+      const onReturn = search()
+      if (!finishFirst) await finish(nonce)
+      expect(onReturn).toMatchObject({ ...IDLE, searchType: 'artists' })
+      expect(search()).toMatchObject(IDLE)
+      expect(reported()).toEqual([])
+      expect(sent()).toHaveLength(requests)
+    })
+
+    it('shows completed results again when history returns to their type', async () => {
+      const nonce = await startSearch('/search/artists')
+      await app.receive({ nonce, response: [artist] })
+      await app.goTo('/search/albums')
+      expect(reported()).toEqual([])
+      await app.goTo('/search/artists')
+      expect(search()).toMatchObject({ searchLoading: false, searchResults: [artist] })
+      expect(reported()).toEqual(['Daft Punk'])
+    })
+
     it('with Back does not show the results as the other type when the next search cannot be sent', async () => {
       const nonce = await startSearch('/search/artists')
       await app.receive({ nonce, response: [artist] })

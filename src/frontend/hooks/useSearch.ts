@@ -1,6 +1,6 @@
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import type { SearchHistoryEntry } from '../../types/hydrabase-schemas'
 import type { SearchType } from '../types'
@@ -54,6 +54,16 @@ const useSearchRequest = (send: Send, searchType: SearchType) => {
     pendingRef.current.clear()
     setSearchLoading(false); setSearchError(null); setSearchResults(null); setSearchElapsed(null)
   }
+
+  // Back/Forward bypasses the type button. Keep completed results for their own type;
+  // a history pick already requests the type that its navigation commits.
+  if (requestedType !== searchType && searchLoading) {
+    setSearchLoading(false)
+    setSearchError(null)
+  }
+  useLayoutEffect(() => {
+    if (requestedType !== searchType) pendingRef.current.clear()
+  }, [requestedType, searchType])
 
   const track = (nonce: number) => {
     // The answer to an earlier search must not replace this one's.

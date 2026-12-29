@@ -126,6 +126,8 @@ Nonces are optional but recommended, they can be any number, but should be uniqu
 }
 ```
 
+An empty `response: []` means no results. There is no separate search error reply. The web UI reports an unavailable WebSocket when it cannot send a search, and times out a sent search after 30 seconds without a matching reply.
+
 ### 3. Lookups
 
 To lookup items, the query must be the Soul ID:
