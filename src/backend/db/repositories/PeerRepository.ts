@@ -5,6 +5,27 @@ import type { DB } from '..'
 import type { PeerStats, PluginAccuracy } from '../../../types/hydrabase'
 import type { MetadataPlugin } from '../../../types/hydrabase-schemas'
 
+import { isSameList } from '../storedList'
+
+/** Details that stay the same for an ID, unlike popularity, followers, genres and links. Old albums may lack some, which are loaded as empty values. */
+const COMPARISONS = {
+  albums: {
+    lists: sql`local.artists AS localArtists, peer.artists AS peerArtists`,
+    sameDetails: sql`COALESCE(local.name, '') = COALESCE(peer.name, '')
+      AND COALESCE(local.album_type, '') = COALESCE(peer.album_type, '')
+      AND COALESCE(local.release_date, '') = COALESCE(peer.release_date, '')
+      AND COALESCE(local.total_tracks, 0) = COALESCE(peer.total_tracks, 0)`,
+  },
+  artists: {
+    lists: sql`NULL AS localArtists, NULL AS peerArtists`,
+    sameDetails: sql`local.name = peer.name`,
+  },
+  tracks: {
+    lists: sql`local.artists AS localArtists, peer.artists AS peerArtists`,
+    sameDetails: sql`local.name = peer.name AND local.album = peer.album AND local.duration_ms = peer.duration_ms`,
+  },
+}
+
 const avg = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0) / numbers.length
 
 export class PeerRepository {
@@ -120,15 +141,25 @@ export class PeerRepository {
     }
   }
 
+  /** Counts only items this node has saved itself, because nothing else shows whether the peer was right. */
   getMatchStats(table: 'albums' | 'artists' | 'tracks', address: `0x${string}`): PluginAccuracy[] {
-    return this.db.all<PluginAccuracy>(sql`
-      SELECT peer.plugin_id, COUNT(local.id) AS match, COUNT(*) - COUNT(local.id) AS mismatch
+    const { lists, sameDetails } = COMPARISONS[table]
+    const rows = this.db.all<{ localArtists: null | string; peerArtists: null | string; plugin_id: string; sameDetails: 0 | 1 }>(sql`
+      SELECT peer.plugin_id, ${sameDetails} AS sameDetails, ${lists}
       FROM ${sql.raw(table)} peer
-      LEFT JOIN ${sql.raw(table)} local
+      JOIN ${sql.raw(table)} local
         ON local.id = peer.id AND local.plugin_id = peer.plugin_id AND local.address = '0x0'
       WHERE peer.address = ${address}
-      GROUP BY peer.plugin_id
     `)
+
+    const stats = new Map<string, PluginAccuracy>()
+    for (const { localArtists, peerArtists, plugin_id, sameDetails } of rows) {
+      const entry = stats.get(plugin_id) ?? { match: 0, mismatch: 0, plugin_id }
+      if (sameDetails && isSameList(localArtists, peerArtists)) entry.match++
+      else entry.mismatch++
+      stats.set(plugin_id, entry)
+    }
+    return [...stats.values()]
   }
 
   getPlugins(address: `0x${string}`): string[] {
