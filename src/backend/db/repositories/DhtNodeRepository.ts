@@ -2,7 +2,7 @@ import type { DB } from '..'
 
 import { dhtNode } from '../schema'
 
-export interface DHTNodeEntry {
+interface DHTNodeEntry {
   host: string
   port: number
 }

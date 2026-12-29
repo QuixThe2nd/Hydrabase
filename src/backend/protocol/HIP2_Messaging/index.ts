@@ -8,7 +8,7 @@ import type { RequestManager } from '../../RequestManager'
 import { MessageEnvelopeSchema, type Request, RequestSchema, type Response, ResponseSchema } from '../../../types/hydrabase-schemas'
 import { AnnounceSchema } from '../HIP3_AnnouncePeers'
 
-export const PeerStatsRequestSchema = z.object({ address: z.string().regex(/^0x/iu).transform(v => v as `0x${string}`) })
+const PeerStatsRequestSchema = z.object({ address: z.string().regex(/^0x/iu).transform(v => v as `0x${string}`) })
 
 
 export const PingSchema = z.object({
