@@ -1,13 +1,24 @@
 diff --git a/iplookup.mjs b/iplookup.mjs
-index f7be8e72bc3da96b812db1532496a02bedf7cbe4..a70c4aebb71fe20fb1e8b21df97eeeefbfa67d99 100644
+index f7be8e7..4cb8832 100644
 --- a/iplookup.mjs
 +++ b/iplookup.mjs
-@@ -80,14 +80,14 @@ const Preload = {
+@@ -68,8 +68,8 @@ const downloadVersionArrayBuffer = async(url, retry = 3) => {
+ const downloadIdx = downloadVersionArrayBuffer ;
+ 
+ const Idx = {}, Url = {4: TOP_URL, 6: TOP_URL};
+-const Preload = {
+-	4: downloadIdx(TOP_URL + '4.idx').then(buf => {
++const loadIdx = {
++	4: () => downloadIdx(TOP_URL + '4.idx').then(buf => {
+ 		if(!buf){
+ //			console.log('ipv6 file cannot download')
+ 			return
+@@ -80,18 +80,23 @@ const Preload = {
  		}
  		return Idx[4] = new Uint32Array(buf)
  	}),
 -	6: downloadIdx(TOP_URL + '4.idx').then(buf => {
-+	6: downloadIdx(TOP_URL + '6.idx').then(buf => {
++	6: () => downloadIdx(TOP_URL + '6.idx').then(buf => {
  		if(!buf){
  //			console.log('ipv6 file cannot download')
  			return
@@ -19,3 +30,21 @@ index f7be8e72bc3da96b812db1532496a02bedf7cbe4..a70c4aebb71fe20fb1e8b21df97eeeef
  		}
  		return Idx[6] = new BigUint64Array(buf)
  	})
+ };
++// Lookups share a pending download, but the next one has to try again after a failure.
++const Preload = {};
++const preloadIdx = (version) => Preload[version] ||= loadIdx[version]().finally(() => { delete Preload[version] });
++preloadIdx(4).catch(() => {});
++preloadIdx(6).catch(() => {});
+ 
+ var browser = async (ipString) => {
+ 	var ip, version, isv4 = true;
+@@ -104,7 +109,7 @@ var browser = async (ipString) => {
+ 		version = 4;
+ 	}
+ 	
+-	const ipIndexes = Idx[version] || (await Preload[version]);
++	const ipIndexes = Idx[version] || (await preloadIdx(version));
+ 	if(!ipIndexes) {
+ //		console.log('Cannot download idx file')
+ 		return null

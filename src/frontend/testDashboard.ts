@@ -54,6 +54,8 @@ interface FakeAudio {
 
 interface FakeBrowser {
   audio: FakeAudio[]
+  /** Answers every request the dashboard makes. 404 unless a test replaces it. */
+  fetch: Fetch
   history: [mode: 'push' | 'replace', url: string][]
   listeners: Map<string, () => void>
   location: URL
@@ -71,6 +73,8 @@ interface FakeNode {
   removeChild: (child: FakeNode) => FakeNode
   readonly textContent: string
 }
+
+type Fetch = (url: string) => Promise<Response>
 
 interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; type: unknown }
 
@@ -94,6 +98,7 @@ interface Views {
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
 const TEXT_NODE = 3
 const noop = () => undefined
+const notFound: Fetch = () => Promise.resolve(new Response(null, { status: 404 }))
 
 /** The few DOM features react-dom needs to mount the dashboard and run its effects. */
 const createNode = (nodeName: string, nodeType: number, ownerDocument?: FakeNode): FakeNode => {
@@ -183,8 +188,11 @@ const setGlobals = (globals: Json): void => {
 
 /** Call once per test file, after all dashboards are unmounted. */
 export const restoreGlobals = (): void => {
-  // App evaluates this module under the fake fetch; drop it so later test files load their own copy.
-  Reflect.deleteProperty(require.cache, Bun.resolveSync('@iplookup/country', import.meta.dir))
+  // App and the modules it loads keep state and saw the fake fetch; drop them so later test files load their own copies.
+  const library = Bun.resolveSync('@iplookup/country', import.meta.dir)
+  for (const path of Object.keys(require.cache)) {
+    if (path === library || path.startsWith(`${import.meta.dir}/`)) Reflect.deleteProperty(require.cache, path)
+  }
   for (const [name, descriptor] of realGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor)
     else Reflect.deleteProperty(globalThis, name)
@@ -193,12 +201,13 @@ export const restoreGlobals = (): void => {
   jest.useRealTimers()
 }
 
-/** Mounts the real `App` at `path` with a fake browser, clock and socket. */
-export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }): Promise<TestDashboard> => {
+/** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
+export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
   jest.useFakeTimers({ now: NOW })
   jest.clearAllTimers()
   const browser: FakeBrowser = {
     audio: [],
+    fetch,
     history: [],
     listeners: new Map(),
     location: new URL(path, 'https://dash.test'),
@@ -214,6 +223,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
   }
   const reload = () => { browser.reloads += 1 }
   setGlobals({
+    __CDN_URL__: 'https://cdn.jsdelivr.net/npm/@iplookup/country/',
     Audio: new Proxy(Object, {
       construct: (_target, [url]: [string]) => {
         const audio: FakeAudio = { pause: () => { audio.playing = false }, play: () => { audio.playing = true }, playing: false, url }
@@ -222,7 +232,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       },
     }),
     document,
-    fetch: () => Promise.resolve(new Response(null, { status: 404 })),
+    fetch: (url: string) => browser.fetch(url),
     IS_REACT_ACT_ENVIRONMENT: true,
     localStorage: {
       getItem: (key: string) => browser.stored[key] ?? null,

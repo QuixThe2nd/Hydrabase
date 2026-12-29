@@ -108,9 +108,10 @@ const resolveHostnameToIp = (hostname: string): Promise<null | string> => {
   if (pendingResolution) return pendingResolution
 
   const resolution = (async () => {
-    const ipv4 = await lookupDnsRecord(normalizedHostname, 'A')
-    if (ipv4) return ipv4
-    return lookupDnsRecord(normalizedHostname, 'AAAA')
+    const ip = await lookupDnsRecord(normalizedHostname, 'A') ?? await lookupDnsRecord(normalizedHostname, 'AAAA')
+    // Lookups share a pending answer, but the next one has to try again after a failure.
+    if (!ip) resolvedHostMap.delete(normalizedHostname)
+    return ip
   })()
 
   resolvedHostMap.set(normalizedHostname, resolution)
@@ -127,10 +128,15 @@ const getCountry = async (ip: string): Promise<string> => {
   return country
 }
 
+/** The country `endpoint` is in, or `'N/A'` if that cannot be looked up. */
 export const getCountryForHost = async (endpoint: string): Promise<string> => {
-  const { hostname } = parseEndpoint(endpoint)
-  const resolvedIp = await resolveHostnameToIp(hostname)
-  return resolvedIp ? getCountry(resolvedIp) : 'N/A'
+  try {
+    const { hostname } = parseEndpoint(endpoint)
+    const resolvedIp = await resolveHostnameToIp(hostname)
+    return resolvedIp ? await getCountry(resolvedIp) : 'N/A'
+  } catch {
+    return 'N/A'
+  }
 }
 
 export const mergePartialStats = (current: NodeStats | null, partial: PartialNodeStats): NodeStats => {
