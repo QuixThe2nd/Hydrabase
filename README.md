@@ -53,6 +53,8 @@ To run:
 bun start
 ```
 
+`bun start` serves the production web UI without changing the backend's `NODE_ENV`. `bun run dev` serves the development UI by default.
+
 Manual installs started with `bun start` will automatically check for updates when Hydrabase starts and periodically while it is running. Auto-update only applies to clean git checkouts outside Docker.
 
 To disable this behavior:

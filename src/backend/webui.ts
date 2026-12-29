@@ -1,7 +1,7 @@
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../VERSION' with { type: 'text' }
-/** Bundles React's production build if `production`, and its development build otherwise. */
-export const buildWebUI = async (production = process.env['NODE_ENV'] === 'production'): Promise<void> => {
+/** Defaults to React's production build under `bun start` or NODE_ENV=production. */
+export const buildWebUI = async (production = process.env['HYDRABASE_SUPERVISED'] === 'true' || process.env['NODE_ENV'] === 'production'): Promise<void> => {
   const result = await Bun.build({
     conditions: ['browser', 'module', 'import'],
     define: {
