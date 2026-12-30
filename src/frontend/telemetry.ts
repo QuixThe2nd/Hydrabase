@@ -28,7 +28,10 @@ const start = () => {
   client = Sentry.getClient<Sentry.BrowserClient>()
 }
 
-/** Disables and removes the client first, so that everything Sentry still holds is dropped instead of sent, now or after a resume. */
+/**
+ * Disables and removes the client first, so that what Sentry holds is dropped instead of sent. One thing cannot be
+ * dropped: the timing of the page's slowest interaction, which Sentry sends when the page is hidden while it is on.
+ */
 const stop = () => {
   isRunning = false
   const replay = Sentry.getReplay()
