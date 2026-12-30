@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { once } from 'node:events'
 import utp from 'utp-socket'
 
+import { Trace } from '../../../utils/trace'
+import { Account, generatePrivateKey } from '../../crypto/Account'
+import { signLoginProof } from '../../protocol/HIP1_Identity/loginProof'
 import { startPeer, stopAll } from '../../testing/runNode'
 import { authenticatedPeers } from '../authenticatedPeers'
 import { UTPClient } from './client'
@@ -66,7 +69,8 @@ describe('resetting a UTP connection', () => {
     const host = startPeer({ isHeld: true })
     const first = await connect(peer, node)
     const refused = UTPClient.authenticateConnectedPeer(first.inbound, node, '0x1', () => undefined)
-    first.dialled.write(`${JSON.stringify({ hello: host.hostname, proof: 'invalid' })}\n`)
+    const proof = signLoginProof(new Account(generatePrivateKey()), host.hostname, '0x1', Trace.start('Test proof', true, true))
+    first.dialled.write(`${JSON.stringify({ hello: host.hostname, proof })}\n`)
     await host.dialed
     const ended = once(first.inbound, 'close')
     resetConnection(first.dialled, peer)

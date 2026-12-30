@@ -11,6 +11,7 @@ import type PeerManager from '../PeerManager'
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
 import { proveClient, proveServer, verifyClient } from '../protocol/HIP1_Identity'
+import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
 import { closeTestNodes, createTestNode } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { startServer } from './http'
@@ -176,7 +177,9 @@ describe.each([
     const connection = Object.assign(new EventEmitter(), { destroy: () => { isDestroyed = true }, remoteAddress: '127.0.0.1' }) as unknown as UTPConnection
 
     const client = UTPClient.authenticateConnectedPeer(connection, utp(), '0x1', () => undefined)
-    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: startHost(), proof: 'not checked before the host is' })}\n`))
+    const hello = startHost()
+    const proof = signLoginProof(new Account(generatePrivateKey()), hello, '0x1', quietTrace())
+    connection.emit('data', Buffer.from(`${JSON.stringify({ hello, proof })}\n`))
 
     expect(await client).toBe(false)
     expect(isDestroyed).toBe(true)
