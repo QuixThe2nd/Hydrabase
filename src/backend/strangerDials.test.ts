@@ -281,10 +281,10 @@ describe('strangers that name a different host each time', () => {
   })
 })
 
-/** Names more hosts from this address than a stranger may. They are on the same machine as the peers in these tests. */
+/** Names more hosts from this address than all strangers together may on one machine. The peers in these tests are on that machine too. */
 const useUpShare = async (node: NodeAddress, source: string) => {
   const stranger = createStranger(node, source)
-  for (let i = 0; i < 12; i++) expect(await stranger.greetWithOwnProof(await getUnusedHostname())).toBe('refused')
+  for (let i = 0; i < 20; i++) expect(await stranger.greetWithOwnProof(await getUnusedHostname())).toBe('refused')
   return stranger
 }
 
