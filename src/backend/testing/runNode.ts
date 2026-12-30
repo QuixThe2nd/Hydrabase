@@ -6,6 +6,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
+import type { Config } from '../../types/hydrabase'
 import type { RouterOptions } from './scriptedRouter'
 
 import { Trace } from '../../utils/trace'
@@ -127,6 +128,7 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
       return { code: child.exitCode, signal: child.signalCode }
     },
     finishesStartup: () => waitUntil('startup to finish', () => /STARTUP \(/u.test(stdout)),
+    hostname: `127.0.0.1:${port}` as Hostname,
     kill: (signal: NodeJS.Signals) => child.kill(signal),
     output,
     prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
@@ -140,6 +142,9 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
     },
   }
 }
+
+/** The settings of a peer that advertises this hostname. */
+export const createPeerConfig = (hostname: string, port: number): Config['node'] => ({ connectMessage: '', hostname, ip: '127.0.0.1', listenAddress: '127.0.0.1', port, preferTransport: 'TCP', username: 'TestPeer' })
 
 /** A remote peer that authenticates and accepts connections. Holds its auth answer until `answer` is called if `isHeld`. */
 export const startPeer = ({ isHeld = false } = {}) => {
@@ -155,7 +160,7 @@ export const startPeer = ({ isHeld = false } = {}) => {
       dialed.resolve(undefined)
       await held.promise
       const trace = Trace.start('Test peer auth', true, true)
-      const node = { connectMessage: '', hostname: '127.0.0.1', ip: '127.0.0.1', listenAddress: '127.0.0.1', port: Number(self.port), preferTransport: 'TCP' as const, username: 'TestPeer' }
+      const node = createPeerConfig('127.0.0.1', Number(self.port))
       const auth = await proveServer(account, node, trace)
       trace.success()
       return Response.json(auth)
@@ -170,7 +175,7 @@ export const startPeer = ({ isHeld = false } = {}) => {
     held.resolve(undefined)
     await server.stop(true)
   })
-  return { address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname }
+  return { account, address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, node: createPeerConfig('127.0.0.1', Number(server.port)) }
 }
 
 /** An address on which nothing listens. */
