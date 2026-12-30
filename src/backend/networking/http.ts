@@ -7,7 +7,7 @@ import { Trace } from '../../utils/trace'
 import { type Auth, AuthSchema, type Identity, proveServer, verifyServer } from '../protocol/HIP1_Identity'
 import { serveStaticFile } from '../webui'
 import { authenticatedPeers } from './authenticatedPeers'
-import { isPeerLocalHostname } from './utils'
+import { describeInvalidHostname, isPeerHostname, isPeerLocalHostname } from './utils'
 import { handleConnection, websocketHandlers } from './ws/server'
 
 const parseHost = (hostname: `${string}:${number}`): string => {
@@ -98,6 +98,10 @@ const handleAdvertisedHostname = (
 
 /** `advertisedBy` is the host that led to this hostname, unless it is the first one to be asked. */
 export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace, advertisedBy?: `${string}:${number}`): Promise<[number, string] | Identity> => {
+  if (!isPeerHostname(hostname)) {
+    trace.step('[HTTP] Refusing to ask an invalid hostname')
+    return [500, describeInvalidHostname(hostname)]
+  }
   const cache = getCachedAuthentication(hostname, trace)
   if (cache) return cache
   
@@ -106,10 +110,12 @@ export const authenticateServerHTTP = async (hostname: `${string}:${number}`, tr
     const response = await fetch(`http://${hostname}/auth`, { signal: AbortSignal.timeout(10_000) })
     trace.step(`[HTTP] Fetched auth → ${response.status}`)
     const body = await response.text()
-    const auth = AuthSchema.safeParse(JSON.parse(body)).data
+    const { data: auth, error } = AuthSchema.safeParse(JSON.parse(body))
     if (!auth) {
-      trace.step('[HIP1] Failed to parse server authentication')
-      return [500, '[HIP1] Failed to parse server authentication']
+      const invalidHostname = error.issues.find(({ path }) => path[0] === 'hostname')
+      const message = `[HIP1] Failed to parse server authentication${invalidHostname ? `: ${invalidHostname.message}` : ''}`
+      trace.step(message)
+      return [500, message]
     }
     if (auth.hostname !== hostname) {
       return handleAdvertisedHostname(auth, hostname, trace, advertisedBy, (nextHostname, nextTrace) => authenticateServerHTTP(nextHostname, nextTrace, hostname))

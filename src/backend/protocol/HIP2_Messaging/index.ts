@@ -6,13 +6,13 @@ import type { Peer } from '../../Peer'
 import type { RequestManager } from '../../RequestManager'
 
 import { MessageEnvelopeSchema, type Request, RequestSchema, type Response, ResponseSchema } from '../../../types/hydrabase-schemas'
-import { AnnounceSchema } from '../HIP3_AnnouncePeers'
+import { AnnouncedHostnamesSchema, AnnounceSchema } from '../HIP3_AnnouncePeers'
 
 const PeerStatsRequestSchema = z.object({ address: z.string().regex(/^0x/iu).transform(v => v as `0x${string}`) })
 
 
 export const PingSchema = z.object({
-  peers: z.array(z.string().regex(/^.+:\d+$/u).transform(v => v as `${string}:${number}`)),
+  peers: AnnouncedHostnamesSchema,
   time: z.number()
 })
 export type Ping = z.infer<typeof PingSchema>

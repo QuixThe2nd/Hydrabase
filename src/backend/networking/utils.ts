@@ -1,3 +1,6 @@
+import { isIPv6 } from 'node:net'
+import z from 'zod'
+
 import { error } from '../../utils/log'
 
 const PEER_PORT_MIN = 4000
@@ -9,6 +12,23 @@ export const isPeerLocalHostname = (hostname: string): boolean =>
 /** Returns true if the peer is allowed (localhost or port in range 4000-5000), false otherwise. */
 export const isAllowedPeer = (hostname: string, port: number): boolean =>
   isPeerLocalHostname(hostname) || (port >= PEER_PORT_MIN && port <= PEER_PORT_MAX)
+
+/** Characters that end the host in a URL or are not allowed in one. Colons and brackets only occur in IPv6 addresses. */
+const FORBIDDEN_IN_HOST = /[\s\p{Cc}#%/<>?@\\^|]/u
+
+/** Whether text from another peer is only a host and a port, so that a URL built from it leads to that host and to no other path. */
+export const isPeerHostname = (hostname: unknown): hostname is `${string}:${number}` => {
+  if (typeof hostname !== 'string') return false
+  const separatorIndex = hostname.lastIndexOf(':')
+  const [host, port] = [hostname.slice(0, separatorIndex), hostname.slice(separatorIndex + 1)]
+  if (separatorIndex < 1 || !/^\d+$/u.test(port) || Number(port) < 1 || Number(port) > 65_535) return false
+  if (/[:[\]]/u.test(host)) return isIPv6(host.replace(/^\[(?<address>.*)\]$/u, '$<address>')) && !host.includes('%')
+  return !FORBIDDEN_IN_HOST.test(host)
+}
+
+export const describeInvalidHostname = (hostname: unknown): string => `Invalid hostname ${JSON.stringify(hostname)}`
+
+export const PeerHostnameSchema = z.custom<`${string}:${number}`>(isPeerHostname, { error: ({ input }) => describeInvalidHostname(input) })
 
 const ipServers = ['https://icanhazip.com', 'https://api.ipify.org']
 const IP_FETCH_TIMEOUT_MS = 3_000

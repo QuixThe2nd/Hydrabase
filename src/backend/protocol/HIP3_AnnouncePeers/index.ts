@@ -3,10 +3,19 @@ import z from 'zod'
 import type { Peer } from '../../Peer'
 import type PeerManager from '../../PeerManager'
 
+import { warn } from '../../../utils/log'
 import { Trace } from '../../../utils/trace'
+import { isPeerHostname, PeerHostnameSchema } from '../../networking/utils'
 
-export const AnnounceSchema = z.object({ hostname: z.string().transform(a => a as `${string}:${number}`) })
+export const AnnounceSchema = z.object({ hostname: PeerHostnameSchema })
 export type Announce = z.infer<typeof AnnounceSchema>
+
+/** Leaves out invalid hostnames, because refusing the whole list would lose the valid ones too. */
+export const AnnouncedHostnamesSchema = z.array(z.unknown()).transform(hostnames => {
+  const invalid = hostnames.filter(hostname => !isPeerHostname(hostname))
+  if (invalid.length > 0) warn('DEVWARN:', `[HIP3] Ignoring ${invalid.length} invalid hostnames: ${JSON.stringify(invalid).slice(0, 300)}`)
+  return hostnames.filter(isPeerHostname)
+})
 
 export class HIP3_AnnouncePeers {
   constructor(private readonly peer: Peer, private readonly peers: PeerManager) {}
