@@ -70,6 +70,7 @@ const handleAdvertisedHostname = (
   auth: Auth,
   hostname: `${string}:${number}`,
   trace: Trace,
+  advertisedBy: `${string}:${number}` | undefined,
   authenticate: (nextHostname: `${string}:${number}`, nextTrace: Trace) => Promise<[number, string] | Identity>
 ): Promise<[number, string] | Identity> => {
   const requestedIsLocalRoute = isLocalRouteHostname(hostname)
@@ -86,11 +87,17 @@ const handleAdvertisedHostname = (
     authenticatedPeers.set(hostname, routedAuth)
     return Promise.resolve(routedAuth)
   }
+  // A node advertises the same hostname wherever it is asked, so an upgrade takes one step. Hosts that keep advertising others would be asked forever.
+  if (advertisedBy) {
+    trace.step(`[HTTP] Not following a second advertised hostname ${auth.hostname}`)
+    return Promise.resolve([500, `${advertisedBy} advertised ${hostname}, which advertised ${auth.hostname} instead of itself`])
+  }
   trace.step(`Upgrading hostname → ${auth.hostname}`)
   return authenticate(auth.hostname, trace)
 }
 
-export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace): Promise<[number, string] | Identity> => {
+/** `advertisedBy` is the host that led to this hostname, unless it is the first one to be asked. */
+export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace, advertisedBy?: `${string}:${number}`): Promise<[number, string] | Identity> => {
   const cache = getCachedAuthentication(hostname, trace)
   if (cache) return cache
   
@@ -105,7 +112,7 @@ export const authenticateServerHTTP = async (hostname: `${string}:${number}`, tr
       return [500, '[HIP1] Failed to parse server authentication']
     }
     if (auth.hostname !== hostname) {
-      return handleAdvertisedHostname(auth, hostname, trace, authenticateServerHTTP)
+      return handleAdvertisedHostname(auth, hostname, trace, advertisedBy, (nextHostname, nextTrace) => authenticateServerHTTP(nextHostname, nextTrace, hostname))
     }
 
     return verifyAuthenticatedServer(auth, hostname, trace)
