@@ -2,10 +2,18 @@ import type { PendingRequest, Request, Response } from '../types/hydrabase-schem
 
 import { logEvent } from '../utils/log'
 
+const logFailure = (nonce: number, reason: string) => logEvent({
+  category: 'trace',
+  context: { nonce, reason },
+  level: 'warning',
+  message: `[REQUEST] Request ${nonce} failed: ${reason}`,
+})
+
 export class RequestManager {
   public get averageLatencyMs(): number {
     return this.resolvedCount === 0 ? 0 : this.totalLatency / this.resolvedCount
   }
+  private closeReason: string | undefined
   private nonce = -1
   private readonly pending = new Map<number, PendingRequest<Request['type']>>()
   private resolvedCount = 0
@@ -15,14 +23,10 @@ export class RequestManager {
   constructor(private readonly timeoutMs = 15_000) {}
 
   public close(reason = 'Connection closed'): void {
+    this.closeReason = reason
     for (const [nonce, pending] of this.pending) {
       clearTimeout(pending.timeout)
-      logEvent({
-        category: 'trace',
-        context: { nonce, reason },
-        level: 'warning',
-        message: `[REQUEST] Request ${nonce} failed: ${reason}`,
-      })
+      logFailure(nonce, reason)
       pending.resolve(false)
     }
     this.pending.clear()
@@ -30,6 +34,10 @@ export class RequestManager {
 
   public register<T extends Request['type']>(): { nonce: number; promise: Promise<false | Response<T>> } {
     const nonce = ++this.nonce
+    if (this.closeReason !== undefined) {
+      logFailure(nonce, this.closeReason)
+      return { nonce, promise: Promise.resolve(false) }
+    }
 
     const promise = new Promise<false | Response<T>>(resolve => {
       const timeout = setTimeout(() => {
