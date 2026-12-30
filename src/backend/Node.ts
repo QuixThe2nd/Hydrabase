@@ -54,7 +54,7 @@ export class Node {
 
   public readonly relayStoreMessage = (envelope: MessageEnvelope): number => {
     if (!this.peers) return 0
-    const trace = Trace.start(`[HIP2] Relaying message to ${envelope.to}`)
+    const trace = Trace.start('[HIP2] Relaying message')
     const sent = this.peers.sendMessage(envelope, trace)
     if (sent > 0) trace.success()
     else trace.softFail('No eligible peers available to relay message')

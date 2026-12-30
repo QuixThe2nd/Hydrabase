@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite'
+import { spyOn } from 'bun:test'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
 import path from 'node:path'
@@ -55,6 +56,32 @@ export const recordLogs = () => {
   return logs
 }
 
+/** What one place that logs can end up in was given, as text. */
+export interface CapturedLog {
+  sink: 'broadcast' | 'console' | 'event' | 'exception' | 'sentry'
+  text: string
+}
+
+/** Collects everything that is logged, wherever it goes. */
+export const captureLogs = () => {
+  const logs: CapturedLog[] = []
+  const capture = (sink: CapturedLog['sink']) => (...values: unknown[]) => { logs.push({ sink, text: values.map(value => Bun.inspect(value, { depth: Infinity })).join(' ') }) }
+  const hydrabaseGlobal = globalThis as HydrabaseGlobal
+  hydrabaseGlobal.__hydrabaseBroadcastLog__ = capture('broadcast')
+  hydrabaseGlobal.__hydrabaseCaptureException__ = capture('exception')
+  hydrabaseGlobal.__hydrabaseLogEvent__ = capture('event')
+  hydrabaseGlobal.__hydrabaseSentryLogger__ = { debug: capture('sentry'), error: capture('sentry'), info: capture('sentry'), warn: capture('sentry') }
+  const spies = (['debug', 'error', 'info', 'log', 'warn'] as const).map(method => spyOn(console, method).mockImplementation(capture('console')))
+  cleanups.push(() => {
+    for (const spy of spies) spy.mockRestore()
+    delete hydrabaseGlobal.__hydrabaseBroadcastLog__
+    delete hydrabaseGlobal.__hydrabaseCaptureException__
+    delete hydrabaseGlobal.__hydrabaseLogEvent__
+    delete hydrabaseGlobal.__hydrabaseSentryLogger__
+  })
+  return logs
+}
+
 /** A real node on its own in-memory database, without any network of its own. */
 export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [] }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[] } = {}): TestNode => {
   const sqlite = new Database(':memory:')
@@ -89,11 +116,19 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
   return { address: account.address, connect, node, peerManager, repos, sqlite }
 }
 
+/** Makes adding a peer fail once it is listed and greeted, until the returned function is called. */
+export const breakSaving = ({ sqlite }: TestNode) => {
+  sqlite.run("CREATE TRIGGER reject_peer BEFORE INSERT ON ws_servers BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+  return () => { sqlite.run('DROP TRIGGER reject_peer') }
+}
+
 export interface RemotePeer {
   /** Everything the node sent, in order. */
   received: { nonce: number; payload: Payload }[]
   /** Delivers a message from this peer to the node. */
   send: (payload: Record<string, unknown>) => void
+  /** Delivers text that need not be a message, or even JSON. */
+  sendText: (text: string) => void
   socket: Socket
   /** Returns what the node sent since the last call. */
   take: () => Payload[]
@@ -113,7 +148,8 @@ export const createRemotePeer = (name: string, answer: (request: Request) => und
   const closeHandlers: (() => void)[] = []
   const messageHandlers: ((message: string) => void)[] = []
   const received: RemotePeer['received'] = []
-  const send: RemotePeer['send'] = payload => messageHandlers.forEach(handler => handler(JSON.stringify({ nonce: 1, ...payload })))
+  const sendText: RemotePeer['sendText'] = text => messageHandlers.forEach(handler => handler(text))
+  const send: RemotePeer['send'] = payload => sendText(JSON.stringify({ nonce: 1, ...payload }))
   const socket: Socket = {
     close: () => closeHandlers.splice(0).forEach(handler => handler()),
     identity: { address: `0x${Bun.SHA1.hash(name, 'hex')}`, bio: undefined, hostname: `${name}.test:4100`, plugins: [], userAgent: 'Hydrabase/test', username: name, ...identity },
@@ -126,7 +162,7 @@ export const createRemotePeer = (name: string, answer: (request: Request) => und
       if (response) send({ nonce, response })
     },
   }
-  return { received, send, socket, take: () => received.splice(0).map(({ payload }) => payload) }
+  return { received, send, sendText, socket, take: () => received.splice(0).map(({ payload }) => payload) }
 }
 
 /** The web UI's connection, with the identity a client gets for a valid API key. */

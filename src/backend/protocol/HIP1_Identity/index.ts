@@ -48,7 +48,7 @@ export const proveServer = async (account: Account, node: Config['node'], trace:
     ...(bio ? { bio } : {}),
     hostname: `${hostname}:${node.port}`,
     plugins,
-    signature: account.sign(`I am ${hostname}:${node.port}`, trace).toString(),
+    signature: account.sign(`I am ${hostname}:${node.port}`, trace, `server proof for ${hostname}:${node.port}`).toString(),
     userAgent: `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`,
     username: node.username
   }
@@ -70,7 +70,7 @@ export function proveClient(account: Account, node: Config['node'], hostname: `$
     ...(bio ? { bio } : {}),
     hostname: `${node.hostname}:${node.port}` as `${string}:${number}`,
     plugins,
-    signature: account.sign(`I am connecting to ${hostname}`, trace).toString(),
+    signature: account.sign(`I am connecting to ${hostname}`, trace, `client proof for ${hostname}`).toString(),
     userAgent: `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`,
     username: node.username
   }

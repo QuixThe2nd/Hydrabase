@@ -146,6 +146,7 @@ export const startPeer = ({ isHeld = false } = {}) => {
   const account = new Account(generatePrivateKey())
   const connected = Promise.withResolvers<undefined>()
   const dialed = Promise.withResolvers<undefined>()
+  const disconnected = Promise.withResolvers<undefined>()
   const held = Promise.withResolvers<undefined>()
   if (!isHeld) held.resolve(undefined)
   const server = Bun.serve({
@@ -162,14 +163,14 @@ export const startPeer = ({ isHeld = false } = {}) => {
     hostname: '127.0.0.1',
     port: 0,
     // A node only messages a peer once it has added it, so the first message proves the peer was added.
-    websocket: { message: () => connected.resolve(undefined) },
+    websocket: { close: () => disconnected.resolve(undefined), message: () => connected.resolve(undefined) },
   })
   cleanups.push(async () => {
     // Bun 1.3 waits for open requests even when told to close them, so answer a held one first.
     held.resolve(undefined)
     await server.stop(true)
   })
-  return { answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, hostname: `127.0.0.1:${server.port}` as Hostname }
+  return { address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname }
 }
 
 /** An address on which nothing listens. */

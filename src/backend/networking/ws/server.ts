@@ -81,7 +81,12 @@ export const websocketHandlers = (peerManager: PeerManager) => ({
       logContext('WS', async () => {
         const conn = new WebSocketServerConnection(ws)
         ws.data = { ...ws.data, conn, isOpened: true }
-        if (await peerManager.add(conn, ws.data.trace)) ws.data.trace.success()
+        try {
+          if (await peerManager.add(conn, ws.data.trace)) ws.data.trace.success()
+        } catch (error) {
+          ws.data.trace.fail(error instanceof Error ? error.message : String(error))
+          conn.close()
+        }
       })
     })
   }

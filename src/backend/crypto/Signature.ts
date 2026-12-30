@@ -26,8 +26,9 @@ export class Signature implements SignatureObj {
   }
   static readonly fromString = (serialisedSignature: string): Signature => new Signature(SignatureSchema.parse(SuperJSON.parse(serialisedSignature)))
 
-  static sign(message: string, privKey: Uint8Array, trace: Trace) {
-    trace.step(`[SIGN] Signing message ${message}`)
+  /** Only `subject` is logged, because the text can be somebody's private message. */
+  static sign(message: string, privKey: Uint8Array, trace: Trace, subject = 'message') {
+    trace.step(`[SIGN] Signing ${subject}`)
     const { recid, signature } = secp256k1.ecdsaSign(hashMessage(message), privKey)
     return new Signature({ message, recid, signature })
   }
@@ -36,9 +37,10 @@ export class Signature implements SignatureObj {
 
   public readonly toString = (): string => SuperJSON.stringify({ message: this.message, recid: this.recid, signature: this.signature } satisfies SignatureObj)
 
+  /** Logs neither text, because anyone can send the signature of a private message here. */
   public readonly verify = (message: string, address: string, trace: Trace) => {
-    trace.step(`[SIGN] Verifying message '${message}' from ${address}`)
-    if (message !== this.message) return trace.fail(`[SIGN] Expected '${message}' - Signed '${this.message}'`)
+    trace.step(`[SIGN] Verifying signature from ${address}`)
+    if (message !== this.message) return trace.fail(`[SIGN] Signature from ${address} is for another text`)
     const signer = this.recoverSigner(message)
     if (signer !== address) return trace.fail(`[SIGN] Expected ${address} - Signed by ${signer}`)
     return true

@@ -277,13 +277,27 @@ export default class PeerManager {
       return trace.softFail(`[PEERS] Already connected to peer ${existingPeer.username} ${existingPeer.address} ${existingPeer.hostname}`)
     }
 
+    try {
+      this.connectPeer(socket, trace)
+      return true
+    } catch (error) {
+      const peer = this.peers.get(address)
+      // Removed before its connection is closed, because losing a listed peer schedules a reconnect. Whoever dialled it decides about that.
+      if (peer?.socket === socket) this.removePeer(peer)
+      try { socket.close() } catch { /* ignore close errors */ }
+      throw error
+    }
+  }
+
+  private connectPeer(socket: Socket, trace: Trace): void {
+    const { address, hostname, username } = socket.identity
     const peer = new Peer(socket, this, this.repos, this.metadataManager.installedPlugins, this.search)
     warnIfPeerHasNewerBranchVersion(peer)
     socket.onClose(() => logContext('PEERS', () => this.handleClose(peer)))
 
     const history = this.messages.getHistoryFor(address)
     this.peers.set(address, peer)
-    if (address === '0x0') this.apiConnectedHandlers.forEach(handler => handler())
+    if (address === '0x0') this.notifyApiConnected()
     else {
       this.syncPeerAnnouncements(peer, trace)
       this.notifyPeerConnected(peer)
@@ -294,11 +308,11 @@ export default class PeerManager {
     }
     const normalizedHostname = normalizeHostname(hostname)
     this.knownPeers.add(normalizedHostname)
-    this.reconnectAttempts.cancel(normalizedHostname)
     this.recentPeerAddresses.set(normalizedHostname, address)
     if (address !== '0x0') this.notifyPeerOfRecentConnectionFailure(peer, normalizedHostname, trace)
     this.messages.deliverTo(peer, history)
-    return true
+    // Last, because an attempt that fails before this must count, or the peer is dialled every 5 seconds forever.
+    this.reconnectAttempts.cancel(normalizedHostname)
   }
 
   private findConnectedPeer(normalizedHostname: `${string}:${number}`): Peer | undefined {
@@ -316,20 +330,8 @@ export default class PeerManager {
     trace.step(`- ${peer.username} (${truncateAddress(peer.address)}) disconnected after ${uptime}`)
     trace.success()
 
-    for (const handler of this.peerDisconnectedHandlers) {
-      try {
-        handler(peer)
-      } catch (error) {
-        warn('DEVWARN:', `[PEERS] onPeerDisconnected handler failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-    // It stays an announcer of other peers, so that "Announced" data survives disconnections.
-    this.announcedByPeer.delete(peer.address)
-    this.announcedHostnamesByPeer.delete(peer.address)
-    this.peers.delete(peer.address)
-    const normalizedHostname = normalizeHostname(peer.hostname)
-    this.knownPeers.delete(normalizedHostname)
-    if (peer.hostname !== API_HOSTNAME) this.reconnectAttempts.schedule(normalizedHostname)
+    this.removePeer(peer)
+    if (peer.hostname !== API_HOSTNAME) this.reconnectAttempts.schedule(normalizeHostname(peer.hostname))
   }
 
   private hasSatisfiedConnection(normalizedHostname: `${string}:${number}`): boolean {
@@ -338,9 +340,19 @@ export default class PeerManager {
     return address !== undefined && this.has(address)
   }
 
+  private notifyApiConnected(): void {
+    for (const handler of this.apiConnectedHandlers) {
+      try {
+        handler()
+      } catch (error) {
+        warn('DEVWARN:', `[PEERS] onApiConnected handler failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+
   private notifyPeerConnected(peer: Peer): void {
     this.peerConnectedHandlers.forEach(handler => {
-      Promise.resolve(handler(peer)).catch(error => {
+      Promise.try(handler, peer).catch(error => {
         warn('DEVWARN:', `[PEERS] onPeerConnected handler failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     })
@@ -394,6 +406,21 @@ export default class PeerManager {
     const announcers = this.announcedByPeer.get(announcedAddress) ?? new Set<`0x${string}`>()
     announcers.add(announcerAddress)
     this.announcedByPeer.set(announcedAddress, announcers)
+  }
+
+  private removePeer(peer: Peer): void {
+    for (const handler of this.peerDisconnectedHandlers) {
+      try {
+        handler(peer)
+      } catch (error) {
+        warn('DEVWARN:', `[PEERS] onPeerDisconnected handler failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // It stays an announcer of other peers, so that "Announced" data survives disconnections.
+    this.announcedByPeer.delete(peer.address)
+    this.announcedHostnamesByPeer.delete(peer.address)
+    this.peers.delete(peer.address)
+    this.knownPeers.delete(normalizeHostname(peer.hostname))
   }
 
   private resolveKnownPeerAddress(normalizedHostname: `${string}:${number}`): `0x${string}` | undefined {

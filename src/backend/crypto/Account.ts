@@ -40,5 +40,6 @@ export class Account {
     this.address = `0x${keccak256(secp256k1.publicKeyCreate(this.privKey, false).slice(1)).slice(-40)}`
   }
 
-  public readonly sign = (message: string, trace: Trace) => Signature.sign(message, this.privKey, trace)
+  /** `subject` says in the logs what is signed. */
+  public readonly sign = (message: string, trace: Trace, subject?: string) => Signature.sign(message, this.privKey, trace, subject)
 }
