@@ -1,6 +1,6 @@
 /* eslint-disable max-lines, max-lines-per-function */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import net from 'net'
 import utp from 'utp-socket'
 
@@ -343,6 +343,16 @@ describe('Peer discovery', () => {
     } finally {
       peerManager1.peers.delete(announcedAddress)
       ;(peerManager1 as unknown as { add: typeof peerManager1.add }).add = originalAdd
+    }
+  })
+
+  it('connects to the remaining known peers when one throws', async () => {
+    const add = spyOn(peerManager1, 'add').mockImplementation(peer => peer === '127.0.0.1:4001' || peer === '127.0.0.1:4003' ? Promise.reject(new Error('database is locked')) : Promise.resolve(true))
+    try {
+      await peerManager1.loadCache(['127.0.0.1:4001', '127.0.0.1:4002'], ['127.0.0.1:4003', '127.0.0.1:4004'])
+      expect(add.mock.calls.map(([peer]) => peer)).toEqual(['127.0.0.1:4001', '127.0.0.1:4002', '127.0.0.1:4003', '127.0.0.1:4004'])
+    } finally {
+      add.mockRestore()
     }
   })
 })
@@ -798,6 +808,23 @@ describe('PeerManager reconnect hardening', () => {
     expect(peerManager1.peers.get(address)?.socket).toBe(first.socket)
 
     first.socket.close()
+  })
+
+  it('owns the connection to a peer while it is connected or waiting to be reconnected', async () => {
+    const address = '0xcafebabecafebabecafebabecafebabecafebabe' as `0x${string}`
+    const hostname = 'mock-owned:4545' as `${string}:${number}`
+    const { socket } = makeMockSocket(address, hostname)
+    expect(peerManager1.ownsConnection(hostname)).toBe(false)
+
+    expect(await peerManager1.add(socket, trace.child('owned connection add'))).toBe(true)
+    expect(peerManager1.ownsConnection(hostname)).toBe(true)
+
+    socket.close()
+    expect(peerManager1.peers.has(address)).toBe(false)
+    expect(peerManager1.ownsConnection(hostname)).toBe(true)
+
+    peerManager1.purgePeerCache() // cancels the pending reconnect
+    expect(peerManager1.ownsConnection(hostname)).toBe(false)
   })
 
   it('ignores stale close events from superseded peer objects', async () => {

@@ -6,13 +6,13 @@ import type { Peer } from '../../Peer'
 import type { RequestManager } from '../../RequestManager'
 
 import { MessageEnvelopeSchema, type Request, RequestSchema, type Response, ResponseSchema } from '../../../types/hydrabase-schemas'
-import { AnnounceSchema } from '../HIP3_AnnouncePeers'
+import { AnnouncedHostnamesSchema, AnnounceSchema } from '../HIP3_AnnouncePeers'
 
-export const PeerStatsRequestSchema = z.object({ address: z.string().regex(/^0x/iu).transform(v => v as `0x${string}`) })
+const PeerStatsRequestSchema = z.object({ address: z.string().regex(/^0x/iu).transform(v => v as `0x${string}`) })
 
 
 export const PingSchema = z.object({
-  peers: z.array(z.string().regex(/^.+:\d+$/u).transform(v => v as `${string}:${number}`)),
+  peers: AnnouncedHostnamesSchema,
   time: z.number()
 })
 export type Ping = z.infer<typeof PingSchema>
@@ -87,10 +87,15 @@ export const MessagePacketSchema = z.object({
   envelope: MessageEnvelopeSchema,
   hops: z.number().int().min(0).max(5)
 })
+/** Counts the packets that cannot be read instead of refusing the readable ones with them. */
 export const MessageBatchSchema = z.object({
-  packets: z.array(MessagePacketSchema).min(1)
+  packets: z.array(MessagePacketSchema.nullable().catch(null)).min(1)
+}).transform(({ packets }) => {
+  const readable = packets.filter(packet => packet !== null)
+  return { invalid: packets.length - readable.length, packets: readable }
 })
 export type MarkMessageRead = z.infer<typeof MarkMessageReadSchema>
+/** A batch as it is received. Only `packets` is sent. */
 export type MessageBatch = z.infer<typeof MessageBatchSchema>
 export type MessagePacket = z.infer<typeof MessagePacketSchema>
 
@@ -162,7 +167,8 @@ export class HIP2_Messaging {
     const { nonce, ...result } = JSON.parse(message)
 
     const type = HIP2_Messaging.identifyType(result)
-    if (!type) return trace.caughtError(`[HIP2] Unexpected message ${Object.keys(result)} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
+    // The sender chose these names, so they can hold anything, including the text of a message.
+    if (!type) return trace.caughtError(`[HIP2] Unexpected message with ${Object.keys(result).length} unknown field(s) from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
 
     const legacyRawValue = result.message ?? result.store_message ?? result.deliver_message
     const parsedValue = type === 'message'
@@ -173,7 +179,7 @@ export class HIP2_Messaging {
     const {data,error} = MessageSchemas[type].safeParse(parsedValue)
     if (!data) return trace.caughtError(`[HIP2] Unexpected ${type} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}${error ? `: ${JSON.stringify(error.issues).slice(0, 300)}` : ''}`)
     
-    trace.step(`[HIP2] Received ${type}${nonce ? ` ${nonce}` : ''} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
+    trace.step(`[HIP2] Received ${type}${typeof nonce === 'number' ? ` ${nonce}` : ''} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
 
     return { data, nonce, type }
   }

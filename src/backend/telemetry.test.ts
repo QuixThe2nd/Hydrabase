@@ -1,0 +1,242 @@
+/* eslint-disable max-lines-per-function */
+import * as Sentry from '@sentry/bun'
+import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import net from 'node:net'
+import * as os from 'node:os'
+
+import type { Config } from '../types/hydrabase'
+import type { HydrabaseGlobal } from '../utils/log'
+
+import { Trace } from '../utils/trace'
+import { BRANCH } from './branch'
+import { Account, generatePrivateKey } from './crypto/Account'
+import { authenticatedPeers } from './networking/authenticatedPeers'
+import { startServer } from './networking/http'
+import { proveClient, proveServer } from './protocol/HIP1_Identity'
+import { initTelemetry } from './telemetry'
+import { closeTestNodes, createTestNode } from './testing/peerManager'
+
+interface Envelope {
+  kind: Kind
+  payload: Record<string, unknown>
+  text: string
+}
+type Host = `127.0.0.1:${number}`
+
+type Kind = 'event' | 'log' | 'session' | 'transaction'
+
+/** Text that no report contains by chance. Sentry lower-cases some names and replaces their dashes, so it has neither. */
+const createMarker = (name: string) => `${name}${crypto.randomUUID().replaceAll('-', '')}`
+
+const HARMLESS = createMarker('harmless')
+const RIGHT_KEY = createMarker('rightkey')
+const WRONG_KEY = createMarker('wrongkey')
+const HANDSHAKE = { Connection: 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Upgrade: 'websocket' }
+/** The node takes this for a WebSocket request, but Bun refuses to upgrade it. */
+const INCOMPLETE_HANDSHAKE = { Connection: 'Upgrade', Upgrade: 'websocket' }
+const NODE: Config['node'] = { connectMessage: '', hostname: '127.0.0.1', ip: '127.0.0.1', listenAddress: '127.0.0.1', port: 0, preferTransport: 'TCP', username: 'TestNode' }
+
+const { serve } = Bun
+const realOs = { ...os }
+// Bun's os.cpus() throws on a machine with an offline CPU, and Sentry then drops every error and transaction.
+await mock.module('node:os', () => ({ ...realOs, cpus: () => [] }))
+
+const cleanups: (() => Promise<void> | void)[] = []
+let envelopes: Envelope[] = []
+let nextEnvelope = Promise.withResolvers<undefined>()
+
+/** Telemetry as the node sets it up, but its reports end up in `envelopes`. */
+beforeEach(() => {
+  const processEvents = ['uncaughtException', 'unhandledRejection'] as const
+  const listeners = processEvents.map(name => process.listeners(name))
+  initTelemetry(true, {
+    dsn: 'https://public@sentry.invalid/1',
+    transport: options => Sentry.createTransport(options, ({ body }) => {
+      const text = typeof body === 'string' ? body : new TextDecoder().decode(body)
+      const [, header, payload] = text.split('\n').map(line => JSON.parse(line)) as [unknown, { type: Kind }, Envelope['payload']]
+      envelopes.push({ kind: header.type, payload, text })
+      nextEnvelope.resolve(undefined)
+      nextEnvelope = Promise.withResolvers()
+      return Promise.resolve({ statusCode: 200 })
+    }),
+  })
+  // Left in place, these would hide the unhandled errors of other tests.
+  for (const [index, name] of processEvents.entries()) {
+    for (const listener of process.listeners(name)) if (!listeners[index]?.includes(listener)) process.off(name, listener)
+  }
+  // Sentry starts a session only for the first client of a process.
+  Sentry.startSession()
+})
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  await closeTestNodes()
+  authenticatedPeers.clear()
+  await Sentry.close()
+  Sentry.getCurrentScope().clear()
+  Sentry.getCurrentScope().setClient(undefined)
+  Sentry.getIsolationScope().clear()
+  Reflect.deleteProperty(globalThis, Symbol.for('opentelemetry.js.api.1'))
+  const hydrabaseGlobal = globalThis as HydrabaseGlobal
+  delete hydrabaseGlobal.__hydrabaseCaptureException__
+  delete hydrabaseGlobal.__hydrabaseLogEvent__
+  delete hydrabaseGlobal.__hydrabaseSentryLogger__
+  envelopes = []
+})
+
+afterAll(async () => {
+  Bun.serve = serve
+  await mock.module('node:os', () => realOs)
+})
+
+const startNode = (): Host => {
+  const server = startServer(new Account(generatePrivateKey()), createTestNode().peerManager, NODE, RIGHT_KEY)
+  cleanups.push(() => server.stop(true))
+  return `127.0.0.1:${Number(server.port)}`
+}
+
+/** The headers that a peer signs to log in to `host`. The peer is up, so the node can check its hostname. */
+const signLogin = (host: Host) => {
+  const account = new Account(generatePrivateKey())
+  const peer = serve({
+    fetch: async (_, { port }) => {
+      const trace = Trace.start('Test peer auth', true, true)
+      const auth = await proveServer(account, { ...NODE, port: Number(port), username: 'PeerOne' }, trace)
+      trace.success()
+      return Response.json(auth)
+    },
+    hostname: '127.0.0.1',
+    port: 0,
+  })
+  cleanups.push(() => peer.stop(true))
+  const trace = Trace.start('Test login', true, true)
+  const headers = proveClient(account, { ...NODE, port: Number(peer.port), username: 'PeerOne' }, host, trace, [], true)
+  trace.success()
+  // The bytes of the signature, which look the same however often the JSON around them is escaped.
+  const signature = /\d+(?:,\d+){63}/u.exec(headers['x-signature'] ?? '')?.[0]
+  if (!signature) throw new Error('The login has no signature')
+  return { headers, signature }
+}
+
+/**
+ * Sends the header names exactly as written, and returns the status once Sentry has everything about the request. That
+ * never happens for a status from 401 to 404, because Sentry drops those transactions.
+ */
+const request = async (host: Host, path: string, headers: Record<string, string>) => {
+  const { promise, reject, resolve } = Promise.withResolvers<number>()
+  const lines = Object.entries({ Host: host, ...headers }).map(([name, value]) => `${name}: ${value}\r\n`)
+  const socket = net.connect(Number(host.split(':')[1]), '127.0.0.1', () => { socket.write(`GET ${path} HTTP/1.1\r\n${lines.join('')}\r\n`) })
+  socket.once('data', data => { resolve(Number(data.toString().split(' ')[1])) })
+  socket.once('error', reject)
+  cleanups.push(() => { socket.destroy() })
+  const status = await promise
+  // The answer to an upgrade is sent before the handler returns, and only then is there a transaction.
+  while (!envelopes.some(({ kind, payload }) => kind === 'transaction' && String(payload['transaction']).endsWith(path))) await nextEnvelope.promise
+  Sentry.endSession()
+  await Sentry.flush()
+  return status
+}
+
+const getKinds = (text = '') => [...new Set(envelopes.filter(envelope => envelope.text.toLowerCase().includes(text)).map(({ kind }) => kind))].sort()
+
+describe('Sentry reports', () => {
+  it.each<{ description: string; headers: Record<string, string>; key: string; kinds: Kind[]; status: number }>([
+    { description: 'right key in X-Api-Key', headers: { ...HANDSHAKE, 'X-Api-Key': RIGHT_KEY }, key: RIGHT_KEY, kinds: ['log', 'session', 'transaction'], status: 101 },
+    { description: 'right key in Sec-WebSocket-Protocol', headers: { ...HANDSHAKE, 'Sec-WebSocket-Protocol': `x-api-key-${RIGHT_KEY}` }, key: RIGHT_KEY, kinds: ['log', 'session', 'transaction'], status: 101 },
+    { description: 'right key in x-api-key, failed upgrade', headers: { ...INCOMPLETE_HANDSHAKE, 'x-api-key': RIGHT_KEY }, key: RIGHT_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
+    { description: 'right key in sec-websocket-protocol, failed upgrade', headers: { ...INCOMPLETE_HANDSHAKE, 'sec-websocket-protocol': `x-api-key-${RIGHT_KEY}` }, key: RIGHT_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
+    { description: 'wrong key in X-API-KEY', headers: { ...HANDSHAKE, 'X-API-KEY': WRONG_KEY }, key: WRONG_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
+    { description: 'wrong key in sEC-wEBSOCKET-pROTOCOL', headers: { ...HANDSHAKE, 'sEC-wEBSOCKET-pROTOCOL': `x-api-key-${WRONG_KEY}` }, key: WRONG_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
+  ])('do not contain the API key of a WebSocket request: $description', async ({ headers, key, kinds, status }) => {
+    expect(await request(startNode(), '/ws', { ...headers, 'X-Harmless': HARMLESS })).toBe(status)
+
+    expect(getKinds()).toEqual(kinds)
+    expect(getKinds(HARMLESS)).toEqual(kinds.filter(kind => kind === 'event' || kind === 'transaction'))
+    expect(getKinds(key)).toEqual([])
+  })
+
+  it('do not contain the API key of a page request, which only makes a transaction', async () => {
+    expect(await request(startNode(), '/peers', { 'Sec-WebSocket-Protocol': `x-api-key-${RIGHT_KEY}`, 'X-Api-Key': RIGHT_KEY, 'X-Harmless': HARMLESS })).toBe(200)
+
+    expect(getKinds()).toEqual(['log', 'session', 'transaction'])
+    expect(getKinds(HARMLESS)).toEqual(['transaction'])
+    expect(getKinds(RIGHT_KEY)).toEqual([])
+  })
+
+  it.each<{ description: string; handshake: Record<string, string>; kinds: Kind[]; status: number }>([
+    { description: 'successful login', handshake: HANDSHAKE, kinds: ['transaction'], status: 101 },
+    { description: 'failed upgrade', handshake: INCOMPLETE_HANDSHAKE, kinds: ['event', 'transaction'], status: 500 },
+  ])('do not contain the signature that a peer logs in with: $description', async ({ handshake, kinds, status }) => {
+    const host = startNode()
+    const { headers, signature } = signLogin(host)
+
+    expect(await request(host, '/ws', { ...handshake, ...headers, 'X-Harmless': HARMLESS })).toBe(status)
+
+    expect(getKinds(HARMLESS)).toEqual(kinds)
+    expect(getKinds(signature)).toEqual([])
+  })
+
+  it('do not contain a malformed signature, which the node cannot read', async () => {
+    const { serve: reportingServe } = Bun
+    // Without an error handler the test runner fails the test, although the server answers.
+    Bun.serve = ((options: Bun.Serve.Options<unknown>) => reportingServe({ ...options, error: () => new Response(null, { status: 500 }) })) as typeof serve
+    cleanups.push(() => { Bun.serve = reportingServe })
+    const credential = createMarker('credential')
+    const host = startNode()
+
+    expect(await request(host, '/ws', { ...HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-signature': credential })).toBe(500)
+
+    expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
+    expect(getKinds(credential)).toEqual([])
+  })
+
+  it.each<{ description: string; header: string; prefix: string }>([
+    { description: 'Authorization', header: 'Authorization', prefix: 'Bearer ' },
+    { description: 'Cookie', header: 'Cookie', prefix: 'theme=dark; visitor=' },
+    { description: 'Cookie without a name', header: 'Cookie', prefix: 'theme=dark; ' },
+  ])('do not contain credentials that the node has no use for: $description', async ({ header, prefix }) => {
+    const credential = createMarker('credential')
+
+    expect(await request(startNode(), '/ws', { ...HANDSHAKE, [header]: `${prefix}${credential}`, 'X-Api-Key': WRONG_KEY, 'X-Harmless': HARMLESS })).toBe(500)
+
+    expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
+    expect(getKinds(credential)).toEqual([])
+  })
+
+  it('do not contain credentials from the headers of a child span', async () => {
+    const credential = createMarker('credential')
+    const attributes = {
+      [`http.request.header.cookie.${credential}`]: '',
+      'http.request.header.sec_websocket_protocol': `x-api-key-${credential}`,
+      'http.request.header.x_harmless': HARMLESS,
+      'http.request.header.x_signature': credential,
+    }
+
+    Sentry.startSpan({ name: 'parent' }, () => { Sentry.startSpan({ attributes, name: 'child' }, () => undefined) })
+    await Sentry.flush()
+
+    expect(envelopes.flatMap(({ payload }) => payload['spans'] ?? [])).toHaveLength(1)
+    expect(getKinds(HARMLESS)).toEqual(['transaction'])
+    expect(getKinds(credential)).toEqual([])
+  })
+
+  it('still say which request, release and environment they are about', async () => {
+    const host = startNode()
+    const { headers } = signLogin(host)
+
+    expect(await request(host, '/ws', { ...INCOMPLETE_HANDSHAKE, ...headers, 'X-Harmless': HARMLESS })).toBe(500)
+
+    expect(getKinds()).toEqual(['event', 'log', 'session', 'transaction'])
+    expect(getKinds('peerone')).toEqual(['event', 'log', 'transaction'])
+    const origin = { environment: 'test', release: expect.stringMatching(/^hydrabase@/u) }
+    const about = { ...origin, request: { headers: { host, 'x-harmless': HARMLESS, 'x-username': 'PeerOne' }, method: 'GET', url: `http://${host}/ws` } }
+    const spanData = { 'http.request.header.x_harmless': HARMLESS, 'http.request.header.x_username': 'PeerOne' }
+    const expected = {
+      event: { ...about, tags: { app: 'hydrabase', branch: BRANCH, runtime: 'bun' } },
+      log: { items: expect.arrayContaining([expect.objectContaining({ attributes: expect.objectContaining({ 'sentry.environment': { type: 'string', value: 'test' } }) })]) },
+      session: { attrs: origin },
+      transaction: { ...about, contexts: { trace: { data: spanData } } },
+    }
+    for (const { kind, payload } of envelopes) expect(payload).toMatchObject(expected[kind])
+  })
+})

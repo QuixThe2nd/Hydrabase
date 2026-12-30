@@ -7,6 +7,7 @@ import type { Album, Artist, MessageEnvelope, MetadataPlugin, Request, Response,
 import type { Repositories } from './db'
 import type PeerManager from './PeerManager'
 
+import { SearchResultSchemas } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { authenticatedPeers } from './networking/authenticatedPeers'
@@ -147,9 +148,12 @@ export class Peer {
     },
 
     request: async <T extends Request['type']>(request: Request & { type: T }, nonce: number, trace: Trace) => {
-      const results = await this.searchNode(request.type, request.query, this.address === '0x0')
-      this.HIP2_Conn_Message.send.response(results, nonce, trace)
-      if (this.address === '0x0') this.repos.searchHistory.add(request.query, request.type, results.length)
+      const isApiClient = this.address === '0x0'
+      const results = await this.searchNode(request.type, request.query, isApiClient)
+      const answer = isApiClient ? results : results.filter(result => SearchResultSchemas[request.type].safeParse(result).success)
+      if (answer.length < results.length) trace.step(`[HIP2] Left out ${results.length - answer.length} of ${results.length} results that peers would reject`)
+      this.HIP2_Conn_Message.send.response(answer, nonce, trace)
+      if (isApiClient) this.repos.searchHistory.add(request.query, request.type, results.length)
     },
     response: (response: Response, nonce: number) => { if (!this.requestManager.resolve(nonce, response)) warn('DEVWARN:', `[HIP2] Unexpected response nonce ${nonce} from ${this.socket.identity.address}`)},
     restart: (_data: true, nonce: number, trace: Trace) => {
@@ -338,15 +342,13 @@ export class Peer {
 
   public async search<T extends Request['type']>(type: T, query: string, trace: Trace): Promise<Response<T>> {
     const response = await this.HIP2_Conn_Message.send.request({ query, type }, trace)
-    for (const result of response) {
-      if (type === 'tracks' || type === 'artist.tracks' || type === 'album.tracks') this.repos.track.upsertFromPeer(result as Track, this.socket.identity.address)
-      else if (type === 'albums' || type === 'artist.albums') this.repos.album.upsertFromPeer(result as Album, this.socket.identity.address)
-      else if (type === 'artists') this.repos.artist.upsertFromPeer(result as Artist, this.socket.identity.address)
-    }
+    if (type === 'tracks' || type === 'artist.tracks' || type === 'album.tracks') this.repos.track.upsertAllFromPeer(response as Track[], this.socket.identity.address)
+    else if (type === 'albums' || type === 'artist.albums') this.repos.album.upsertAllFromPeer(response as Album[], this.socket.identity.address)
+    else if (type === 'artists') this.repos.artist.upsertAllFromPeer(response as Artist[], this.socket.identity.address)
     return response
   }
 
-  send(payload: ({ announce: Announce } | { config_error: string } | { connect_peer: ConnectPeer } | { connection_error: PeerConnectionError } | { log_event: LogEvent } | { message: MessagePacket } | { message_batch: MessageBatch } | { message_history: MessageEnvelope[] } | { message_read_state: MessageReadState } | { peer_cache_purged: true } | { peer_stats: PeerStats } | { ping: Ping } | { pong: Pong } | { refresh_ui: string } | { request: Request } | { response: Response } | { restarting: true } | { runtime_config: RuntimeConfigSnapshot } | { runtime_config_updated: RuntimeConfigSnapshot } | { search_history: SearchHistoryEntry[] } | { stats: NodeStats } | { stats_dht_node_connected: string } | { stats_dht_nodes: NodeStats['dhtNodes'] } | { stats_peer_connected: ApiPeer } | { stats_peers: NodeStats['peers']['known'] } | { stats_pulse: StatsPulseBundle } | { stats_self: NodeStats['self'] } | { stats_votes: StatsVotesPayload }) & { nonce: number }, trace: Trace) {
+  send(payload: ({ announce: Announce } | { config_error: string } | { connect_peer: ConnectPeer } | { connection_error: PeerConnectionError } | { log_event: LogEvent } | { message: MessagePacket } | { message_batch: Pick<MessageBatch, 'packets'> } | { message_history: MessageEnvelope[] } | { message_read_state: MessageReadState } | { peer_cache_purged: true } | { peer_stats: PeerStats } | { ping: Ping } | { pong: Pong } | { refresh_ui: string } | { request: Request } | { response: Response } | { restarting: true } | { runtime_config: RuntimeConfigSnapshot } | { runtime_config_updated: RuntimeConfigSnapshot } | { search_history: SearchHistoryEntry[] } | { stats: NodeStats } | { stats_dht_node_connected: string } | { stats_dht_nodes: NodeStats['dhtNodes'] } | { stats_peer_connected: ApiPeer } | { stats_peers: NodeStats['peers']['known'] } | { stats_pulse: StatsPulseBundle } | { stats_self: NodeStats['self'] } | { stats_votes: StatsVotesPayload }) & { nonce: number }, trace: Trace) {
     const message = JSON.stringify(payload)
     // Don't count loopback stats traffic to the local API client as real network usage
     if (this.address !== '0x0') this._ul += message.length

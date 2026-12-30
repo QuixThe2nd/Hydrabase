@@ -3,7 +3,9 @@ import { and, eq, type InferSelectModel, like } from 'drizzle-orm'
 import type { DB } from '..'
 import type { Artist } from '../../../types/hydrabase-schemas'
 
+import { saveBatch } from '../saveBatch'
 import { schema } from '../schema'
+import { parseList, serializeList } from '../storedList'
 
 type ArtistRow = InferSelectModel<typeof schema.artist>
 
@@ -11,7 +13,7 @@ const map = (row: ArtistRow): Artist => ({
   ...row,
   address: row.address as `0x${string}`,
   external_urls: JSON.parse(row.external_urls),
-  genres: row.genres.split(','),
+  genres: parseList(row.genres),
 })
 
 export class ArtistRepository {
@@ -36,26 +38,23 @@ export class ArtistRepository {
       .map(map)
   }
 
-  upsertFromPeer(result: Artist, peerAddress: `0x${string}`) {
-    const set = {
-      ...result,
-      address: peerAddress,
-      external_urls: JSON.stringify(result.external_urls),
-      genres: result.genres.join(','),
-    }
-    this.db.insert(schema.artist).values(set).onConflictDoUpdate({ set, target: [schema.artist.id, schema.artist.plugin_id, schema.artist.address] }).run()
-    this.changedHandlers.forEach(h => h())
+  upsertAllFromPeer(results: Artist[], peerAddress: `0x${string}`): void {
+    this.upsertAll(results, { address: peerAddress })
   }
 
-  upsertFromPlugin(result: Artist) {
-    const set = {
-      ...result,
-      address: '0x0',
-      confidence: 1,
-      external_urls: JSON.stringify(result.external_urls),
-      genres: result.genres.join(','),
-    }
-    this.db.insert(schema.artist).values(set).onConflictDoUpdate({ set, target: [schema.artist.id, schema.artist.plugin_id, schema.artist.address] }).run()
-    this.changedHandlers.forEach(h => h())
+  upsertAllFromPlugin(results: Artist[]): void {
+    this.upsertAll(results, { address: '0x0', confidence: 1 })
+  }
+
+  private upsertAll(results: Artist[], source: { address: `0x${string}`; confidence?: number }): void {
+    saveBatch(this.db, results, (tx, result) => {
+      const set = {
+        ...result,
+        ...source,
+        external_urls: JSON.stringify(result.external_urls),
+        genres: serializeList(result.genres),
+      }
+      tx.insert(schema.artist).values(set).onConflictDoUpdate({ set, target: [schema.artist.id, schema.artist.plugin_id, schema.artist.address] }).run()
+    }, this.changedHandlers)
   }
 }

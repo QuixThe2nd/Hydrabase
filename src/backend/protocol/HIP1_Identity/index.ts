@@ -8,7 +8,7 @@ import type { Account } from '../../crypto/Account'
 import VERSION from '../../../../VERSION' with { type: 'text' }
 import { BRANCH, GIT_HASH } from '../../branch'
 import { Signature } from '../../crypto/Signature'
-import { getIp, isPeerLocalHostname } from '../../networking/utils'
+import { describeInvalidHostname, getIp, isPeerHostname, isPeerLocalHostname, PeerHostnameSchema } from '../../networking/utils'
 import { upgradeHostname } from '../HIP4_HostnameUpgrades'
 
 const VERSION_WITH_HASH = `${VERSION.trim()}+${GIT_HASH}`
@@ -16,7 +16,7 @@ const VERSION_WITH_HASH = `${VERSION.trim()}+${GIT_HASH}`
 export const IdentitySchema = z.object({
   address: z.string().regex(/^0x/iu, { message: 'Address must start with 0x' }).transform(val => val as `0x${string}`),
   bio: z.string().max(140, { message: 'Bio must be 140 characters or less' }).optional(),
-  hostname: z.string().includes(':').transform(h => h as `${string}:${number}`),
+  hostname: PeerHostnameSchema,
   plugins: z.array(z.string().min(1).max(64)).max(64).default([]),
   userAgent: z.string(),
   username: z.string().regex(/^[a-zA-Z0-9]{3,20}$/u, { message: 'Username must be 3-20 alphanumeric characters, no spaces' })
@@ -48,7 +48,7 @@ export const proveServer = async (account: Account, node: Config['node'], trace:
     ...(bio ? { bio } : {}),
     hostname: `${hostname}:${node.port}`,
     plugins,
-    signature: account.sign(`I am ${hostname}:${node.port}`, trace).toString(),
+    signature: account.sign(`I am ${hostname}:${node.port}`, trace, `server proof for ${hostname}:${node.port}`).toString(),
     userAgent: `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`,
     username: node.username
   }
@@ -70,7 +70,7 @@ export function proveClient(account: Account, node: Config['node'], hostname: `$
     ...(bio ? { bio } : {}),
     hostname: `${node.hostname}:${node.port}` as `${string}:${number}`,
     plugins,
-    signature: account.sign(`I am connecting to ${hostname}`, trace).toString(),
+    signature: account.sign(`I am connecting to ${hostname}`, trace, `client proof for ${hostname}`).toString(),
     userAgent: `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`,
     username: node.username
   }
@@ -94,12 +94,14 @@ export const verifyClient = async (
 ): Promise<[number, string] | Identity> => {
   if ('apiKey' in auth) {
     trace.step('[HIP1] Verifying API')
-    return auth.apiKey === apiKey
+    // Without a configured key nobody is the API client, not even a client that sends an empty key.
+    return apiKey && auth.apiKey === apiKey
       ? { address: '0x0', ...(node.bio ? { bio: node.bio.slice(0, 140) } : {}), hostname: 'API:0', plugins: [], userAgent: `Hydrabase-API/${VERSION_WITH_HASH}`, username: `${node.username} (API)` }
       : [500, 'Invalid API Key']
   }
   trace.step(`[HIP1] Verifying client ${auth.username} running ${auth.userAgent}`)
   trace.step(`[HIP1] Verifying client address ${auth.address}`)
+  if (!isPeerHostname(auth.hostname)) return [400, describeInvalidHostname(auth.hostname)]
   const candidates = new Set<`${string}:${number}`>()
   if (requestedHostname) candidates.add(requestedHostname)
   candidates.add(`${node.hostname}:${node.port}`)

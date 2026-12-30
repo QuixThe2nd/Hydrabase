@@ -53,6 +53,8 @@ To run:
 bun start
 ```
 
+`bun start` serves the production web UI without changing the backend's `NODE_ENV`. `bun run dev` serves the development UI by default.
+
 Manual installs started with `bun start` will automatically check for updates when Hydrabase starts and periodically while it is running. Auto-update only applies to clean git checkouts outside Docker.
 
 To disable this behavior:
@@ -82,7 +84,7 @@ The select port must be between 4000-5000. This limitation is not permanent, it 
 
 ### 1. Connection & Authentication
 
-To make an API request, you need to connect to a Hydrabase node via WebSocket. Connect to `ws://ip_address:4545` with the `x-api-key` header set.
+To make an API request, you need to connect to a Hydrabase node via WebSocket. Connect to `ws://ip_address:4545` with the `x-api-key` header set to the node's `API_KEY`. A node without an API key refuses all API connections.
 
 ### 2. Requests
 
@@ -124,6 +126,8 @@ Nonces are optional but recommended, they can be any number, but should be uniqu
 }
 ```
 
+An empty `response: []` means no results. There is no separate search error reply. The web UI reports an unavailable WebSocket when it cannot send a search, and times out a sent search after 30 seconds without a matching reply.
+
 ### 3. Lookups
 
 To lookup items, the query must be the Soul ID:
@@ -148,6 +152,8 @@ As Hydrabase is under active development, this section will be incomplete. Here 
 
 Hydrabase nodes connect to BitTorrent's DHT network and query it for an infohash of a torrent that doesn't exist, then announce that they're seeding it. This infohash can be anything, as long as all peers use the same one. This allows for peers to find each other without a centralised tracker or signalling server.
 
+The search repeats every 15 minutes (`dht.reannounce`). While a node has no peers it searches sooner: after 30 seconds, then doubling the wait each time up to the normal interval. An address that could not be reached is tried again when a later search finds it, at most once a minute.
+
 #### Gossip Network
 
 Each time 2 Hydrabase nodes create a connection, they announce each other to all known peers and also announce all known peers to the new peer. This acts as a more reliable peer discovery network, using DHT as a bootstrap network. After your first connection, you'll rapidly connect to all other peers.
@@ -160,13 +166,15 @@ Hydrabase nodes can run plugins. For now, only iTunes & Spotify plugins exist. T
 
 Hydrabase nodes can query their peers to lookup metadata for them. This will trigger a local lookup on the peer's end with the results relayed.
 
+Responses to peers omit rows that fail the HIP2 schema for the requested result type. For example, tracks and albums need artwork URLs, but artists may have an empty artwork string. If no rows pass, the peer receives an empty response. This filter does not apply to the local API or web UI.
+
 ### Identities
 
 Each Hydrabase node has its own public key used to identify itself. This is used both for reputation and to de-duplicate connections and avoid connecting to itself.
 
 ### Peer Reputation
 
-Historic peer responses are kept track of, like a ledger of votes. The confidence we have in a peer is calculated as a score between 0-1, 0 meaning "I've only ever seen them lie" and 1 meaning "I've only ever seen them tell the truth." This score is used to weigh votes when deciding on the "correct" response. Aka, peers that we have a longer history with are more trustworthy that newer peers.
+Historic peer responses are kept track of, like a ledger of votes. The confidence we have in a peer is calculated as a score between 0-1, 0 meaning "I've only ever seen them lie" and 1 meaning "I've only ever seen them tell the truth." Only responses we can check count: those for items our own plugins have returned too. A peer without any starts at 0. This score is used to weigh votes when deciding on the "correct" response. Aka, peers that we have a longer history with are more trustworthy that newer peers.
 
 ### Result Confidence
 

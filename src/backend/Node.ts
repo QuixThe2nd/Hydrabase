@@ -1,14 +1,15 @@
 import utp from 'utp-socket'
 
 import type { Config } from '../types/hydrabase'
-import type { MessageEnvelope, Request, Response, SearchResult } from '../types/hydrabase-schemas'
+import type { MessageEnvelope, Request, Response } from '../types/hydrabase-schemas'
 import type { Peer } from './Peer'
 
-import { type HydrabaseGlobal } from '../utils/log'
+import { error, type HydrabaseGlobal } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { Account, getPrivateKey } from './crypto/Account'
 import { startDatabase } from './db'
 import { startDevWatchers } from './devWatch'
+import { joinNetwork } from './joinNetwork'
 import MetadataManager from './metadata'
 import ITunes from './metadata/plugins/iTunes'
 import Spotify from './metadata/plugins/Spotify'
@@ -18,6 +19,7 @@ import { startServer } from './networking/http'
 import { requestPort } from './networking/upnp'
 import { UTPClient } from './networking/utp/client'
 import PeerManager from './PeerManager'
+import { getResultKey } from './resultKey'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { StatsReporter } from './StatsReporter'
 import { buildWebUI } from './webui'
@@ -52,7 +54,7 @@ export class Node {
 
   public readonly relayStoreMessage = (envelope: MessageEnvelope): number => {
     if (!this.peers) return 0
-    const trace = Trace.start(`[HIP2] Relaying message to ${envelope.to}`)
+    const trace = Trace.start('[HIP2] Relaying message')
     const sent = this.peers.sendMessage(envelope, trace)
     if (sent > 0) trace.success()
     else trace.softFail('No eligible peers available to relay message')
@@ -62,23 +64,19 @@ export class Node {
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
     const results = await this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
     if (!searchPeers || !this.peers) return results
-    const plugins = new Set<string>()
-    const hashes = new Set<bigint>(results.map(_result => {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const {address, confidence, ...result} = _result
-      plugins.add(result.plugin_id)
-      return BigInt(Bun.hash(JSON.stringify(result)))
-    }))
+    const keyedResults = results.map(result => [getResultKey(result), result] as const)
+    // Cached peer answers are included in results, but only first-hand ones may confirm what a peer says
+    const firstHandResults = keyedResults.filter(([, { address }]) => address === '0x0')
+    const hashes = new Set(firstHandResults.map(([hash]) => hash))
+    const plugins = new Set(firstHandResults.map(([, { plugin_id }]) => plugin_id))
 
     const trace = Trace.start(`Searching for ${type}: ${query}`)
     const peerResults = await this.peers.requestAll(this.formulas, { query, type }, hashes, plugins, trace)
     const noPeerResults = peerResults.size === 0
 
-    // Inject local results
-    for (let i = 0; i < results.length; i++) {
-      const hash = [...hashes.values()][i]
-      const result: SearchResult[T] | undefined = results[i]
-      if (hash && result) peerResults.set(hash, result)
+    // Inject local results, without replacing a freshly scored answer by an older cached copy of it
+    for (const [hash, result] of keyedResults) {
+      if (result.address === '0x0' || !peerResults.has(hash)) peerResults.set(hash, result)
     }
 
     if (noPeerResults) trace.fail('No peer results')
@@ -99,8 +97,8 @@ export class Node {
 // eslint-disable-next-line max-lines-per-function
 export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): Promise<Node> => {
   const trace = Trace.start('STARTUP')
-  trace.step('1/14 Using UPnP')
-  await requestPort(CONFIG.node)
+  trace.step('1/14 Using UPnP in background')
+  const portRequest = requestPort(CONFIG.node).catch((err: unknown) => error('ERROR:', '[UPnP] Port request failed', { err }))
   trace.step('2/14 Fetching private key')
   const key = await getPrivateKey()
   trace.step('3/14 Initialising account')
@@ -110,6 +108,8 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const runtimeSettings = new RuntimeSettingsManager(CONFIG, repos, formula => repos.peer.setPluginConfidenceFormula(formula), envLockedPaths)
   runtimeSettings.loadFromStorage()
   authenticatedPeers.init(repos.authenticatedPeer)
+  // Read before any peer can connect: each new connection changes the stored list.
+  const cachedPeers = repos.wsServer.getAll()
   trace.step('5/14 Starting metadata manager')
   const metadataManager = new MetadataManager([new ITunes(), ... SPOTIFY_CLIENT_ID && SPOTIFY_CLIENT_SECRET ? [new Spotify({ clientId: SPOTIFY_CLIENT_ID, clientSecret: SPOTIFY_CLIENT_SECRET })] : []], repos, CONFIG.soulIdCutoff)
   trace.step('6/14 Preparing node')
@@ -198,10 +198,13 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const dhtNode = new DHT_Node(peerManager, CONFIG.dht, CONFIG.node, repos.dhtNode)
   trace.step('12/14 Starting stats reporter')
   new StatsReporter(CONFIG.node, account, metadataManager.installedPlugins, peerManager, dhtNode, repos)
-  trace.step('13/14 Loading cached peers')
-  await peerManager.loadCache(CONFIG.bootstrapPeers.split(','))
+  trace.step('13/14 Loading cached peers in background')
   trace.step('14/14 Waiting for DHT in background')
-  dhtNode.isReady()
+  joinNetwork({
+    announce: dhtNode.isReady,
+    connectToPeers: () => peerManager.loadCache(CONFIG.bootstrapPeers.split(',').map(hostname => hostname.trim()), cachedPeers),
+    portRequest,
+  })
   trace.success()
   return node
 }

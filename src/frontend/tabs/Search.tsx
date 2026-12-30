@@ -135,7 +135,8 @@ const formatRelativeTime = (timestamp: number): string => {
 }
 
 export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, onSearch, onTogglePlay, playingId, searchElapsed, searchError, searchHistory, searchLoading, searchQuery, searchResults, searchType, setSearchQuery, setSearchResults, setSearchType, setShowHistory, showHistory }: Props) => {
-  const [selected, setSelected] = useState<null | SearchResult[keyof SearchResult]>(null)
+  const [selection, setSelected] = useState<null | SearchResult[keyof SearchResult]>(null)
+  const selected = searchResults?.includes(selection) ? selection : null
   const handleSearch = () => {
     setSelected(null)
     setShowHistory(false)
@@ -156,7 +157,7 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
         <button className="fbtn" disabled={searchLoading} onClick={handleSearch} style={searchLoading ? { cursor: 'default', opacity: 0.5 } : {}}>SEARCH →</button>
       </div>
       {showHistory && searchHistory.length > 0 && <div style={{ ...panel(), left: 0, marginTop: 4, maxHeight: 300, overflowY: 'auto', position: 'absolute', right: 0, top: '100%', zIndex: 10 }}>
-        {searchHistory.map((entry, i) => <div key={i} onClick={() => onHistorySelect(entry)} onMouseEnter={e => { e.currentTarget.style.background = SURF }} onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }} style={{ alignItems: 'center', borderBottom: i < searchHistory.length - 1 ? `1px solid ${BORD}` : 'none', cursor: 'pointer', display: 'flex', gap: 8, justifyContent: 'space-between', padding: '8px 12px', transition: 'background .15s' }}>
+        {searchHistory.map((entry, i) => <div key={i} onClick={() => { setSelected(null); onHistorySelect(entry) }} onMouseEnter={e => { e.currentTarget.style.background = SURF }} onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }} style={{ alignItems: 'center', borderBottom: i < searchHistory.length - 1 ? `1px solid ${BORD}` : 'none', cursor: 'pointer', display: 'flex', gap: 8, justifyContent: 'space-between', padding: '8px 12px', transition: 'background .15s' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.query}</div>
             <div style={{ color: MUTED, fontSize: 10, marginTop: 2 }}>

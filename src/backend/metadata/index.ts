@@ -1,9 +1,11 @@
-import type { Album, Artist, MetadataPlugin, Request, Response } from '../../types/hydrabase-schemas'
+import type { Album, Artist, MetadataPlugin, Request, Response, Track } from '../../types/hydrabase-schemas'
 import type { Repositories } from '../db'
 
 import { warn } from '../../utils/log'
 import { Trace } from '../../utils/trace'
 import { SafeMetadataPlugin } from './SafeMetadataPlugin'
+
+type PluginResult = Pick<Album | Artist | Track, 'confidence' | 'id' | 'plugin_id'>
 
 const computeConfidence = (artistConfidences: number[], peerConfidences: number[], k = 1.0): null | number => {
   if (peerConfidences.length === 0) return null
@@ -41,6 +43,14 @@ const matchId = (items: (Album | Artist)[], getPeerConfidence: (address: `0x${st
   return id ? { confidence: id[1], id: id[0] } : undefined
 }
 
+/** The saved artist or album a follow-up search asks one plugin about. */
+interface Source<T extends Album | Artist> {
+  /** How far peers can be trusted about `item`. Missing when the node saved it itself. */
+  confidence?: number
+  item: T
+  plugin: SafeMetadataPlugin
+}
+
 export default class MetadataManager {
   public readonly id = 'Hydrabase'
   public get installedPlugins(): SafeMetadataPlugin[] { return this.plugins }
@@ -56,75 +66,26 @@ export default class MetadataManager {
   }
 
   async albumTracks(albumSoulId: string, getPeerConfidence: (address: `0x${string}`) => number): Promise<Response<'album.tracks'>> {
-    const albums = this.db.album.lookupBySoulId(albumSoulId)
-    const albumIds = new Map<string, string>()
-    const pluginResults = await Promise.all(this.plugins.map(async p => {
-      const pluginAlbums = albums.filter(({plugin_id}) => plugin_id === p.id)
-      const {id} = pluginAlbums.find(({address}) => address === '0x0') ?? {}
-      if (id) {
-        albumIds.set(p.id, id)
-        return (await p.albumTracks(id)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
-      }
-
-      const bestId = matchId(pluginAlbums, getPeerConfidence)
-      if (bestId) {
-        albumIds.set(p.id, bestId.id)
-        return (await p.albumTracks(bestId.id)).map(result => ({ ...result, confidence: (result.confidence+bestId.confidence)/2, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
-      }
-      return []
-    }))
-    const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) {this.db.track.upsertFromPlugin(result)}
-    const cached = this.db.track.lookupByArtistIds(albumIds)
-    return MetadataManager.merge(results, cached)
+    const sources = this.findSources(this.db.album.lookupBySoulId(albumSoulId), getPeerConfidence)
+    const results = await this.askSources(sources, (plugin, id) => plugin.albumTracks(id))
+    this.db.track.upsertAllFromPlugin(results)
+    return MetadataManager.merge(results, sources.flatMap(({ item }) => this.db.track.lookupByAlbum(item)))
   }
 
   async artistAlbums(artistSoulId: string, getPeerConfidence: (address: `0x${string}`) => number): Promise<Response<'artist.albums'>> {
-    const artists = this.db.artist.lookupBySoulId(artistSoulId)
-    const artistIds = new Map<string, string>()
-    const pluginResults = (await Promise.all(this.plugins.map(async p => {
-      const pluginArtists = artists.filter(({plugin_id}) => plugin_id === p.id)
-      const { id } = pluginArtists.find(({address}) => address === '0x0') ?? {}
-      if (id) {
-        artistIds.set(p.id, id)
-        return (await p.artistAlbums(id)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
-      }
-
-      const bestId = matchId(pluginArtists, getPeerConfidence)
-      if (bestId) {
-        artistIds.set(p.id, bestId.id)
-        return (await p.artistAlbums(bestId.id)).map(result => ({ ...result, confidence: (result.confidence+bestId.confidence)/2, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
-      }
-      return []
-    })))
-    const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) {this.db.album.upsertFromPlugin(result)}
-    const cached = this.db.album.lookupByArtistIds(artistIds)
-    return MetadataManager.merge(results, cached)
+    const sources = this.findSources(this.db.artist.lookupBySoulId(artistSoulId), getPeerConfidence)
+    const artistIds = new Map(sources.map(({ item, plugin }) => [plugin.id, item.id]))
+    const results = await this.askSources(sources, (plugin, id) => plugin.artistAlbums(id))
+    this.db.album.upsertAllFromPlugin(results, artistIds)
+    return MetadataManager.merge(results, this.db.album.lookupByArtistIds(artistIds))
   }
 
   async artistTracks(artistSoulId: string, getPeerConfidence: (address: `0x${string}`) => number): Promise<Response<'artist.tracks'>> {
-    const artists = this.db.artist.lookupBySoulId(artistSoulId)
-    const artistIds = new Map<string, string>()
-    const pluginResults = (await Promise.all(this.plugins.map(async p => {
-      const pluginArtists = artists.filter(({plugin_id}) => plugin_id === p.id)
-      const { id } = pluginArtists.find(({address}) => address === '0x0') ?? {}
-      if (id) {
-        artistIds.set(p.id, id)
-        return (await p.artistTracks(id)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
-      }
-
-      const bestId = matchId(pluginArtists, getPeerConfidence)
-      if (bestId) {
-        artistIds.set(p.id, bestId.id)
-        return (await p.artistTracks(bestId.id)).map(result => ({ ...result, confidence: (result.confidence+bestId.confidence)/2, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` }))
-      }
-      return []
-    })))
-    const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) {this.db.track.upsertFromPlugin(result)}
-    const cached = this.db.track.lookupByArtistIds(artistIds)
-    return MetadataManager.merge(results, cached)
+    const sources = this.findSources(this.db.artist.lookupBySoulId(artistSoulId), getPeerConfidence)
+    const artistIds = new Map(sources.map(({ item, plugin }) => [plugin.id, item.id]))
+    const results = await this.askSources(sources, (plugin, id) => plugin.artistTracks(id))
+    this.db.track.upsertAllFromPlugin(results, artistIds)
+    return MetadataManager.merge(results, this.db.track.lookupByArtistIds(artistIds))
   }
 
   public async handleRequest<T extends Request['type']>(request: Request & { type: T }, getPeerConfidence: (address: `0x${string}`) => number): Promise<Response<T>> {
@@ -143,32 +104,60 @@ export default class MetadataManager {
   }
 
   async searchAlbums(query: string): Promise<Response<'albums'>> {
-    const [cached, ...pluginResults] = await Promise.all([
-      this.db.album.searchByName(query),
-      ...this.plugins.map(async p => (await p.searchAlbums(query)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` })))
-    ])
-    const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) this.db.album.upsertFromPlugin(result)
+    const cached = this.db.album.searchByName(query)
+    const results = this.toOwnResults(await Promise.all(this.plugins.map(plugin => plugin.searchAlbums(query))))
+    this.db.album.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
   }
 
   async searchArtists(query: string): Promise<Response<'artists'>> {
-    const [cached, ...pluginResults] = await Promise.all([
-      this.db.artist.searchByName(query),
-      ...this.plugins.map(async p => (await p.searchArtists(query)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` })))
-    ])
-    const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) this.db.artist.upsertFromPlugin(result)
+    const cached = this.db.artist.searchByName(query)
+    const results = this.toOwnResults(await Promise.all(this.plugins.map(plugin => plugin.searchArtists(query))))
+    this.db.artist.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
   }
 
   async searchTracks(query: string): Promise<Response<'tracks'>> {
-    const [cached, ...pluginResults] = await Promise.all([
-      this.db.track.searchByName(query),
-      ...this.plugins.map(async p => (await p.searchTracks(query)).map(result => ({ ...result, soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}` })))
-    ])
-    const results = pluginResults.flat().map(result => ({ ...result, address: '0x0' as const }))
-    for (const result of results) this.db.track.upsertFromPlugin(result)
+    const cached = this.db.track.searchByName(query)
+    const results = this.toOwnResults(await Promise.all(this.plugins.map(plugin => plugin.searchTracks(query))))
+    this.db.track.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
+  }
+
+  private async askSources<T extends PluginResult>(sources: Source<Album | Artist>[], lookup: (plugin: SafeMetadataPlugin, id: string) => Promise<T[]>) {
+    const batches = await Promise.all(sources.map(async ({ confidence, item, plugin }) => {
+      const results = await lookup(plugin, item.id)
+      return confidence === undefined ? results : results.map(result => ({ ...result, confidence: (result.confidence + confidence) / 2 }))
+    }))
+    return this.toOwnResults(batches)
+  }
+
+  /** Picks one source per plugin: the copy the node saved itself or, without one, the ID peers agree on most. */
+  private findSources<T extends Album | Artist>(saved: T[], getPeerConfidence: (address: `0x${string}`) => number): Source<T>[] {
+    const scores = new Map<`0x${string}`, number>()
+    // Every read checks all saved answers of the peer, and a peer may have saved many copies
+    const getScore = (address: `0x${string}`) => {
+      const score = scores.get(address) ?? getPeerConfidence(address)
+      scores.set(address, score)
+      return score
+    }
+    return this.plugins.flatMap(plugin => {
+      const copies = saved.filter(({ plugin_id }) => plugin_id === plugin.id)
+      const own = copies.find(({ address }) => address === '0x0')
+      if (own?.id) return [{ item: own, plugin }]
+
+      const best = matchId(copies, getScore)
+      // Peers may disagree about the details behind this ID, so use the most trusted peer's copy
+      const [item] = copies.filter(({ id }) => id === best?.id).sort((a, b) => getScore(b.address) - getScore(a.address))
+      return best && item ? [{ confidence: best.confidence, item, plugin }] : []
+    })
+  }
+
+  private toOwnResults<T extends PluginResult>(batches: T[][]) {
+    return batches.flat().map(result => ({
+      ...result,
+      address: '0x0' as const,
+      soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}`,
+    }))
   }
 }

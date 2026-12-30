@@ -1,0 +1,325 @@
+/* eslint-disable max-lines, max-lines-per-function */
+/// <reference types="bun" />
+import type { ComponentProps } from 'react'
+
+import { jest } from 'bun:test'
+
+import type { ActivityFeed } from './components/ActivityFeed'
+import type { ApiKeyGate } from './components/ApiKeyGate'
+import type { PeerDetail } from './components/PeerDetail'
+import type { Sidebar } from './components/Sidebar'
+import type { StatusBar } from './components/StatusBar'
+import type { DhtTab } from './tabs/dht'
+import type { MessagesTab } from './tabs/Messages'
+import type { NextStepsTab } from './tabs/NextSteps'
+import type { OverviewTab } from './tabs/Overview'
+import type { PeersTab } from './tabs/Peers'
+import type { SearchTab } from './tabs/Search'
+import type { SettingsTab } from './tabs/Settings'
+import type { VotesTab } from './tabs/votes'
+
+export type Json = Record<string, unknown>
+
+export interface TestDashboard {
+  advance: (ms: number) => Promise<void>
+  browser: FakeBrowser
+  /** Clicks the first clickable element whose text includes `text`. */
+  click: (text: string) => Promise<void>
+  close: (code?: number) => Promise<void>
+  /** Simulates Back/Forward: the browser changes the URL, then fires the event. */
+  goTo: (url: string, event?: 'hashchange' | 'popstate') => Promise<void>
+  /** Whether `App` is currently rendering the named component. */
+  isShown: (name: keyof Views) => boolean
+  /** Opens the socket and returns the requests sent on connect. */
+  open: () => Promise<Json[]>
+  pendingTimers: () => number
+  /** Props `App` last passed to the named component. */
+  props: <Name extends keyof Views>(name: Name) => Views[Name]
+  /** Delivers a socket message: a string as is, anything else as JSON. */
+  receive: (data: unknown) => Promise<void>
+  /** Runs `action`, then lets React and any already-resolved promises settle. */
+  run: (action: () => unknown) => Promise<void>
+  /** The most recently opened socket. */
+  socket: () => FakeSocket
+  text: () => string
+  unmount: () => Promise<void>
+  url: () => string
+}
+
+interface FakeAudio {
+  onended?: () => void
+  pause: () => void
+  play: () => void
+  playing: boolean
+  readonly url: string
+}
+
+interface FakeBrowser {
+  audio: FakeAudio[]
+  /** Answers every request the dashboard makes. 404 unless a test replaces it. */
+  fetch: Fetch
+  history: [mode: 'push' | 'replace', url: string][]
+  listeners: Map<string, () => void>
+  location: URL
+  reloads: number
+  sockets: FakeSocket[]
+  stored: Record<string, string>
+}
+
+interface FakeNode {
+  [property: string]: unknown
+  childNodes: FakeNode[]
+  insertBefore: (child: FakeNode, before: FakeNode | null) => FakeNode
+  nodeValue: string
+  parentNode: FakeNode | null
+  removeChild: (child: FakeNode) => FakeNode
+  readonly textContent: string
+}
+
+type Fetch = (url: string) => Promise<Response>
+
+interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; stateNode: unknown; type: unknown }
+
+/** The components `App` renders. Their props are the dashboard's observable output, their callbacks its input. */
+interface Views {
+  ActivityFeed: ComponentProps<typeof ActivityFeed>
+  ApiKeyGate: ComponentProps<typeof ApiKeyGate>
+  DhtTab: ComponentProps<typeof DhtTab>
+  MessagesTab: ComponentProps<typeof MessagesTab>
+  NextStepsTab: ComponentProps<typeof NextStepsTab>
+  OverviewTab: ComponentProps<typeof OverviewTab>
+  PeerDetail: ComponentProps<typeof PeerDetail>
+  PeersTab: ComponentProps<typeof PeersTab>
+  SearchTab: ComponentProps<typeof SearchTab>
+  SettingsTab: ComponentProps<typeof SettingsTab>
+  Sidebar: ComponentProps<typeof Sidebar>
+  StatusBar: ComponentProps<typeof StatusBar>
+  VotesTab: ComponentProps<typeof VotesTab>
+}
+
+const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
+const TEXT_NODE = 3
+const noop = () => undefined
+const notFound: Fetch = () => Promise.resolve(new Response(null, { status: 404 }))
+
+/** The few DOM features react-dom needs to mount the dashboard and run its effects. */
+const createNode = (nodeName: string, nodeType: number, ownerDocument?: FakeNode): FakeNode => {
+  const node: FakeNode = {
+    addEventListener: noop,
+    appendChild: (child: FakeNode) => node.insertBefore(child, null),
+    childNodes: [],
+    get firstChild() { return node.childNodes[0] ?? null },
+    focus: noop,
+    getContext: () => null,
+    insertBefore: (child, before) => {
+      child.parentNode?.removeChild(child)
+      node.childNodes.splice(before ? node.childNodes.indexOf(before) : node.childNodes.length, 0, child)
+      child.parentNode = node
+      return child
+    },
+    get lastChild() { return node.childNodes.at(-1) ?? null },
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    get nextSibling() { return node.parentNode?.childNodes[node.parentNode.childNodes.indexOf(node) + 1] ?? null },
+    nodeName,
+    nodeType,
+    nodeValue: '',
+    get options() { return node.childNodes },
+    ownerDocument,
+    parentNode: null,
+    removeAttribute: noop,
+    removeChild: (child) => {
+      node.childNodes.splice(node.childNodes.indexOf(child), 1)
+      child.parentNode = null
+      return child
+    },
+    removeEventListener: noop,
+    scrollIntoView: noop,
+    setAttribute: noop,
+    style: {},
+    tagName: nodeName,
+    get textContent() { return nodeType === TEXT_NODE ? node.nodeValue : node.childNodes.map(child => child.textContent).join('') },
+    set textContent(value: string) {
+      node.childNodes = []
+      if (value) node.insertBefore(Object.assign(createNode('#text', TEXT_NODE, ownerDocument), { nodeValue: value }), null)
+    },
+  }
+  return node
+}
+
+const createDocument = (): FakeNode => {
+  const document = createNode('#document', 9)
+  return Object.assign(document, {
+    createElement: (name: string) => createNode(name.toUpperCase(), 1, document),
+    createElementNS: (_namespace: string, name: string) => createNode(name, 1, document),
+    createTextNode: (text: string) => Object.assign(createNode('#text', TEXT_NODE, document), { nodeValue: text }),
+  })
+}
+
+class FakeSocket {
+  static readonly OPEN = 1
+  onclose?: (event: { code: number }) => void
+  onerror?: () => void
+  onmessage?: (event: { data: string }) => void
+  onopen?: () => void
+  readyState = 0
+  sendError: Error | null = null
+  readonly sent: Json[] = []
+
+  constructor(readonly url: string, readonly protocols: string[]) {}
+
+  close(): void { this.readyState = 3 }
+  send(raw: string): void {
+    if (this.sendError) throw this.sendError
+    this.sent.push(JSON.parse(raw) as Json)
+  }
+}
+
+/** An HTML element that has a click handler. Those have a string for their type. */
+const isClickable = (fiber: Fiber): fiber is Fiber & { memoizedProps: { onClick: (event: Json) => void }; stateNode: FakeNode } =>
+  typeof fiber.type === 'string' && typeof fiber.memoizedProps === 'object' && fiber.memoizedProps !== null && 'onClick' in fiber.memoizedProps
+
+const findFiber = (fiber: Fiber | null, matches: (fiber: Fiber) => boolean): Fiber | null => {
+  if (!fiber || matches(fiber)) return fiber
+  return findFiber(fiber.child, matches) ?? findFiber(fiber.sibling, matches)
+}
+
+const realGlobals = new Map<string, PropertyDescriptor | undefined>()
+
+const setGlobals = (globals: Json): void => {
+  for (const [name, value] of Object.entries(globals)) {
+    if (!realGlobals.has(name)) realGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, value, writable: true })
+  }
+}
+
+/** Call once per test file, after all dashboards are unmounted. */
+export const restoreGlobals = (): void => {
+  // App and the modules it loads keep state and saw the fake fetch; drop them so later test files load their own copies.
+  const library = Bun.resolveSync('@iplookup/country', import.meta.dir)
+  for (const path of Object.keys(require.cache)) {
+    if (path === library || path.startsWith(`${import.meta.dir}/`)) Reflect.deleteProperty(require.cache, path)
+  }
+  for (const [name, descriptor] of realGlobals) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+  realGlobals.clear()
+  jest.useRealTimers()
+}
+
+/** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
+export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
+  jest.useFakeTimers({ now: NOW })
+  jest.clearAllTimers()
+  const browser: FakeBrowser = {
+    audio: [],
+    fetch,
+    history: [],
+    listeners: new Map(),
+    location: new URL(path, 'https://dash.test'),
+    reloads: 0,
+    sockets: [],
+    stored: { ...stored },
+  }
+  const document = createDocument()
+  const container = createNode('DIV', 1, document)
+  const navigate = (mode: 'push' | 'replace') => (_state: null, _title: string, url: string) => {
+    browser.history.push([mode, url])
+    browser.location = new URL(url, browser.location)
+  }
+  const reload = () => { browser.reloads += 1 }
+  setGlobals({
+    __CDN_URL__: 'https://cdn.jsdelivr.net/npm/@iplookup/country/',
+    Audio: new Proxy(Object, {
+      construct: (_target, [url]: [string]) => {
+        const audio: FakeAudio = { pause: () => { audio.playing = false }, play: () => { audio.playing = true }, playing: false, url }
+        browser.audio.push(audio)
+        return audio
+      },
+    }),
+    document,
+    fetch: (url: string) => browser.fetch(url),
+    IS_REACT_ACT_ENVIRONMENT: true,
+    localStorage: {
+      getItem: (key: string) => browser.stored[key] ?? null,
+      setItem: (key: string, value: string) => { browser.stored[key] = value },
+    },
+    ResizeObserver: new Proxy(Object, { construct: () => ({ disconnect: noop, observe: noop }) }),
+    VERSION: 'test',
+    WebSocket: new Proxy(FakeSocket, {
+      construct: (_target, [url, protocols]: [string, string[]]) => {
+        const socket = new FakeSocket(url, protocols)
+        browser.sockets.push(socket)
+        return socket
+      },
+    }),
+    window: {
+      addEventListener: (type: string, listener: () => void) => browser.listeners.set(type, listener),
+      document,
+      history: { pushState: navigate('push'), replaceState: navigate('replace') },
+      HTMLIFrameElement: noop,
+      get location() { return Object.assign(new URL(browser.location), { reload }) },
+      removeEventListener: (type: string, listener: () => void) => browser.listeners.get(type) === listener && browser.listeners.delete(type),
+    },
+  })
+
+  // Dynamic imports: react-dom and App read window, fetch and VERSION while they load.
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { default: App } = await import('./App')
+  const root = createRoot(container as unknown as Element)
+
+  const run = (action: () => unknown): Promise<void> => act(async () => {
+    action()
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+  })
+  const socket = () => {
+    const latest = browser.sockets.at(-1)
+    if (!latest) throw new Error('No socket has been opened')
+    return latest
+  }
+  const find = (matches: (fiber: Fiber) => boolean): Fiber | null => {
+    const key = Object.keys(container).find(property => property.startsWith('__reactContainer$'))
+    return key ? findFiber((container[key] as { stateNode: { current: Fiber } }).stateNode.current, matches) : null
+  }
+  const findView = (name: keyof Views) => find(({ type }) => typeof type === 'function' && type.name === name)
+  await run(() => root.render(createElement(App)))
+
+  return {
+    advance: (ms: number) => run(() => jest.advanceTimersByTime(ms)),
+    browser,
+    click: (text: string) => run(() => {
+      const fiber = find(candidate => isClickable(candidate) && candidate.stateNode.textContent.includes(text))
+      if (!fiber || !isClickable(fiber)) throw new Error(`Nothing clickable says "${text}"`)
+      fiber.memoizedProps.onClick({ stopPropagation: noop })
+    }),
+    close: (code = 1006) => run(() => {
+      socket().close()
+      socket().onclose?.({ code })
+    }),
+    goTo: (url: string, event: 'hashchange' | 'popstate' = 'popstate') => run(() => {
+      browser.location = new URL(url, browser.location)
+      browser.listeners.get(event)?.()
+    }),
+    isShown: (name: keyof Views) => findView(name) !== null,
+    open: async () => {
+      await run(() => {
+        socket().readyState = 1
+        socket().onopen?.()
+      })
+      return socket().sent.splice(0)
+    },
+    pendingTimers: () => jest.getTimerCount(),
+    props: <Name extends keyof Views>(name: Name): Views[Name] => {
+      const fiber = findView(name)
+      if (!fiber) throw new Error(`${name} is not rendered`)
+      return fiber.memoizedProps as Views[Name]
+    },
+    receive: (data: unknown) => run(() => socket().onmessage?.({ data: typeof data === 'string' ? data : JSON.stringify(data) })),
+    run,
+    socket,
+    text: () => container.textContent,
+    unmount: () => run(() => root.unmount()),
+    url: () => browser.location.href.slice(browser.location.origin.length),
+  }
+}

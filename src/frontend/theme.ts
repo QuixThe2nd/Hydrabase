@@ -14,7 +14,7 @@ export const ACCENT2 = '#0088cc'
 export const GREEN = '#00e87a'
 export const ORANGE = '#ff8c42'
 export const PURPLE = '#a78bff'
-export const RED = '#ff4a5e'
+const RED = '#ff4a5e'
 export const YELLOW = '#ffd166'
 
 export const STATUS_COLORS = {

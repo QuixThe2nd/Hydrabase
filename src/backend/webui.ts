@@ -1,13 +1,17 @@
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../VERSION' with { type: 'text' }
-export const buildWebUI = async (): Promise<void> => {
+/** Defaults to React's production build under `bun start` or NODE_ENV=production. */
+export const buildWebUI = async (production = process.env['HYDRABASE_SUPERVISED'] === 'true' || process.env['NODE_ENV'] === 'production'): Promise<void> => {
   const result = await Bun.build({
     conditions: ['browser', 'module', 'import'],
     define: {
       __CDN_URL__: 'https://cdn.jsdelivr.net/npm/@iplookup/country/',
+      'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development'),
       VERSION: JSON.stringify(VERSION)
     },
     entrypoints: ['./src/frontend/main.tsx'],
+    // Has to match NODE_ENV: React's production build does not have the function development JSX calls.
+    jsx: { development: !production },
     outdir: './dist',
     target: 'browser',
   })
