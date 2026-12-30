@@ -139,6 +139,7 @@ interface Payload {
   connection_error?: { hostname: string; message: string; stack?: string; status: number }
   message?: MessagePacket
   message_batch?: { packets: MessagePacket[] }
+  pong?: { peers?: string[] }
   refresh_ui?: string
   request?: Request
 }

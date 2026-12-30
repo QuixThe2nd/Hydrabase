@@ -202,7 +202,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   trace.step('14/14 Waiting for DHT in background')
   joinNetwork({
     announce: dhtNode.isReady,
-    connectToPeers: () => peerManager.loadCache(CONFIG.bootstrapPeers.split(','), cachedPeers),
+    connectToPeers: () => peerManager.loadCache(CONFIG.bootstrapPeers.split(',').map(hostname => hostname.trim()), cachedPeers),
     portRequest,
   })
   trace.success()
