@@ -176,6 +176,16 @@ describe('Sentry reports', () => {
     expect(getKinds(signature)).toEqual([])
   })
 
+  it('do not contain the proof that a peer logs in with', async () => {
+    const credential = createMarker('credential')
+    const host = startNode()
+
+    expect(await request(host, '/ws', { ...INCOMPLETE_HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-proof': credential })).toBe(500)
+
+    expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
+    expect(getKinds(credential)).toEqual([])
+  })
+
   it('do not contain a malformed signature, which the node cannot read', async () => {
     const { serve: reportingServe } = Bun
     // Without an error handler the test runner fails the test, although the server answers.

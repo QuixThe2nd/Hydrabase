@@ -52,6 +52,36 @@ describe('a peer that runs 0.1.9 and dials', () => {
   })
 })
 
+// Neither can log in as before: the node can no longer tell them from an impersonator, so it has to connect to them.
+describe('a peer that runs 0.1.9 in an unusual setup', () => {
+  /** Waits until the peer is connected, whoever opened the connection. */
+  const connects = async (peer: { address: string; connected: Promise<undefined> }, takenFor: Promise<string>) => await Promise.any([
+    peer.connected.then(() => 'connected'),
+    takenFor.then(address => address === peer.address ? 'connected' : Promise.reject(new Error(address))),
+  ])
+
+  it('ends up connected after it greets over UTP from a port outside 4000-5000', async () => {
+    const node = await runNode({})
+    await node.finishesStartup()
+    const peer = startPeer()
+
+    // Reaches 127.0.0.1, but the node treats it like a public hostname, and only those have to be in that range.
+    expect(await connects(peer, greetByUtp(node.hostname, createOldGreeting(`0x7f000001:${peer.node.port}`)))).toBe('connected')
+  })
+
+  it('ends up connected after it logs in through a mapped port that the node does not know', async () => {
+    const node = await runNode({ hostname: 'node.example.com' })
+    await node.finishesStartup()
+    const peer = startPeer()
+    const mapped = await mapPort(node.hostname)
+    const trace = Trace.start('Test login', true, true)
+    const login = proveClient(peer.account, peer.node, mapped, trace, [], true)
+    trace.success()
+
+    expect(await connects(peer, logInByWebSocket(mapped, login))).toBe('connected')
+  })
+})
+
 describe('a peer that runs 0.1.9 and is dialled', () => {
   it('gets a greeting over UTP that names the host of the node', async () => {
     const peer = startPeer()
