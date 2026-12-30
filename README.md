@@ -84,7 +84,7 @@ The select port must be between 4000-5000. This limitation is not permanent, it 
 
 ### 1. Connection & Authentication
 
-To make an API request, you need to connect to a Hydrabase node via WebSocket. Connect to `ws://ip_address:4545` with the `x-api-key` header set.
+To make an API request, you need to connect to a Hydrabase node via WebSocket. Connect to `ws://ip_address:4545` with the `x-api-key` header set to the node's `API_KEY`. A node without an API key refuses all API connections.
 
 ### 2. Requests
 
