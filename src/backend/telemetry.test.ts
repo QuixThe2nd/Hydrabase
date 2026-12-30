@@ -13,6 +13,7 @@ import { Account, generatePrivateKey } from './crypto/Account'
 import { authenticatedPeers } from './networking/authenticatedPeers'
 import { startServer } from './networking/http'
 import { proveClient, proveServer } from './protocol/HIP1_Identity'
+import { signLoginProof } from './protocol/HIP1_Identity/loginProof'
 import { initTelemetry } from './telemetry'
 import { closeTestNodes, createTestNode } from './testing/peerManager'
 
@@ -95,6 +96,13 @@ const startNode = (): Host => {
   return `127.0.0.1:${Number(server.port)}`
 }
 
+/** The bytes of a signature, which look the same however often the JSON around them is escaped. */
+const getSignatureBytes = (text: string): string => {
+  const bytes = /\d+(?:,\d+){63}/u.exec(text)?.[0]
+  if (!bytes) throw new Error('The text has no signature')
+  return bytes
+}
+
 /** The headers that a peer signs to log in to `host`. The peer is up, so the node can check its hostname. */
 const signLogin = (host: Host) => {
   const account = new Account(generatePrivateKey())
@@ -112,10 +120,7 @@ const signLogin = (host: Host) => {
   const trace = Trace.start('Test login', true, true)
   const headers = proveClient(account, { ...NODE, port: Number(peer.port), username: 'PeerOne' }, host, trace, [], true)
   trace.success()
-  // The bytes of the signature, which look the same however often the JSON around them is escaped.
-  const signature = /\d+(?:,\d+){63}/u.exec(headers['x-signature'] ?? '')?.[0]
-  if (!signature) throw new Error('The login has no signature')
-  return { headers, signature }
+  return { headers, signature: getSignatureBytes(headers['x-signature'] ?? '') }
 }
 
 /**
@@ -176,11 +181,30 @@ describe('Sentry reports', () => {
     expect(getKinds(signature)).toEqual([])
   })
 
-  it('do not contain the proof that a peer logs in with', async () => {
-    const credential = createMarker('credential')
+  it.each<{ createProof: () => { credential: string; proof: string }; description: string; status: number }>([
+    {
+      createProof: () => {
+        const trace = Trace.start('Test proof', true, true)
+        const proof = signLoginProof(new Account(generatePrivateKey()), '127.0.0.1:4545', '0x0', trace)
+        trace.success()
+        return { credential: getSignatureBytes(proof), proof }
+      },
+      description: 'failed upgrade',
+      status: 500,
+    },
+    {
+      createProof: () => {
+        const credential = createMarker('credential')
+        return { credential, proof: credential }
+      },
+      description: 'malformed proof',
+      status: 400,
+    },
+  ])('do not contain the proof that a peer logs in with: $description', async ({ createProof, status }) => {
+    const { credential, proof } = createProof()
     const host = startNode()
 
-    expect(await request(host, '/ws', { ...INCOMPLETE_HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-proof': credential })).toBe(500)
+    expect(await request(host, '/ws', { ...INCOMPLETE_HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-proof': proof })).toBe(status)
 
     expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
     expect(getKinds(credential)).toEqual([])
