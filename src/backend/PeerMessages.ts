@@ -91,8 +91,8 @@ export class PeerMessages {
     trace.step(this.receive(packet, peer, trace).summary)
   }
 
-  public handleBatch({ packets }: MessageBatch, peer: Peer, trace: Trace): void {
-    const counts = { accepted: 0, duplicate: 0, expired: 0, hop_limit: 0, invalid: 0 }
+  public handleBatch({ invalid, packets }: MessageBatch, peer: Peer, trace: Trace): void {
+    const counts = { accepted: 0, duplicate: 0, expired: 0, hop_limit: 0, invalid }
     let relayed = 0
     for (const packet of packets) {
       const { forwarded, status } = this.receive(packet, peer, trace)

@@ -87,10 +87,15 @@ export const MessagePacketSchema = z.object({
   envelope: MessageEnvelopeSchema,
   hops: z.number().int().min(0).max(5)
 })
+/** Counts the packets that cannot be read instead of refusing the readable ones with them. */
 export const MessageBatchSchema = z.object({
-  packets: z.array(MessagePacketSchema).min(1)
+  packets: z.array(MessagePacketSchema.nullable().catch(null)).min(1)
+}).transform(({ packets }) => {
+  const readable = packets.filter(packet => packet !== null)
+  return { invalid: packets.length - readable.length, packets: readable }
 })
 export type MarkMessageRead = z.infer<typeof MarkMessageReadSchema>
+/** A batch as it is received. Only `packets` is sent. */
 export type MessageBatch = z.infer<typeof MessageBatchSchema>
 export type MessagePacket = z.infer<typeof MessagePacketSchema>
 
