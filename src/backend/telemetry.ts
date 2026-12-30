@@ -8,6 +8,26 @@ import { log } from '../utils/log'
 import { makeSentryRelease } from '../utils/sentryRelease'
 import { BRANCH } from './branch'
 
+const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'sec-websocket-protocol', 'x-api-key', 'x-signature']
+const HEADER_ATTRIBUTE = 'http.request.header.'
+
+/** Sentry copies the request headers to the event and to the attributes of its spans, each cookie as its own attribute. */
+const redactCredentials = (event: Sentry.Event): Sentry.Event => {
+  const { headers } = event.request ?? {}
+  const attributes = [event.contexts?.trace?.data, ...(event.spans ?? []).map(({ data }) => data)]
+  for (const name of CREDENTIAL_HEADERS) {
+    if (headers?.[name] !== undefined) headers[name] = '[Filtered]'
+    const attribute = `${HEADER_ATTRIBUTE}${name.replaceAll('-', '_')}`
+    for (const data of attributes) if (data?.[attribute] !== undefined) data[attribute] = '[Filtered]'
+  }
+  delete event.request?.cookies
+  // A cookie without a value is the name of its attribute.
+  for (const data of attributes) {
+    for (const key in data) if (key.startsWith(`${HEADER_ATTRIBUTE}cookie.`)) Reflect.deleteProperty(data, key)
+  }
+  return event
+}
+
 const applyTelemetryScope = (scope: {
   setExtras: (extras: Record<string, unknown>) => void
   setTag: (key: string, value: string) => void
@@ -49,7 +69,7 @@ export const initTelemetry = (enabled: boolean, destination: Pick<Sentry.BunOpti
     dsn: 'https://e048333b5d85bdc50499b9de2c440f81@o4511068837314560.ingest.de.sentry.io/4511068838625360',
     enableLogs: true,
     environment,
-    integrations: [Sentry.consoleLoggingIntegration({ levels: ['log', 'warn', 'error'] })],
+    integrations: [Sentry.consoleLoggingIntegration({ levels: ['log', 'warn', 'error'] }), { name: 'RedactCredentials', processEvent: redactCredentials }],
     release,
     sendDefaultPii: true,
     tracesSampleRate: 1.0,
