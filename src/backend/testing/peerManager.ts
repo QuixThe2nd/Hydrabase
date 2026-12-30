@@ -116,6 +116,12 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
   return { address: account.address, connect, node, peerManager, repos, sqlite }
 }
 
+/** Makes adding a peer fail once it is listed and greeted, until the returned function is called. */
+export const breakSaving = ({ sqlite }: TestNode) => {
+  sqlite.run("CREATE TRIGGER reject_peer BEFORE INSERT ON ws_servers BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+  return () => { sqlite.run('DROP TRIGGER reject_peer') }
+}
+
 export interface RemotePeer {
   /** Everything the node sent, in order. */
   received: { nonce: number; payload: Payload }[]

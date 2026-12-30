@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test'
 import type PeerManager from './PeerManager'
 
 import { Trace } from '../utils/trace'
-import { closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs } from './testing/peerManager'
+import { breakSaving, closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type TestNode } from './testing/peerManager'
 import { startPeer, stopAll } from './testing/runNode'
 
 type Hostname = `${string}:${number}`
@@ -113,7 +113,7 @@ describe('connecting on request of the API client', () => {
     expect(api.received.at(-1)).toEqual({ nonce: 7, payload: { connection_error: { hostname: peer.hostname, message: 'disk is full', stack: expect.stringContaining(`Connecting to ${peer.hostname}`), status: 500 } } })
     expect(getFailureNotices(peerManager)).toEqual([{
       fields: [['hostname', peer.hostname], ['transport', 'TCP'], ['at', expect.any(String)], ['reason', 'disk is full'], ['stack', expect.stringContaining('disk is full')]],
-      to: peerManager.connectedPeers[0]?.address ?? '0x0',
+      to: peer.address,
     }])
   })
 })
@@ -258,24 +258,30 @@ describe('reconnecting', () => {
     expect(logs.at(-1)).toEqual({ lv: 'WARN', m: expect.stringContaining('Giving up reconnection to lost.test:1 after 10 attempts') })
   })
 
-  it('stops when an attempt throws after the peer was connected', async () => {
+  it.each<{ breakNode: (testNode: TestNode) => void; cause: string; error: string; send: (message: string) => void }>([
+    { breakNode: breakSaving, cause: 'it cannot be saved', error: 'disk is full', send: () => undefined },
+    { breakNode: () => undefined, cause: 'it cannot be sent its messages', error: 'connection is broken', send: message => { if (message.includes('message_batch')) throw new Error('connection is broken') } },
+  ])('waits longer after each attempt that throws after the peer was connected, because $cause', async ({ breakNode, error, send }) => {
     jest.useFakeTimers()
-    const { connect, peerManager, sqlite } = createTestNode()
+    const testNode = createTestNode()
+    const { connect, peerManager } = testNode
     const lost = createUndialablePeer('lost')
     await connect(lost)
-    sqlite.run("CREATE TRIGGER reject_peer BEFORE INSERT ON ws_servers BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
-    const reconnected = createUndialablePeer('lost')
-    const add = spyOn(peerManager, 'add').mockImplementationOnce(() => connect(reconnected))
+    breakNode(testNode)
+    const logs = recordLogs()
+    const addSocket = peerManager.add.bind(peerManager)
+    const add = spyOn(peerManager, 'add').mockImplementation((_hostname, trace) => addSocket({ ...createUndialablePeer('lost').socket, send }, trace))
 
     lost.socket.close()
-    await advance(5 * SECOND)
-    expect(peerManager.connectedPeers.map(({ hostname }) => hostname)).toEqual(['lost.test:1'])
-    add.mockClear()
-    await advance(10 * SECOND)
-    await advance(20 * SECOND)
 
-    expect(add).not.toHaveBeenCalled()
-    expect(peerManager.connectedPeers).toHaveLength(1)
+    for (const [attempt, seconds] of [5, 10, 20].entries()) {
+      await advance(seconds * SECOND - 1)
+      expect(add).toHaveBeenCalledTimes(attempt)
+      await advance(1)
+      expect(add).toHaveBeenCalledTimes(attempt + 1)
+      expect(peerManager.connectedPeers).toHaveLength(0)
+    }
+    expect(logs.filter(({ m }) => m.includes(error))).toHaveLength(3)
   })
 
   it('does not happen for the API client', async () => {
@@ -344,6 +350,84 @@ describe('a new connection', () => {
     expect(peerManager.connectedPeers).toEqual([])
     expect(peerManager.ownsConnection('peer.test:4100')).toBe(true)
     expect(JSON.stringify(logs)).toContain('handler is broken')
+  })
+})
+
+describe('a connect handler that fails', () => {
+  it.each<{ handler: () => Promise<void>; how: string }>([
+    { handler: () => { throw new Error('handler is broken') }, how: 'at once' },
+    { handler: () => Promise.reject(new Error('handler is broken')), how: 'later' },
+  ])('is logged once, and the peer is still added and the other handlers still run: $how', async ({ handler }) => {
+    const { connect, peerManager } = createTestNode()
+    const peer = createRemotePeer('peer')
+    const told: string[] = []
+    peerManager.onPeerConnected(handler)
+    peerManager.onPeerConnected(({ hostname }) => { told.push(hostname) })
+    const logs = recordLogs()
+
+    expect(await connect(peer)).toBe(true)
+    // An unhandled rejection is reported before the next turn of the event loop, and fails this test.
+    const { promise, resolve } = Promise.withResolvers<undefined>()
+    setImmediate(() => resolve(undefined))
+    await promise
+
+    expect(told).toEqual(['peer.test:4100'])
+    expect(peer.take()[0]?.message?.envelope.payload).toBe('Hello!')
+    expect(peerManager.connectedPeers).toHaveLength(1)
+    expect(logs.filter(({ m }) => m.includes('handler is broken'))).toHaveLength(1)
+  })
+
+  it('is logged once, and the API client is still added and the other handlers still run', async () => {
+    const { connect, peerManager } = createTestNode()
+    const api = createApiClient()
+    let calls = 0
+    peerManager.onApiConnected(() => { throw new Error('handler is broken') })
+    peerManager.onApiConnected(() => { calls++ })
+    const logs = recordLogs()
+
+    expect(await connect(api)).toBe(true)
+
+    expect(calls).toBe(1)
+    expect(peerManager.apiPeer?.socket).toBe(api.socket)
+    expect(logs.filter(({ m }) => m.includes('handler is broken'))).toHaveLength(1)
+  })
+})
+
+describe('a peer that connects but cannot be added', () => {
+  it('is disconnected and forgotten, and can be added once the fault is gone', async () => {
+    const testNode = createTestNode()
+    const { connect, peerManager } = testNode
+    const peer = createRemotePeer('peer')
+    const told: string[] = []
+    let closes = 0
+    peer.socket.onClose(() => { closes++ })
+    peerManager.onPeerConnected(({ hostname }) => { told.push(`connected ${hostname}`) })
+    peerManager.onPeerDisconnected(({ hostname }) => { told.push(`disconnected ${hostname}`) })
+    const repair = breakSaving(testNode)
+
+    await expect(connect(peer)).rejects.toThrow('disk is full')
+
+    expect(peerManager.connectedPeers).toHaveLength(0)
+    expect(peerManager.ownsConnection('peer.test:4100')).toBe(false)
+    expect(told).toEqual(['connected peer.test:4100', 'disconnected peer.test:4100'])
+    expect(closes).toBe(1)
+    repair()
+    expect(await connect(createRemotePeer('peer'))).toBe(true)
+  })
+
+  it('is disconnected and forgotten when this node dialled it, and can be dialled once the fault is gone', async () => {
+    const testNode = createTestNode()
+    const { peerManager } = testNode
+    const peer = startPeer()
+    const repair = breakSaving(testNode)
+
+    await expect(peerManager.add(peer.hostname, quietTrace())).rejects.toThrow('disk is full')
+
+    expect(peerManager.connectedPeers).toHaveLength(0)
+    expect(peerManager.ownsConnection(peer.hostname)).toBe(false)
+    await peer.disconnected
+    repair()
+    expect(await peerManager.add(peer.hostname, quietTrace())).toBe(true)
   })
 })
 
