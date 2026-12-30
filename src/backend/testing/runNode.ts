@@ -69,7 +69,7 @@ const parseEvents = (stdout: string): string[] => {
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. */
 // eslint-disable-next-line max-lines-per-function
 export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router }: RouterOptions & {
-  bootstrapPeers?: Hostname[]
+  bootstrapPeers?: string[]
   cachedPeers?: Hostname[]
 }) => {
   const cwd = createWorkDir(cachedPeers)

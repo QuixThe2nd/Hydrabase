@@ -34,6 +34,13 @@ describe('startup', () => {
     expect(node.output()).not.toContain('Unhandled rejection')
   })
 
+  it('connects to bootstrap peers that are listed on separate lines', async () => {
+    const [first, second] = [startPeer(), startPeer()]
+    await runNode({ bootstrapPeers: [`${first.hostname}\n`, `${second.hostname}\t`] })
+    await first.connected
+    await second.connected
+  })
+
   it('logs an unreachable bootstrap peer and still connects to the others', async () => {
     const [peer, unreachable] = [startPeer(), await getUnusedHostname()]
     const node = await runNode({ bootstrapPeers: [unreachable, peer.hostname] })
