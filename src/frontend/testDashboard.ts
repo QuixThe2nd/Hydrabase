@@ -199,7 +199,7 @@ const recordTimers = (start: typeof setInterval | typeof setTimeout) => new Prox
   },
 })
 
-const recordedTimers = { setInterval: recordTimers(setInterval), setTimeout: recordTimers(setTimeout) }
+const realTimers = { setInterval, setTimeout }
 
 const realGlobals = new Map<string, PropertyDescriptor | undefined>()
 
@@ -227,6 +227,8 @@ export const restoreGlobals = (): void => {
 
 /** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
 export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
+  // Bun 1.5 replaces these when the fake clock starts. Set first, so that `restoreGlobals` puts the real ones back and no recorder wraps that of an earlier page.
+  setGlobals(realTimers)
   jest.useFakeTimers({ now: NOW })
   jest.clearAllTimers()
   const browser: FakeBrowser = {
@@ -247,7 +249,6 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
   }
   const reload = () => { browser.reloads += 1 }
   setGlobals({
-    ...recordedTimers,
     __CDN_URL__: 'https://cdn.jsdelivr.net/npm/@iplookup/country/',
     Audio: new Proxy(Object, {
       construct: (_target, [url]: [string]) => {
@@ -264,6 +265,8 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       setItem: (key: string, value: string) => { browser.stored[key] = value },
     },
     ResizeObserver: new Proxy(Object, { construct: () => ({ disconnect: noop, observe: noop }) }),
+    setInterval: recordTimers(setInterval),
+    setTimeout: recordTimers(setTimeout),
     VERSION: 'test',
     WebSocket: new Proxy(FakeSocket, {
       construct: (_target, [url, protocols]: [string, string[]]) => {
