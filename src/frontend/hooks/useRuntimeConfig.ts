@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { RuntimeConfigSnapshot, RuntimeConfigUpdate } from '../../types/hydrabase'
 
+import { setTelemetry } from '../telemetry'
 import { NOT_CONNECTED, type Send } from './useNodeSocket'
 
 export interface Reply { error?: string; snapshot?: RuntimeConfigSnapshot }
@@ -45,6 +46,10 @@ export const useRuntimeConfig = (send: Send) => {
   const [error, setError] = useState<null | string>(null)
   const [isLoading, setIsLoading] = useState(true)
   const { request, settle } = useRequests(send)
+  // Nothing validates what the node sends, so anything but an active `true` counts as off.
+  const isTelemetryOn = config?.active?.telemetry === true
+
+  useEffect(() => { setTelemetry(isTelemetryOn) }, [isTelemetryOn])
 
   const startLoading = () => {
     setIsLoading(true)
