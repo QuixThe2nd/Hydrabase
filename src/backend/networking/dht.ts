@@ -11,6 +11,7 @@ import type PeerManager from '../PeerManager'
 
 import { debug, error, logContext, warn } from '../../utils/log'
 import { Trace } from '../../utils/trace'
+import { RecentDials } from '../RecentDials'
 import { authenticatedPeers } from './authenticatedPeers'
 
 // While the routing table is smaller than this, keep re-seeding bootstrap nodes and
@@ -24,12 +25,9 @@ const MIN_CACHE_PERSIST_NODES = 8
 // up to the normal reannounce interval. A lookup takes seconds and peers come online at any
 // time, so 30s finds them quickly while costing only five searches in the first 15 minutes.
 const PEERLESS_SEARCH_INTERVAL_MS = 30_000
-// One search reports the same address many times, and dead addresses linger in the DHT, so
-// leave an address alone for longer than one full connection attempt (authentication plus both
-// transports, about 50s) before dialling it again.
-const PEER_REDIAL_DELAY_MS = 60_000
-// Addresses dialled within that delay; further ones wait for a later search. Bounds both memory
-// and the dial rate if the room is flooded with fake addresses.
+// One search reports the same address many times, and dead addresses linger in the DHT. Further
+// addresses than this within a minute wait for a later search, in case the room is flooded with
+// fake ones.
 const MAX_RECENT_DIALS = 512
 
 export class DHT_Node {
@@ -46,7 +44,7 @@ export class DHT_Node {
   private readonly dht: DHT
   private lastSearchAt: number | undefined
   private readonly nodeHandlers: (() => void)[] = []
-  private readonly recentDials = new Map<`${string}:${number}`, number>() // hostname → dialled at, oldest first
+  private readonly recentDials = new RecentDials(MAX_RECENT_DIALS)
   private searchTimer: NodeJS.Timeout | undefined
   private readonly startupTrace = Trace.start('[DHT] Startup')
   private whenReady: Promise<undefined> | undefined
@@ -103,13 +101,7 @@ export class DHT_Node {
     const hostname = authenticatedPeers.get(address)?.hostname ?? address
     const own = [`${this.node.hostname}:${this.node.port}`, `${this.node.ip}:${this.node.port}`]
     if (own.includes(address) || own.includes(hostname) || this.peers.ownsConnection(hostname)) return
-    const now = performance.now()
-    for (const [dialled, dialledAt] of this.recentDials) {
-      if (now - dialledAt < PEER_REDIAL_DELAY_MS) break
-      this.recentDials.delete(dialled)
-    }
-    if (this.recentDials.has(hostname) || this.recentDials.size >= MAX_RECENT_DIALS) return
-    this.recentDials.set(hostname, now)
+    if (!this.recentDials.take(hostname)) return
     const trace = Trace.start(`[DHT] ${source} ${hostname}`)
     this.peers.add(hostname, trace).catch((err: unknown) => trace.fail(err instanceof Error ? err.message : String(err)))
   }
