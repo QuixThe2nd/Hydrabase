@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from 'b
 import { type Json, mountDashboard, restoreGlobals, type TestDashboard } from './testDashboard'
 
 type Envelope = [headers: unknown, items: [header: { type: string }, payload: SentEvent][]]
-interface SentEvent { breadcrumbs?: { message?: string }[]; exception?: { values: { value: string }[] } }
+interface SentEvent { breadcrumbs?: { message?: string }[]; exception?: { values: { value: string }[] }; items?: { body: string }[] }
 
 /** What Sentry replaces on the page when it starts, as far as it exists under Bun. */
 const PATCHED: [target: object, key: string][] = [
@@ -271,5 +271,18 @@ describe('Sentry follows the active setting', () => {
     expect(sentBreadcrumbs()).toEqual(['while on again'])
     // The timing of the page load was still being measured when telemetry went off.
     expect(sentItems('transaction')).toEqual([])
+  })
+
+  it('discards buffered logs when telemetry goes off, even if it is soon on again', async () => {
+    await connect()
+    await report(true)
+    sentry.logger.info('while first on')
+    await report(false)
+    sentry.logger.info('while off')
+    await report(true)
+    sentry.logger.info('while on again')
+    await app.advance(SETTLE_MS)
+
+    expect(sentItems('log').flatMap(({ items = [] }) => items.map(({ body }) => body))).toEqual(['while on again'])
   })
 })
