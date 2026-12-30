@@ -20,7 +20,10 @@ const getSignedText = ({ from, payload, timestamp, to }: Omit<MessageEnvelope, '
 /** Identifies a message by what its sender signed, so not by its ttl or by how its signature is written. */
 const getKey = (envelope: MessageEnvelope) => Bun.SHA256.hash(getSignedText(envelope), 'base64')
 
-/** Unlike `Signature.verify`, this does not log the text, because that is somebody's private message. */
+/** The recipient for the logs. Whoever sent the message chose it, so it can hold anything, including the text of a message. */
+const describeRecipient = ({ to }: Pick<MessageEnvelope, 'to'>) => /^0x[0-9a-f]{1,40}$/iu.test(to) ? to : 'an invalid address'
+
+/** Unlike `Signature.verify`, this does not fail the trace, because one bad message does not make the rest of a batch fail. */
 const isSignedBySender = (envelope: MessageEnvelope): boolean => {
   // Nothing else can hold a colon before the payload, so without one here the text belongs to these fields only.
   if (envelope.to.includes(':')) return false
@@ -52,7 +55,7 @@ export class PeerMessages {
   public createAndSend(to: `0x${string}`, payload: string, trace: Trace): void {
     const from = this.account.address
     const timestamp = Date.now()
-    const sig = this.account.sign(getSignedText({ from, payload, timestamp, to }), trace).toString()
+    const sig = this.account.sign(getSignedText({ from, payload, timestamp, to }), trace, `message for ${describeRecipient({ to })}`).toString()
     const envelope: MessageEnvelope = { from, payload, sig, timestamp, to, ttl: TTL_MS }
     const key = getKey(envelope)
     if (!this.known.has(key)) this.record(key, envelope)
@@ -101,13 +104,13 @@ export class PeerMessages {
 
   public send(envelope: MessageEnvelope, trace: Trace): number {
     if (isExpired(envelope)) {
-      trace.step(`[HIP2] Not sending expired message for ${envelope.to}`)
+      trace.step(`[HIP2] Not sending expired message for ${describeRecipient(envelope)}`)
       return 0
     }
     this.peers.get('0x0')?.sendMessagePacket({ envelope, hops: 0 }, trace)
     const sent = this.broadcast(envelope, 0, trace)
     this.holdIfOffline(envelope, trace)
-    trace.step(`[HIP2] Broadcast message for ${envelope.to} to ${count(sent, 'peer')} at hop 0`)
+    trace.step(`[HIP2] Broadcast message for ${describeRecipient(envelope)} to ${count(sent, 'peer')} at hop 0`)
     return sent
   }
 
@@ -139,31 +142,32 @@ export class PeerMessages {
     const held = this.held.get(envelope.to) ?? new Map<string, MessageEnvelope>()
     const key = getKey(envelope)
     if (held.has(key)) {
-      trace.step(`[HIP2] Skipped duplicate held message for offline recipient ${envelope.to}`)
+      trace.step(`[HIP2] Skipped duplicate held message for offline recipient ${describeRecipient(envelope)}`)
       return
     }
     held.set(key, envelope)
     this.held.set(envelope.to, held)
     // Only log the first message for a recipient, to reduce spam
-    if (held.size === 1) trace.step(`[HIP2] Storing messages for offline recipient ${envelope.to}`)
+    if (held.size === 1) trace.step(`[HIP2] Storing messages for offline recipient ${describeRecipient(envelope)}`)
   }
 
   /** Processes a message without logging its outcome, which is `summary`. */
   private receive({ envelope, hops }: MessagePacket, peer: Peer, trace: Trace): { forwarded: number; status: 'accepted' | 'duplicate' | 'expired' | 'hop_limit' | 'invalid'; summary: string } {
-    if (isExpired(envelope)) return { forwarded: 0, status: 'expired', summary: `[HIP2] Dropping expired message for ${envelope.to} from ${peer.address}` }
-    if (envelope.timestamp > Date.now() + MAX_CLOCK_LEAD_MS) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: timestamp too far in the future` }
-    if (hops > MAX_HOPS) return { forwarded: 0, status: 'hop_limit', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: hop limit exceeded (${hops})` }
+    const recipient = describeRecipient(envelope)
+    if (isExpired(envelope)) return { forwarded: 0, status: 'expired', summary: `[HIP2] Dropping expired message for ${recipient} from ${peer.address}` }
+    if (envelope.timestamp > Date.now() + MAX_CLOCK_LEAD_MS) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${recipient} from ${peer.address}: timestamp too far in the future` }
+    if (hops > MAX_HOPS) return { forwarded: 0, status: 'hop_limit', summary: `[HIP2] Dropping message for ${recipient} from ${peer.address}: hop limit exceeded (${hops})` }
     const key = getKey(envelope)
-    if (this.known.has(key)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${envelope.to}` }
-    if (!isSignedBySender(envelope)) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${envelope.to} from ${peer.address}: invalid signature` }
+    if (this.known.has(key)) return { forwarded: 0, status: 'duplicate', summary: `[HIP2] Duplicate message ignored for recipient ${recipient}` }
+    if (!isSignedBySender(envelope)) return { forwarded: 0, status: 'invalid', summary: `[HIP2] Dropping message for ${recipient} from ${peer.address}: invalid signature` }
     this.record(key, envelope)
 
     this.peers.get('0x0')?.sendMessagePacket({ envelope, hops }, trace)
     this.holdIfOffline(envelope, trace)
-    if (hops === MAX_HOPS) return { forwarded: 0, status: 'accepted', summary: `[HIP2] Stored message for ${envelope.to}; reached max hops (${hops})` }
+    if (hops === MAX_HOPS) return { forwarded: 0, status: 'accepted', summary: `[HIP2] Stored message for ${recipient}; reached max hops (${hops})` }
 
     const forwarded = this.broadcast(envelope, hops + 1, trace, peer.address)
-    return { forwarded, status: 'accepted', summary: `[HIP2] Relayed message for ${envelope.to} to ${count(forwarded, 'peer')} at hop ${hops + 1}` }
+    return { forwarded, status: 'accepted', summary: `[HIP2] Relayed message for ${recipient} to ${count(forwarded, 'peer')} at hop ${hops + 1}` }
   }
 
   private record(key: string, envelope: MessageEnvelope): void {

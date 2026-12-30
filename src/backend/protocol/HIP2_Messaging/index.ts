@@ -162,7 +162,8 @@ export class HIP2_Messaging {
     const { nonce, ...result } = JSON.parse(message)
 
     const type = HIP2_Messaging.identifyType(result)
-    if (!type) return trace.caughtError(`[HIP2] Unexpected message ${Object.keys(result)} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
+    // The sender chose these names, so they can hold anything, including the text of a message.
+    if (!type) return trace.caughtError(`[HIP2] Unexpected message with ${Object.keys(result).length} unknown field(s) from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
 
     const legacyRawValue = result.message ?? result.store_message ?? result.deliver_message
     const parsedValue = type === 'message'
@@ -173,7 +174,7 @@ export class HIP2_Messaging {
     const {data,error} = MessageSchemas[type].safeParse(parsedValue)
     if (!data) return trace.caughtError(`[HIP2] Unexpected ${type} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}${error ? `: ${JSON.stringify(error.issues).slice(0, 300)}` : ''}`)
     
-    trace.step(`[HIP2] Received ${type}${nonce ? ` ${nonce}` : ''} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
+    trace.step(`[HIP2] Received ${type}${typeof nonce === 'number' ? ` ${nonce}` : ''} from ${this.peer.username} ${this.peer.address} ${this.peer.hostname}`)
 
     return { data, nonce, type }
   }
