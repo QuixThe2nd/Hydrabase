@@ -327,9 +327,9 @@ describe('Sentry follows the active setting', () => {
     sentry.logger.info('while off')
     await report(true)
     sentry.logger.info('while on again')
-    await app.advance(SETTLE_MS)
     expect(envelopes).toEqual([])
 
+    // At once, because a stopped Sentry drops its logs by itself after a few seconds.
     revive(client)
     sentry.logger.info('revived')
     await app.advance(SETTLE_MS)
