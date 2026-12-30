@@ -35,5 +35,5 @@ export const authenticatedPeers: AuthenticatedPeersStore = {
   },
 }
 
-/** The hostname by which this node identifies the peer at this address. */
-export const normalizeHostname = (hostname: `${string}:${number}`): `${string}:${number}` => authenticatedPeers.get(hostname)?.hostname ?? hostname
+/** The hostname by which this node identifies the peer at this address. The database is not asked: it saves each identity under its own hostname, so it could only return the same one. */
+export const normalizeHostname = (hostname: `${string}:${number}`): `${string}:${number}` => runtime.get(hostname)?.hostname ?? hostname

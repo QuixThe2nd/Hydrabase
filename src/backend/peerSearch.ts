@@ -45,20 +45,26 @@ const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'
   }))
 }
 
-/** Asks one peer after another and scores their answers. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
+/** Asks all peers at the same time and scores their answers. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
 export const searchPeers = async <T extends Request['type']>(peers: PeerMap, formulas: Config['formulas'], request: Request & { type: T }, confirmedHashes: Set<bigint>, installedPlugins: Set<string>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
   const { addresses } = peers
-  const results = new Map<bigint, SearchResult[T] & { confidences: number[] }>()
   trace.step(`[PEERS] Searching ${addresses.length} peer${addresses.length === 1 ? '' : 's'} for ${request.type}: ${request.query}`)
-  for (const address of addresses) {
+  const searches = addresses.flatMap(address => {
     const peer = peers.get(address)
     if (!peer) {
       warn('DEVWARN:', `[PEERS] Peer not found ${address}`)
-      continue
+      return []
     }
+    return [{ answer: searchPeer(formulas, request, peer, installedPlugins, confirmedHashes, trace), peer }]
+  })
+  await Promise.allSettled(searches.map(({ answer }) => answer))
+
+  // Merge in the order in which the peers connected, so the results do not depend on which one answers first.
+  const results = new Map<bigint, SearchResult[T] & { confidences: number[] }>()
+  for (const { answer, peer } of searches) {
     try {
       // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
-      for (const { confidence, hash, result } of await searchPeer(formulas, request, peer, installedPlugins, confirmedHashes, trace)) {
+      for (const { confidence, hash, result } of await answer) {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { address: _address, confidence: _confidence, ...content } = result
         const previous = results.get(hash)

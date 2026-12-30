@@ -1,10 +1,12 @@
+/* eslint-disable max-lines, max-lines-per-function */
 import { afterEach, describe, expect, it, jest } from 'bun:test'
 
 import type { Album, Artist, MetadataPlugin, Track } from '../types/hydrabase-schemas'
 
-import { closeTestNodes, createRemotePeer, createTestNode, recordLogs } from './testing/peerManager'
+import { closeTestNodes, createRemotePeer, createTestNode, recordLogs, type RemotePeer } from './testing/peerManager'
 
 const QUERY = 'song'
+const REJECT_UNSAVABLE = "CREATE TRIGGER reject_row BEFORE INSERT ON tracks WHEN NEW.id = 'unsavable' BEGIN SELECT RAISE(ABORT, 'rejected row'); END"
 
 const track = (id: string, confidence = 1): Track => ({
   address: '0x0', album: 'Album', artists: ['Artist'], confidence, duration_ms: 1_000, external_urls: {}, id, image_url: 'https://image.test/1', name: `Song ${id}`, plugin_id: 'iTunes', popularity: 5, preview_url: '', soul_id: `soul_${id}`,
@@ -48,7 +50,7 @@ const positions = [
 describe.each(failures)('searching while a peer $failure', ({ answer, reason }) => {
   const connectPeers = async (peers: string[], answerOfFailingPeer: () => unknown[]) => {
     const testNode = createTestNode({ formulas, plugins: [localPlugin] })
-    testNode.sqlite.run("CREATE TRIGGER reject_row BEFORE INSERT ON tracks WHEN NEW.id = 'unsavable' BEGIN SELECT RAISE(ABORT, 'rejected row'); END")
+    testNode.sqlite.run(REJECT_UNSAVABLE)
     for (const name of peers) await testNode.connect(createRemotePeer(name, name === 'failing' ? answerOfFailingPeer : () => [track('shared'), track(name)]))
     return testNode
   }
@@ -77,31 +79,51 @@ describe.each(failures)('searching while a peer $failure', ({ answer, reason }) 
   })
 })
 
+const settle = async () => { for (let i = 0; i < 100; i++) await Promise.resolve() }
+
 /** Starts a search that is waiting for the first of two peers. */
 const startSearch = async () => {
   const asked = Promise.withResolvers<undefined>()
   const first = createRemotePeer('first', () => { asked.resolve(undefined); return undefined })
-  const second = createRemotePeer('second', () => [track('second')])
   const { connect, node } = createTestNode({ plugins: [localPlugin] })
   await connect(first)
-  await connect(second)
-  second.take()
+  await connect(createRemotePeer('second', () => [track('second')]))
   const search = node.search('tracks', QUERY)
   await asked.promise
-  return { first, search, second }
+  return { first, search }
 }
 
 const getIds = (results: { id: string }[]) => results.map(({ id }) => id)
+const getRequests = ({ received }: RemotePeer) => received.flatMap(({ payload }) => payload.request ?? [])
+
+/** Answers the request a peer has received, and waits until the node has handled that answer. */
+const answerWith = async (peer: RemotePeer | undefined, response: unknown[]) => {
+  const asked = peer?.received.find(({ payload }) => payload.request)
+  if (!asked) throw new Error('This peer has not been asked')
+  peer?.send({ nonce: asked.nonce, response })
+  await settle()
+}
+
+/** Starts a search among peers that only answer when told to. */
+const searchWaitingPeers = async (names: string[], options: Parameters<typeof createTestNode>[0] = {}) => {
+  const testNode = createTestNode({ plugins: [localPlugin], ...options })
+  testNode.sqlite.run(REJECT_UNSAVABLE)
+  const peers = new Map(names.map(name => [name, createRemotePeer(name, () => undefined)]))
+  for (const peer of peers.values()) await testNode.connect(peer)
+  const progress: { results?: Track[] } = {}
+  const search = testNode.node.search('tracks', QUERY).then(results => { progress.results = results; return results })
+  await settle()
+  return { ...testNode, peers, progress, search }
+}
 
 describe('searching several peers', () => {
-  it('asks them one at a time in the order in which they connected', async () => {
-    const { first, search, second } = await startSearch()
-    for (let i = 0; i < 100; i++) await Promise.resolve()
-    expect(second.received).toEqual([])
+  it('asks all of them before any has answered', async () => {
+    const { peers, search } = await searchWaitingPeers(['first', 'second', 'third'])
 
-    first.send({ nonce: first.received.at(-1)?.nonce, response: [track('first')] })
+    expect([...peers.values()].map(getRequests)).toEqual([...peers.values()].map(() => [{ query: QUERY, type: 'tracks' }]))
 
-    expect(getIds(await search)).toEqual(['first', 'second', 'local'])
+    for (const [name, peer] of peers) await answerWith(peer, [track(name)])
+    expect(getIds(await search)).toEqual(['first', 'second', 'third', 'local'])
   })
 
   it('goes on without a peer that disconnects before answering', async () => {
@@ -114,13 +136,19 @@ describe('searching several peers', () => {
 
   it('goes on without a peer that has not answered after 15 seconds', async () => {
     jest.useFakeTimers()
-    const { search, second } = await startSearch()
+    const { search } = await startSearch()
+    let isDone = false
+    const finished = search.then(results => { isDone = true; return results })
 
     jest.advanceTimersByTime(14_999)
-    for (let i = 0; i < 100; i++) await Promise.resolve()
-    expect(second.received).toEqual([])
+    await settle()
+    expect(isDone).toBe(false)
     jest.advanceTimersByTime(1)
-    expect(getIds(await search)).toEqual(['second', 'local'])
+    expect(getIds(await finished)).toEqual(['second', 'local'])
+  })
+
+  it('returns only its own results without any peers', async () => {
+    expect(getIds(await createTestNode({ plugins: [localPlugin] }).node.search('tracks', QUERY))).toEqual(['local'])
   })
 
   it('averages the confidence of a result over every time it was returned', async () => {
@@ -132,6 +160,115 @@ describe('searching several peers', () => {
 
     expect(shared?.id).toBe('shared')
     expect(shared?.confidence).toBeCloseTo(0.6)
+  })
+})
+
+describe('peers answering at different times', () => {
+  const orders = [['first', 'second', 'third'], ['third', 'second', 'first'], ['second', 'third', 'first']].map(order => ({ order }))
+
+  it.each(orders)('returns the same results when the answers arrive in the order $order', async ({ order }) => {
+    const tied = track('tied', 0.5)
+    const averaged = track('averaged')
+    const answers: Record<string, Track[]> = {
+      first: [track('first'), { ...tied, popularity: 1 }, { ...averaged, confidence: 0.1, popularity: 1 }],
+      second: [{ ...averaged, confidence: 0.2, popularity: 2 }, track('second'), { ...tied, popularity: 2 }],
+      third: [{ ...tied, popularity: 3 }, { ...averaged, confidence: 0.3, popularity: 3 }, track('third')],
+    }
+    const { peers, search } = await searchWaitingPeers(['first', 'second', 'third'])
+
+    for (const name of order) await answerWith(peers.get(name), answers[name] ?? [])
+
+    expect((await search).map(({ confidence, id, popularity }) => ({ confidence, id, popularity }))).toEqual([
+      { confidence: 1, id: 'first', popularity: 5 },
+      { confidence: 0.5, id: 'tied', popularity: 1 },
+      // The last digits of an average depend on the order in which it is added up.
+      { confidence: (0.1 + 0.2 + 0.3) / 3, id: 'averaged', popularity: 3 },
+      { confidence: 1, id: 'second', popularity: 5 },
+      { confidence: 1, id: 'third', popularity: 5 },
+      { confidence: 1, id: 'local', popularity: 5 },
+    ])
+  })
+
+  it.each([{ order: ['half', 'most'] }, { order: ['most', 'half'] }])('gives each peer the same long-term score when they answer in the order $order', async ({ order }) => {
+    const known = ['a', 'b', 'c'].map(id => track(id))
+    const forged = (id: string) => ({ ...track(id), name: 'Forged' })
+    const answers: Record<string, Track[]> = {
+      half: [track('a'), forged('b'), track('half')],
+      most: [track('a'), track('b'), forged('c'), track('most')],
+    }
+    const { peers, search } = await searchWaitingPeers(['half', 'most'], {
+      formulas: { finalConfidence: 'z', pluginConfidence: 'x / (x + y)' },
+      plugins: [{ ...localPlugin, searchTracks: () => Promise.resolve(known) }],
+    })
+
+    for (const name of order) await answerWith(peers.get(name), answers[name] ?? [])
+
+    const scores = new Map((await search).map(({ confidence, id }) => [id, confidence]))
+    expect({ half: scores.get('half'), most: scores.get('most') }).toEqual({ half: 1 / 2, most: 2 / 3 })
+  })
+
+  it('waits 15 seconds in total for several silent peers', async () => {
+    jest.useFakeTimers()
+    const { peers, progress } = await searchWaitingPeers(['silent1', 'answering', 'silent2', 'silent3'])
+    await answerWith(peers.get('answering'), [track('answered')])
+
+    jest.advanceTimersByTime(14_999)
+    await settle()
+    expect(progress.results).toBeUndefined()
+    jest.advanceTimersByTime(1)
+    await settle()
+
+    expect(getIds(progress.results ?? [])).toEqual(['answered', 'local'])
+  })
+
+  it('leaves out only the peers that fail and names them in the order in which they connected', async () => {
+    const { peers, search } = await searchWaitingPeers(['unsavable', 'healthy', 'leaving', 'invalid'])
+    const logs = recordLogs()
+
+    await answerWith(peers.get('invalid'), [album])
+    peers.get('leaving')?.socket.close()
+    await answerWith(peers.get('healthy'), [track('shared'), track('healthy')])
+    await answerWith(peers.get('unsavable'), [...halfAnswer, track('unsavable')])
+
+    expect((await search).map(({ confidence, id }) => ({ confidence, id }))).toEqual(['shared', 'healthy', 'local'].map(id => ({ confidence: 1, id })))
+    expect(logs.filter(({ lv }) => lv === 'WARN').map(({ m }) => m)).toEqual([
+      expect.stringMatching(/Skipping unsavable .*unsavable\.test:4100 in search: rejected row/u),
+      expect.stringMatching(/Skipping invalid .*invalid\.test:4100 in search: NOT NULL constraint failed: tracks\.album/u),
+    ])
+  })
+})
+
+describe('peers that connect or leave during a search', () => {
+  it('does not ask a peer that connects after the search has started', async () => {
+    const { connect, peers, search } = await searchWaitingPeers(['first'])
+    const late = createRemotePeer('late', () => [track('late')])
+
+    await connect(late)
+    await answerWith(peers.get('first'), [track('first')])
+
+    expect(getIds(await search)).toEqual(['first', 'local'])
+    expect(getRequests(late)).toEqual([])
+  })
+
+  it('keeps the answer of a peer that leaves while another is still busy', async () => {
+    const { peers, search } = await searchWaitingPeers(['first', 'second'])
+
+    await answerWith(peers.get('first'), [track('first')])
+    peers.get('first')?.socket.close()
+    await answerWith(peers.get('second'), [track('second')])
+
+    expect(getIds(await search)).toEqual(['first', 'second', 'local'])
+  })
+
+  // A request to a connection that is already closed would only end by timing out.
+  it('does not ask a peer that leaves while the others are being asked', async () => {
+    const leaving = createRemotePeer('leaving', () => undefined)
+    const { connect, node } = createTestNode({ plugins: [localPlugin] })
+    await connect(createRemotePeer('first', () => { leaving.socket.close(); return [track('first')] }))
+    await connect(leaving)
+
+    expect(getIds(await node.search('tracks', QUERY))).toEqual(['first', 'local'])
+    expect(getRequests(leaving)).toEqual([])
   })
 })
 

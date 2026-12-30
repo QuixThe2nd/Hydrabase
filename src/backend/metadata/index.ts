@@ -134,14 +134,21 @@ export default class MetadataManager {
 
   /** Picks one source per plugin: the copy the node saved itself or, without one, the ID peers agree on most. */
   private findSources<T extends Album | Artist>(saved: T[], getPeerConfidence: (address: `0x${string}`) => number): Source<T>[] {
+    const scores = new Map<`0x${string}`, number>()
+    // Every read checks all saved answers of the peer, and a peer may have saved many copies
+    const getScore = (address: `0x${string}`) => {
+      const score = scores.get(address) ?? getPeerConfidence(address)
+      scores.set(address, score)
+      return score
+    }
     return this.plugins.flatMap(plugin => {
       const copies = saved.filter(({ plugin_id }) => plugin_id === plugin.id)
       const own = copies.find(({ address }) => address === '0x0')
       if (own?.id) return [{ item: own, plugin }]
 
-      const best = matchId(copies, getPeerConfidence)
+      const best = matchId(copies, getScore)
       // Peers may disagree about the details behind this ID, so use the most trusted peer's copy
-      const [item] = copies.filter(({ id }) => id === best?.id).sort((a, b) => getPeerConfidence(b.address) - getPeerConfidence(a.address))
+      const [item] = copies.filter(({ id }) => id === best?.id).sort((a, b) => getScore(b.address) - getScore(a.address))
       return best && item ? [{ confidence: best.confidence, item, plugin }] : []
     })
   }
