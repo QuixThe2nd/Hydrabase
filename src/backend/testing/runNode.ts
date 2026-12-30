@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { z } from 'zod'
 
 import type { Config } from '../../types/hydrabase'
 import type { RouterOptions } from './scriptedRouter'
@@ -22,6 +23,10 @@ const WAIT_TIMEOUT_MS = 30_000
 /** Docker kills a container this long after asking it to stop. */
 const STOP_GRACE_MS = 10_000
 const EVENT_PREFIX = 'EVENT '
+const API_KEY = 'test'
+
+const ConnectionSchema = z.object({ hostname: z.string(), type: z.string() })
+const PeerStatsSchema = z.object({ stats_peers: z.array(z.object({ connection: ConnectionSchema.optional() })) })
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -67,11 +72,32 @@ const parseEvents = (stdout: string): string[] => {
   return events
 }
 
-/** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. */
+/** Asks a node's dashboard API who it is connected to. */
+const getConnections = async (port: number) => {
+  const { promise, reject, resolve } = Promise.withResolvers<z.infer<typeof ConnectionSchema>[]>()
+  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
+  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
+  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+  socket.addEventListener('message', ({ data }) => {
+    const peers = PeerStatsSchema.safeParse(JSON.parse(String(data))).data?.stats_peers
+    if (peers) resolve(peers.flatMap(({ connection }) => connection ? [connection] : []))
+  })
+  socket.addEventListener('close', () => reject(new Error('The node closed the dashboard connection')))
+  try {
+    return await promise
+  } finally {
+    socket.close()
+  }
+}
+
+/** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
 // eslint-disable-next-line max-lines-per-function
-export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router }: RouterOptions & {
+export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', ...router }: RouterOptions & {
   bootstrapPeers?: string[]
   cachedPeers?: Hostname[]
+  hostname?: string
+  ip?: string
+  preferTransport?: 'TCP' | 'UTP'
 }) => {
   const cwd = createWorkDir(cachedPeers)
   const port = await getFreePort()
@@ -79,14 +105,15 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
     cwd,
     env: {
       HOME: cwd,
+      HYDRABASE_APIKEY: API_KEY,
       HYDRABASE_BOOTSTRAPPEERS: bootstrapPeers.join(','),
       HYDRABASE_DEV_WATCH: 'false',
       HYDRABASE_DHT_BOOTSTRAPNODES: '127.0.0.1:1',
-      HYDRABASE_NODE_HOSTNAME: '127.0.0.1',
-      HYDRABASE_NODE_IP: '127.0.0.1',
+      HYDRABASE_NODE_HOSTNAME: hostname,
+      HYDRABASE_NODE_IP: ip,
       HYDRABASE_NODE_LISTENADDRESS: '127.0.0.1',
       HYDRABASE_NODE_PORT: String(port),
-      HYDRABASE_NODE_PREFERTRANSPORT: 'TCP',
+      HYDRABASE_NODE_PREFERTRANSPORT: preferTransport,
       PATH: process.env['PATH'],
       TEST_ROUTER: JSON.stringify(router),
     },
@@ -121,6 +148,15 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
 
   return {
     answersHttp: () => waitUntil('HTTP', () => fetch(`http://127.0.0.1:${port}/`).then(res => res.ok, () => false)),
+    /** Waits until the node has added the peer with this hostname. Returns `UTP`, `SERVER` if the peer logged in to the node, or `CLIENT` if the node logged in to the peer. */
+    connectsTo: async (hostname: Hostname) => {
+      let type: string | undefined
+      await waitUntil(`a connection to ${hostname}`, async () => {
+        type = (await getConnections(port)).find(connection => connection.hostname === hostname)?.type
+        return type !== undefined
+      })
+      return type
+    },
     events,
     exits: async () => {
       await child.exited
@@ -131,6 +167,7 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
     hostname: `127.0.0.1:${port}` as Hostname,
     kill: (signal: NodeJS.Signals) => child.kill(signal),
     output,
+    port,
     prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
     reports: (event: string) => waitUntil(`event "${event}"`, () => events().includes(event)),
     stderr: () => stderr,
@@ -153,10 +190,14 @@ export const startPeer = ({ isHeld = false } = {}) => {
   const dialed = Promise.withResolvers<undefined>()
   const disconnected = Promise.withResolvers<undefined>()
   const held = Promise.withResolvers<undefined>()
+  const login = Promise.withResolvers<Headers>()
   if (!isHeld) held.resolve(undefined)
   const server = Bun.serve({
     fetch: async (req, self) => {
-      if (new URL(req.url).pathname !== '/auth') return self.upgrade(req) ? undefined : new Response(null, { status: 400 })
+      if (new URL(req.url).pathname !== '/auth') {
+        login.resolve(new Headers(req.headers))
+        return self.upgrade(req) ? undefined : new Response(null, { status: 400 })
+      }
       dialed.resolve(undefined)
       await held.promise
       const trace = Trace.start('Test peer auth', true, true)
@@ -175,7 +216,7 @@ export const startPeer = ({ isHeld = false } = {}) => {
     held.resolve(undefined)
     await server.stop(true)
   })
-  return { account, address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, node: createPeerConfig('127.0.0.1', Number(server.port)) }
+  return { account, address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, login: login.promise, node: createPeerConfig('127.0.0.1', Number(server.port)) }
 }
 
 /** An address on which nothing listens. */

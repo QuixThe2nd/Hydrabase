@@ -3,25 +3,14 @@ import { afterEach, describe, expect, it } from 'bun:test'
 
 import { Trace } from '../utils/trace'
 import { authenticatedPeers } from './networking/authenticatedPeers'
-import { authenticatePeer } from './networking/http'
-import WebSocketClient from './networking/ws/client'
 import { proveServer } from './protocol/HIP1_Identity'
 import { createAuthor } from './testing/messages'
-import { closeRawConnections, greetByUtp, logInByWebSocket } from './testing/rawConnections'
+import { closeRawConnections, dial, greetByUtp, logInByWebSocket } from './testing/rawConnections'
 import { createPeerConfig, runNode, startPeer, stopAll } from './testing/runNode'
 
 type Hostname = `${string}:${number}`
 
 const cleanups: (() => Promise<void>)[] = []
-
-/** Logs a peer in to whichever node it finds at this address, as if it had dialled it. */
-const dial = async ({ account, node }: ReturnType<typeof startPeer>, hostname: Hostname) => {
-  const trace = Trace.start('Test dial', true, true)
-  const identity = await authenticatePeer(hostname, 'TCP', trace)
-  if (Array.isArray(identity)) throw new Error(identity[1])
-  const client = await WebSocketClient.init({ ...identity, bio: identity.bio }, account, node, [], trace)
-  cleanups.push(() => Promise.resolve(client.close()))
-}
 
 /** An attacker's node, with an account of its own. It logs in to `target` with the login of whoever connects to it. */
 const startRelay = (host: string, target: Hostname) => {
