@@ -24,7 +24,12 @@ export class Signature implements SignatureObj {
     this.recid = recid
     this.message = message
   }
-  static readonly fromString = (serialisedSignature: string): Signature => new Signature(SignatureSchema.parse(SuperJSON.parse(serialisedSignature)))
+  /** The error leaves out its cause, because a parser quotes the signature and errors are sent to Sentry. */
+  static readonly fromString = (serialisedSignature: string): Signature => {
+    try {
+      return new Signature(SignatureSchema.parse(SuperJSON.parse(serialisedSignature)))
+    } catch { throw new Error('Malformed signature') }
+  }
 
   /** Only `subject` is logged, because the text can be somebody's private message. */
   static sign(message: string, privKey: Uint8Array, trace: Trace, subject = 'message') {
