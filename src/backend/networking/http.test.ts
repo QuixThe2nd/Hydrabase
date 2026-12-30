@@ -3,6 +3,7 @@ import type { UTPConnection } from 'utp-socket'
 
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test'
 import { EventEmitter } from 'node:events'
+import utp from 'utp-socket'
 
 import type { Config } from '../../types/hydrabase'
 
@@ -168,8 +169,8 @@ describe('following advertised hostnames', () => {
     let isDestroyed = false
     const connection = Object.assign(new EventEmitter(), { destroy: () => { isDestroyed = true }, remoteAddress: '203.0.113.1' }) as unknown as UTPConnection
 
-    const client = UTPClient.authenticateConnectedPeer(connection)
-    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: first.getPublicName() })}\n`))
+    const client = UTPClient.authenticateConnectedPeer(connection, utp(), '0x1', () => undefined)
+    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: first.getPublicName(), proof: 'not checked before the host is' })}\n`))
 
     expect(await client).toBe(false)
     expect(isDestroyed).toBe(true)

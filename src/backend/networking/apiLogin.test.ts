@@ -3,6 +3,7 @@ import type { UTPConnection } from 'utp-socket'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import net from 'node:net'
+import utp from 'utp-socket'
 
 import type { Config } from '../../types/hydrabase'
 import type PeerManager from '../PeerManager'
@@ -174,8 +175,8 @@ describe.each([
     let isDestroyed = false
     const connection = Object.assign(new EventEmitter(), { destroy: () => { isDestroyed = true }, remoteAddress: '127.0.0.1' }) as unknown as UTPConnection
 
-    const client = UTPClient.authenticateConnectedPeer(connection)
-    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: startHost() })}\n`))
+    const client = UTPClient.authenticateConnectedPeer(connection, utp(), '0x1', () => undefined)
+    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: startHost(), proof: 'not checked before the host is' })}\n`))
 
     expect(await client).toBe(false)
     expect(isDestroyed).toBe(true)

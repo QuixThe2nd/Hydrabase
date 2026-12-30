@@ -135,7 +135,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
     utpSocket.on('connection', async conn => {
       let inboundTrace: null | Trace = null
       try {
-        const client = await UTPClient.authenticateConnectedPeer(conn)
+        const client = await UTPClient.authenticateConnectedPeer(conn, utpSocket, account.address, hostname => peerManager.connectBack(hostname))
         if (!client) return
         inboundTrace = Trace.start(`[UTP] Accepted inbound connection from ${client.identity.username} (${client.identity.address})`)
         inboundTrace.step('[UTP] Registering inbound peer')

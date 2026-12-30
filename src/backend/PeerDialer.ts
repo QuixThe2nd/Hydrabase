@@ -11,6 +11,7 @@ import { normalizeHostname } from './networking/authenticatedPeers'
 import { authenticatePeer } from './networking/http'
 import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
+import { signLoginProof } from './protocol/HIP1_Identity/loginProof'
 
 /** Opens connections to peers: checks that a peer should be dialled, authenticates it, and tries both transports. */
 export class PeerDialer {
@@ -95,7 +96,9 @@ export class PeerDialer {
     const socketIdentity: SharedIdentity = { ...identity, bio: identity.bio }
     if (transport === 'TCP') return await WebSocketClient.init(socketIdentity, this.account, this.nodeConfig, this.metadataManager.installedPlugins.map(plugin => plugin.id), trace)
     if (!this.utpSocket) return 'UTP unavailable in current runtime'
-    return await UTPClient.connectToAuthenticatedPeer(socketIdentity, this.utpSocket, `${this.nodeConfig.hostname}:${this.nodeConfig.port}`, trace)
+    const ownHostname = `${this.nodeConfig.hostname}:${this.nodeConfig.port}` as const
+    const greeting = { hello: ownHostname, proof: signLoginProof(this.account, ownHostname, identity.address, trace) }
+    return await UTPClient.connectToAuthenticatedPeer(socketIdentity, this.utpSocket, greeting, trace)
   }
 
   private async tryTransport(hostname: `${string}:${number}`, normalizedHostname: `${string}:${number}`, transport: 'TCP' | 'UTP', identity: Identity, trace: Trace, phase: 'Fallback' | 'Primary'): Promise<Socket | string> {
