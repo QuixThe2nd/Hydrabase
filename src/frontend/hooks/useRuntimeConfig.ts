@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { RuntimeConfigSnapshot, RuntimeConfigUpdate } from '../../types/hydrabase'
 
@@ -41,15 +41,14 @@ const useRequests = (send: Send) => {
   return { request, settle }
 }
 
+/** Nothing validates what the node sends, so anything but an active `true` counts as off. */
+const followTelemetry = (snapshot: null | RuntimeConfigSnapshot) => { setTelemetry(snapshot?.active?.telemetry === true) }
+
 export const useRuntimeConfig = (send: Send) => {
   const [config, setConfig] = useState<null | RuntimeConfigSnapshot>(null)
   const [error, setError] = useState<null | string>(null)
   const [isLoading, setIsLoading] = useState(true)
   const { request, settle } = useRequests(send)
-  // Nothing validates what the node sends, so anything but an active `true` counts as off.
-  const isTelemetryOn = config?.active?.telemetry === true
-
-  useEffect(() => { setTelemetry(isTelemetryOn) }, [isTelemetryOn])
 
   const startLoading = () => {
     setIsLoading(true)
@@ -65,6 +64,7 @@ export const useRuntimeConfig = (send: Send) => {
       setConfig(snapshot)
       setIsLoading(false)
       setError(null)
+      followTelemetry(snapshot)
     },
     refresh: () => {
       if (!send({ get_config: true }, startLoading)) {
@@ -78,6 +78,7 @@ export const useRuntimeConfig = (send: Send) => {
       const snapshot = await request('runtime_config_updated', { update_config: update }, 'Settings request timed out')
       if (!snapshot) throw new Error('Missing settings payload')
       setConfig(snapshot)
+      followTelemetry(snapshot)
     },
     settle,
     startLoading,

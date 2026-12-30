@@ -24,6 +24,8 @@ export const setTelemetry = (isOn: boolean): void => {
     client = Sentry.getClient<Sentry.BrowserClient>()
     return
   }
+  // The replay session outlives a reload, after which Sentry may never start and remove it itself.
+  try { sessionStorage.removeItem('sentryReplaySession') } catch { /* The browser blocks the storage. */ }
   if (!client) return
   const replay = Sentry.getReplay()
   // Disables and removes the client first, so that what Sentry holds is dropped instead of sent.
