@@ -2,26 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 
 import { authenticatedPeers } from './networking/authenticatedPeers'
 import { closeRawConnections, dial, greetByUtp } from './testing/rawConnections'
-import { runNode, startPeer, stopAll } from './testing/runNode'
-
-type Hostname = `${string}:${number}`
-
-const cleanups: (() => Promise<void>)[] = []
-
-/** A host that has nothing to do with Hydrabase. Counts how often it is asked who it is. */
-const startBystander = () => {
-  let requests = 0
-  const server = Bun.serve({
-    fetch: () => {
-      requests++
-      return new Response(null, { status: 404 })
-    },
-    hostname: '127.0.0.1',
-    port: 0,
-  })
-  cleanups.push(() => server.stop(true))
-  return { countRequests: () => requests, port: Number(server.port) }
-}
+import { runNode, settle, startBystander, startPeer, stopAll } from './testing/runNode'
 
 const startNode = async () => {
   const node = await runNode({})
@@ -29,15 +10,8 @@ const startNode = async () => {
   return node
 }
 
-/** By the time that a peer has logged in, the node has also sent the requests it decided on before. */
-const settle = async (node: Hostname) => {
-  const peer = startPeer()
-  await dial(peer, node)
-}
-
 afterEach(async () => {
   closeRawConnections()
-  for (const cleanup of cleanups.splice(0)) await cleanup()
   await stopAll()
   authenticatedPeers.clear()
 })
@@ -48,20 +22,31 @@ describe('UTP connections without a proof', () => {
     const bystander = startBystander()
 
     for (let i = 0; i < 20; i++) expect(await greetByUtp(node.hostname, { hello: `127.0.0.1:${bystander.port}` })).toBe('refused')
-    await settle(node.hostname)
+    await settle(node)
 
     expect(bystander.countRequests()).toBe(1)
   })
 
   it('make the node ask at most 64 hosts a minute if each names another one', async () => {
     const node = await startNode()
+    const hosts = Array.from({ length: 100 }, (_, i) => `127.0.1.${i + 1}`)
+    const bystanders = hosts.map(startBystander)
+
+    // From many addresses, because the node asks fewer hosts for a single one.
+    for (const [i, { port }] of bystanders.entries()) expect(await greetByUtp(node.hostname, { hello: `${hosts[i]}:${port}` }, `127.0.2.${i + 1}`)).toBe('refused')
+    await settle(node)
+
+    expect(bystanders.map(({ countRequests }) => countRequests()).filter(Boolean)).toEqual(Array.from({ length: 64 }, () => 1))
+  })
+
+  it('make the node ask a host only once if they name it in 100 spellings', async () => {
+    const node = await startNode()
     const bystander = startBystander()
 
-    // All of these are 127.0.0.1 to whoever connects to them, but different hosts to the node.
     for (let i = 0; i < 100; i++) expect(await greetByUtp(node.hostname, { hello: `0x${'0'.repeat(i)}7f000001:${bystander.port}` })).toBe('refused')
-    await settle(node.hostname)
+    await settle(node)
 
-    expect(bystander.countRequests()).toBe(64)
+    expect(bystander.countRequests()).toBe(1)
   })
 
   it('leave the connection of the peer that they name alone', async () => {
@@ -73,7 +58,7 @@ describe('UTP connections without a proof', () => {
     expect(await node.connectsTo(peer.hostname)).toBe('SERVER')
 
     for (let i = 0; i < 5; i++) expect(await greetByUtp(node.hostname, { hello: peer.hostname })).toBe('refused')
-    await settle(node.hostname)
+    await settle(node)
 
     expect(await node.connectsTo(peer.hostname)).toBe('SERVER')
     expect(isClosed).toBe(false)

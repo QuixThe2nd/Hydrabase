@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import net from 'node:net'
 import utp from 'utp-socket'
 import { z } from 'zod'
@@ -7,6 +8,7 @@ import type { Account } from '../crypto/Account'
 
 import { Trace } from '../../utils/trace'
 import { authenticatePeer } from '../networking/http'
+import { resetConnection } from '../networking/utp/reset'
 import WebSocketClient from '../networking/ws/client'
 import { MessagePacketSchema } from '../protocol/HIP2_Messaging'
 
@@ -26,12 +28,16 @@ const getRecipient = (frame: string) => MessageFrameSchema.safeParse(JSON.parse(
 
 /**
  * Opens a UTP connection to a node and sends it `greeting`. A node greets every peer it adds with a message to that peer,
- * so this returns the address it takes the connection for, or `refused` if it hangs up first.
+ * so this returns the address it takes the connection for, or `refused` if it hangs up first. Every address in 127.0.0.0/8
+ * is this machine, so `source` can stand for another one.
  */
-export const greetByUtp = (node: Hostname, greeting: Record<string, unknown>): Promise<string> => {
+export const greetByUtp = async (node: Hostname, greeting: Record<string, unknown>, source = '127.0.0.1'): Promise<string> => {
   const { promise, reject, resolve } = Promise.withResolvers<string>()
   const [host, port] = node.split(':') as [string, string]
   const socket = utp()
+  const bound = once(socket, 'listening')
+  socket.bind(0, source)
+  await bound
   const connection = socket.connect(Number(port), host)
   let text = ''
   connection.on('connect', () => connection.write(`${JSON.stringify(greeting)}\n`))
@@ -45,10 +51,11 @@ export const greetByUtp = (node: Hostname, greeting: Record<string, unknown>): P
   for (const event of ['close', 'end'] as const) connection.on(event, () => resolve('refused'))
   connection.on('error', reject)
   cleanups.push(() => {
-    connection.destroy()
+    // A node does not notice that a UTP peer only stopped sending, which is all that `destroy` tells it.
+    resetConnection(connection, socket)
     socket.unref()
   })
-  return promise
+  return await promise
 }
 
 /** Logs in to a node over WebSocket with these headers. Returns the address it takes the connection for, or `refused`. */
@@ -94,13 +101,13 @@ export const dial = async ({ account, node }: { account: Account; node: Config['
   return client
 }
 
-/** Passes every byte on to a node, like a port that Docker or a router maps. Returns the address it is mapped to. */
-export const mapPort = (node: Hostname): Promise<Hostname> => {
+/** Passes every byte on to a node, like a port that Docker or a router maps. The node sees `source` as the other side. Returns the address it is mapped to. */
+export const mapPort = (node: Hostname, source = '127.0.0.1'): Promise<Hostname> => {
   const { promise, reject, resolve } = Promise.withResolvers<Hostname>()
   const [host, port] = node.split(':') as [string, string]
   const sockets = new Set<net.Socket>()
   const server = net.createServer(incoming => {
-    const outgoing = net.connect(Number(port), host)
+    const outgoing = net.connect({ host, localAddress: source, port: Number(port) })
     incoming.pipe(outgoing).pipe(incoming)
     for (const [socket, other] of [[incoming, outgoing], [outgoing, incoming]] as const) {
       sockets.add(socket)

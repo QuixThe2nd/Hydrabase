@@ -90,6 +90,15 @@ const getConnections = async (port: number) => {
   }
 }
 
+/** Asks a node's dashboard API to connect to this peer. */
+const requestConnection = (port: number, hostname: Hostname) => {
+  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
+  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
+  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ connect_peer: { hostname }, nonce: 1 })))
+  cleanups.push(() => socket.close())
+}
+
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
 // eslint-disable-next-line max-lines-per-function
 export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', ...router }: RouterOptions & {
@@ -166,6 +175,8 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], hostname 
     finishesStartup: () => waitUntil('startup to finish', () => /STARTUP \(/u.test(stdout)),
     hostname: `127.0.0.1:${port}` as Hostname,
     kill: (signal: NodeJS.Signals) => child.kill(signal),
+    /** Waits until the node has dropped the peer with this hostname. */
+    loses: (hostname: Hostname) => waitUntil(`the end of the connection to ${hostname}`, async () => (await getConnections(port)).every(connection => connection.hostname !== hostname)),
     output,
     port,
     prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
@@ -217,6 +228,28 @@ export const startPeer = ({ isHeld = false } = {}) => {
     await server.stop(true)
   })
   return { account, address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, login: login.promise, node: createPeerConfig('127.0.0.1', Number(server.port)) }
+}
+
+/** Waits until the node has sent the requests that it decided on before. By then it has connected to a peer that it dials now. */
+export const settle = async ({ port }: { port: number }) => {
+  const peer = startPeer()
+  requestConnection(port, peer.hostname)
+  await peer.connected
+}
+
+/** A host that has nothing to do with Hydrabase. Counts the requests that reach it. */
+export const startBystander = (address = '127.0.0.1') => {
+  let requests = 0
+  const server = Bun.serve({
+    fetch: () => {
+      requests++
+      return new Response(null, { status: 404 })
+    },
+    hostname: address,
+    port: 0,
+  })
+  cleanups.push(() => server.stop(true))
+  return { countRequests: () => requests, port: Number(server.port) }
 }
 
 /** An address on which nothing listens. */
