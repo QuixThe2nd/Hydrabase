@@ -141,14 +141,14 @@ export const handleConnection = async (
   }
   const peer = await Promise.race([
     // The server knows its port even if the config leaves the choice to the system.
-    verifyClient({ ...node, port: server.port ?? node.port }, `${ip.address}:${ip.port}`, auth, apiKey, trace, preferTransport, account, identity, ip),
+    verifyClient({ ...node, port: server.port ?? node.port }, `${ip.address}:${ip.port}`, auth, apiKey, trace, preferTransport, account, identity, ip, peerManager.askFor(ip.address)),
     new Promise<[number, string]>(resolve => { setTimeout(() => { resolve([408, `Verification timed out after ${VERIFY_TIMEOUT_MS / 1000}s`]) }, VERIFY_TIMEOUT_MS) })
   ])
   if (Array.isArray(peer)) {
     trace.fail(peer[1])
     if (isApiKeyAuth) return { res: peer }
     // A peer up to 0.1.10 that reached this node by a hostname the node does not know cannot prove who it is, unless it is asked at its own hostname.
-    if (peer[0] === 403 && auth.proof === undefined && isSignedForAnyHostname(auth)) peerManager.connectBack(auth.hostname)
+    if (peer[0] === 403 && auth.proof === undefined && isSignedForAnyHostname(auth)) peerManager.connectBack(auth.hostname, ip.address)
     return { hostname: auth.hostname, res: peer }
   }
   const { address, bio, hostname, plugins: verifiedPlugins, userAgent, username } = peer

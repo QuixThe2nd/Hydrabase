@@ -3,8 +3,8 @@ import type { UTPConnection, UTPSocket } from 'utp-socket'
 import type { Identity, Socket } from '../../../types/hydrabase'
 
 import { Trace } from '../../../utils/trace'
-import { verifyLoginProof } from '../../protocol/HIP1_Identity/loginProof'
-import { authenticateServerHTTP } from '../http'
+import { recoverProofSigner } from '../../protocol/HIP1_Identity/loginProof'
+import { type Ask, authenticateServerHTTP } from '../http'
 import { resetConnection } from './reset'
 
 interface Greeting {
@@ -41,7 +41,8 @@ export class UTPClient implements Socket {
     conn: UTPConnection,
     utpSocket: UTPSocket,
     ownAddress: `0x${string}`,
-    connectBack: (hostname: `${string}:${number}`) => void
+    connectBack: (hostname: `${string}:${number}`) => void,
+    ask?: Ask
   ): Promise<false | UTPClient> => {
     const trace = Trace.start(`[UTP] Authenticating inbound connection from ${conn.remoteAddress}`)
     // Wait for the connecting peer's in-band greeting containing its service hostname.
@@ -61,14 +62,20 @@ export class UTPClient implements Socket {
       connectBack(serviceHostname)
       return false
     }
+    const proofSigner = recoverProofSigner(proof, serviceHostname, ownAddress)
+    if (proofSigner === undefined) {
+      trace.fail(`[UTP] Rejected inbound connection with a malformed proof for ${serviceHostname}`)
+      resetConnection(conn, utpSocket)
+      return false
+    }
     trace.step(`[UTP] Received greeting, authenticating service at ${serviceHostname}`)
-    const identity = await authenticateServerHTTP(serviceHostname, trace)
+    const identity = await authenticateServerHTTP(serviceHostname, trace, ask)
     if (Array.isArray(identity)) {
       trace.fail(`[UTP] Rejected unauthenticated inbound connection from ${serviceHostname}: ${identity[1]}`)
       conn.destroy()
       return false
     }
-    if (typeof proof !== 'string' || !verifyLoginProof(proof, { ...identity, hostname: serviceHostname }, ownAddress, trace)) {
+    if (proofSigner !== identity.address) {
       trace.fail(`[UTP] Rejected inbound connection with an invalid proof for ${serviceHostname}`)
       resetConnection(conn, utpSocket)
       return false

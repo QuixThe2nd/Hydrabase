@@ -45,6 +45,30 @@ export const describeInvalidHostname = (hostname: unknown): string => `Invalid h
 
 export const PeerHostnameSchema = z.custom<`${string}:${number}`>(isPeerHostname, { error: ({ input }) => describeInvalidHostname(input) })
 
+/** The same text for every spelling of a host, as a URL has it. An IPv4 address inside an IPv6 one is that IPv4 address. Names are not looked up. */
+const canonicalizeHost = (host: string): string => {
+  const parseUrlHost = (text: string) => URL.parse(`http://${text}`)?.hostname
+  // Final dots change nothing, but a URL keeps them in a name and does not take digits before two of them for an address.
+  const canonicalHost = parseUrlHost((parseUrlHost(host) ?? host).replace(/\.+$/u, '')) ?? host
+  const { high, low } = /^\[::ffff:(?<high>[\da-f]+):(?<low>[\da-f]+)\]$/u.exec(canonicalHost)?.groups ?? {}
+  return high && low ? new URL(`http://${parseInt(high, 16) * 0x10000 + parseInt(low, 16)}`).hostname : canonicalHost
+}
+
+/** The same text for every spelling of a hostname. It leads to the same host. */
+export const canonicalizeHostname = (hostname: `${string}:${number}`): `${string}:${number}` => {
+  const separatorIndex = hostname.lastIndexOf(':')
+  return `${canonicalizeHost(hostname.slice(0, separatorIndex))}:${Number(hostname.slice(separatorIndex + 1))}`
+}
+
+/** The network that belongs to whoever uses this IP address: a /64 for IPv6, because providers assign at least that much, or else only the address. */
+export const getNetwork = (address: string): string => {
+  const host = canonicalizeHost(isIPv6(address) ? `[${address}]` : address)
+  if (!host.startsWith('[')) return host
+  const [start = [], end = []] = host.slice(1, -1).split('::').map(half => half.split(':').filter(Boolean))
+  const zeros = Array.from({ length: 8 - start.length - end.length }, () => '0')
+  return [...start, ...zeros, ...end].slice(0, 4).join(':')
+}
+
 const ipServers = ['https://icanhazip.com', 'https://api.ipify.org']
 const IP_FETCH_TIMEOUT_MS = 3_000
 

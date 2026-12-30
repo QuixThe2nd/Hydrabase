@@ -1,12 +1,13 @@
 import type { Trace } from '../../../utils/trace'
 import type { Auth, Identity } from '../HIP1_Identity'
 
-import { authenticatePeer } from '../../networking/http'
+import { type Ask, authenticatePeer } from '../../networking/http'
 
 
-const authenticateHostname = async (claimedHostname: `${string}:${number}`, claimedAddress: `0x${string}`, preferTransport: 'TCP' | 'UTP', trace: Trace, identity: Identity, ip: { address: string }): Promise<[number, string] | Identity> => {
-  const result = await authenticatePeer(claimedHostname, preferTransport, trace)
-  if (!Array.isArray(result)) return result
+const authenticateHostname = async (claimedHostname: `${string}:${number}`, claimedAddress: `0x${string}`, preferTransport: 'TCP' | 'UTP', trace: Trace, identity: Identity, ip: { address: string }, ask?: Ask): Promise<[number, string] | Identity> => {
+  const result = await authenticatePeer(claimedHostname, preferTransport, trace, ask)
+  // Whoever used up its requests must not be taken for a peer that cannot be reached, or it could pass for any peer behind its IP.
+  if (!Array.isArray(result) || result[0] === 429) return result
   const actualIP = ip.address
   const [claimedIP] = claimedHostname.split(':')
   if (actualIP === claimedIP) {
@@ -16,11 +17,11 @@ const authenticateHostname = async (claimedHostname: `${string}:${number}`, clai
   return result
 }
 
-export const upgradeHostname = async (hostname: string, auth: Auth, trace: Trace, preferTransport: 'TCP' | 'UTP', _identity: Identity, ip: { address: string }) =>
+export const upgradeHostname = async (hostname: string, auth: Auth, trace: Trace, preferTransport: 'TCP' | 'UTP', _identity: Identity, ip: { address: string }, ask?: Ask) =>
   hostname === auth.hostname || await new Promise<[number, string] | true>(resolve => {
     trace.step(`[HIP4] Verifying claimed hostname ${auth.address} ${auth.hostname}`);
     (async () => {
-      const identity = await authenticateHostname(auth.hostname, auth.address, preferTransport, trace, _identity, ip)
+      const identity = await authenticateHostname(auth.hostname, auth.address, preferTransport, trace, _identity, ip, ask)
       if (Array.isArray(identity)) return resolve(identity)
       if (identity.address !== auth.address) {
         trace.fail(`[HIP4] Invalid Address - Expected ${auth.address} - Got ${identity.address}`)

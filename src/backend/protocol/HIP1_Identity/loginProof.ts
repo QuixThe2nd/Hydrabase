@@ -1,4 +1,3 @@
-import type { Identity } from '.'
 import type { Trace } from '../../../utils/trace'
 import type { Account } from '../../crypto/Account'
 
@@ -11,13 +10,12 @@ const getProofText = (hostname: string, recipient: string) => `Hydrabase login f
 export const signLoginProof = (account: Account, hostname: `${string}:${number}`, recipient: `0x${string}`, trace: Trace): string =>
   account.sign(getProofText(hostname, recipient), trace, `login proof for ${recipient}`).toString()
 
-/** Whether the peer made this proof for a login to `recipient`. Anybody can send one, so a malformed proof is only an invalid one. */
-export const verifyLoginProof = (proof: string, { address, hostname }: Pick<Identity, 'address' | 'hostname'>, recipient: `0x${string}`, trace: Trace): boolean => {
+/** The address of the account that made this proof for a login from `hostname` to `recipient`, or `undefined` if it is malformed. Anybody can send anything, and the reason is not logged, because a proof is a credential. */
+export const recoverProofSigner = (proof: unknown, hostname: `${string}:${number}`, recipient: `0x${string}`): string | undefined => {
+  if (typeof proof !== 'string') return undefined
   try {
-    if (Signature.fromString(proof).recoverSigner(getProofText(hostname, recipient)) === address) return true
-  } catch { /* Neither the signature nor the reason is logged, because it is a credential. */ }
-  trace.step(`[HIP1] Invalid login proof for ${address} at ${hostname}`)
-  return false
+    return Signature.fromString(proof).recoverSigner(getProofText(hostname, recipient))
+  } catch { return undefined }
 }
 
 const CLIENT_TEXT = 'I am connecting to '

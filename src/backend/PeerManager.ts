@@ -6,6 +6,7 @@ import type { MessageEnvelope, Request, Response, SearchResult } from '../types/
 import type { Account } from './crypto/Account'
 import type { Repositories } from './db'
 import type MetadataManager from './metadata'
+import type { Ask } from './networking/http'
 import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 // @ts-expect-error: This is supported by bun
@@ -21,17 +22,15 @@ import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
 import { PeerMessages } from './PeerMessages'
 import { searchPeers } from './peerSearch'
-import { RecentDials } from './RecentDials'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
+import { type Stranger, StrangerDials } from './StrangerDials'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
 
 const CURRENT_VERSION = VERSION.trim()
 /** Saved peers are dialled one at a time on startup, and an unreachable one can take 10 seconds. */
 const MAX_SAVED_PEERS = 50
 const SWEEP_MS = 10_000
-/** Hosts that strangers can make this node connect to within a minute. */
-const MAX_RECENT_CONNECT_BACKS = 64
 /** The API client is not a peer, so it has no address that could be saved or dialled. */
 const API_HOSTNAME = 'API:0'
 const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
@@ -72,10 +71,10 @@ export default class PeerManager {
   private readonly messages: PeerMessages
   private readonly peerConnectedHandlers: ((peer: Peer) => Promise<void> | void)[] = []
   private readonly peerDisconnectedHandlers: ((peer: Peer) => void)[] = []
-  private readonly recentConnectBacks = new RecentDials(MAX_RECENT_CONNECT_BACKS)
   private readonly recentConnectionFailures = new ConnectionFailures()
   private readonly recentPeerAddresses = new Map<`${string}:${number}`, `0x${string}`>()
   private readonly reconnectAttempts = new Reconnects((hostname, trace) => this.reconnect(hostname, trace))
+  private readonly strangerDials = new StrangerDials()
 
   constructor(
     private readonly account: Account, 
@@ -110,16 +109,21 @@ export default class PeerManager {
     return await this.dialAndAdd(_peer, trace, preferTransport)
   }
 
+  /** Asks hosts that an unproven connection from this IP address names, within the limits for all such connections. */
+  public askFor(address: string): Ask {
+    return this.strangerDials.from(address).ask
+  }
+
   /**
-   * Connects to the host that somebody claimed to be, because a peer up to 0.1.10 cannot always prove that itself.
-   * Anybody can claim to be any host, so a host is dialled once a minute at most, and not at all while its peer is connected.
+   * Connects to the host that somebody at the IP address `claimedBy` claimed to be, because a peer up to 0.1.10 cannot always prove that itself.
+   * Anybody can claim to be any host, so this counts towards the same limits as `askFor`, and a host is not dialled at all while its peer is connected.
    */
-  public connectBack(hostname: `${string}:${number}`): void {
+  public connectBack(hostname: `${string}:${number}`, claimedBy: string): void {
     if (!isPeerHostname(hostname)) return
     const normalizedHostname = normalizeHostname(hostname)
-    if (this.hasSatisfiedConnection(normalizedHostname) || !this.recentConnectBacks.take(normalizedHostname)) return
+    if (this.hasSatisfiedConnection(normalizedHostname)) return
     const trace = Trace.start(`[PEERS] Connecting back to ${normalizedHostname}`)
-    this.dialAndAdd(normalizedHostname, trace, 'TCP').catch((err: unknown) => trace.fail(err instanceof Error ? err.message : String(err)))
+    this.dialAndAdd(normalizedHostname, trace, 'TCP', this.strangerDials.from(claimedBy)).catch((err: unknown) => trace.fail(err instanceof Error ? err.message : String(err)))
   }
 
   public createAndSendMessage(to: `0x${string}`, payload: string, trace: Trace): void {
@@ -323,12 +327,13 @@ export default class PeerManager {
     this.reconnectAttempts.cancel(normalizedHostname)
   }
 
-  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP'): Promise<boolean> {
+  /** `stranger` is who named this host, unless this node chose to dial it by itself. */
+  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', stranger?: Stranger): Promise<boolean> {
     const connectionKey = normalizeHostname(hostname)
     if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
     this.connectingPeers.add(connectionKey)
     try {
-      const socket = await this.dialer.dial(hostname, preferTransport, trace)
+      const socket = await this.dialer.dial(hostname, preferTransport, trace, stranger)
       return socket && this.addSocket(socket, trace)
     } finally {
       this.connectingPeers.delete(connectionKey)

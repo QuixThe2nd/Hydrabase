@@ -81,29 +81,40 @@ const handleAdvertisedHostname = (
   return authenticate(auth.hostname, trace)
 }
 
-/** `advertisedBy` is the host that led to this hostname, unless it is the first one to be asked. */
-export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace, advertisedBy?: `${string}:${number}`): Promise<[number, string] | Identity> => {
-  if (!isPeerHostname(hostname)) {
-    trace.step('[HTTP] Refusing to ask an invalid hostname')
-    return [500, describeInvalidHostname(hostname)]
-  }
-  const cache = getCachedAuthentication(hostname, trace)
-  if (cache) return cache
-  
+/** Asks a host who it is. Returns why that failed instead of throwing. */
+export type Ask = (hostname: `${string}:${number}`, trace: Trace) => Promise<[number, string] | Auth>
+
+export const askHost: Ask = async (hostname, trace) => {
   try {
     trace.step('[HTTP] Fetching auth')
     const response = await fetch(`http://${hostname}/auth`, { signal: AbortSignal.timeout(10_000) })
     trace.step(`[HTTP] Fetched auth → ${response.status}`)
     const body = await response.text()
     const { data: auth, error } = AuthSchema.safeParse(JSON.parse(body))
-    if (!auth) {
-      const invalidHostname = error.issues.find(({ path }) => path[0] === 'hostname')
-      const message = `[HIP1] Failed to parse server authentication${invalidHostname ? `: ${invalidHostname.message}` : ''}`
-      trace.step(message)
-      return [500, message]
-    }
+    if (auth) return auth
+    const invalidHostname = error.issues.find(({ path }) => path[0] === 'hostname')
+    const message = `[HIP1] Failed to parse server authentication${invalidHostname ? `: ${invalidHostname.message}` : ''}`
+    trace.step(message)
+    return [500, message]
+  } catch (err) {
+    return [500, err instanceof Error ? err.message : 'Unknown error']
+  }
+}
+
+/** `ask` limits the requests if a stranger named the host. `advertisedBy` is the host that led to this hostname, unless it is the first one to be asked. */
+export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace, ask = askHost, advertisedBy?: `${string}:${number}`): Promise<[number, string] | Identity> => {
+  if (!isPeerHostname(hostname)) {
+    trace.step('[HTTP] Refusing to ask an invalid hostname')
+    return [500, describeInvalidHostname(hostname)]
+  }
+  const cache = getCachedAuthentication(hostname, trace)
+  if (cache) return cache
+
+  const auth = await ask(hostname, trace)
+  if (Array.isArray(auth)) return auth
+  try {
     if (auth.hostname !== hostname) {
-      return handleAdvertisedHostname(auth, hostname, trace, advertisedBy, (nextHostname, nextTrace) => authenticateServerHTTP(nextHostname, nextTrace, hostname))
+      return handleAdvertisedHostname(auth, hostname, trace, advertisedBy, (nextHostname, nextTrace) => authenticateServerHTTP(nextHostname, nextTrace, ask, hostname))
     }
 
     return verifyAuthenticatedServer(auth, hostname, trace)
@@ -113,9 +124,9 @@ export const authenticateServerHTTP = async (hostname: `${string}:${number}`, tr
   }
 }
 
-export const authenticatePeer = async (hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace): Promise<[number, string] | Identity> => {
+export const authenticatePeer = async (hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, ask?: Ask): Promise<[number, string] | Identity> => {
   trace.step(`Authenticating peer with ${preferTransport}`)
-  return await logContext('HTTP', () => authenticateServerHTTP(hostname, trace))
+  return await logContext('HTTP', () => authenticateServerHTTP(hostname, trace, ask))
 }
 
 export const startServer = (
