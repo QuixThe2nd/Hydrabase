@@ -80,6 +80,10 @@ When setting `PREFER_TRANSPORT`, you only change the transport for connections y
 
 The select port must be between 4000-5000. This limitation is not permanent, it is simply so we can reduce the number of non Hydrabase nodes we try to connect (DHT crawlers).
 
+Unverified incoming peers share a one-minute budget for checking claimed hosts and connecting back to older peers. The node checks each host and port at most once and reuses the answer. It allows up to 8 new destinations per source (an IPv4 address or IPv6 /64), 16 ports per destination host, and 64 destinations total. Connections the node initiates independently do not count.
+
+Equivalent spellings of an IP address or hostname share a limit. Different DNS names are not resolved and grouped by IP, and HTTP redirects are not charged to the host they redirect to.
+
 ## API Documentation
 
 ### 1. Connection & Authentication
