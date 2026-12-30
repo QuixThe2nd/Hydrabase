@@ -42,6 +42,8 @@ const forgetSentry = () => {
 /** Loads the page's entry point with the real Sentry, which records what it would send to a project that does not exist. */
 const load = async (stored?: Record<string, string>) => {
   for (const method of ['error', 'log', 'warn'] as const) spyOn(console, method).mockImplementation(() => undefined)
+  // The node's Sentry may have run in this process, and the page would use its state.
+  if ('__SENTRY__' in globalThis) Object.assign(globalThis, { __SENTRY__: {} })
   Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, ...storage })
   app = await mountDashboard('/', stored)
   // `mountDashboard` has mounted the app already, so the entry point must not find a root to mount it in again.
