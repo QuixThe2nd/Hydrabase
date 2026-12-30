@@ -1,6 +1,8 @@
 import { Database } from 'bun:sqlite'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
+import dgram from 'node:dgram'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -35,15 +37,21 @@ export const stopAll = async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 }
 
-const getFreePort = () => {
-  const { promise, reject, resolve } = Promise.withResolvers<number>()
+/** A port that is free for TCP and UDP. A node that finds either in use moves to another port, and tests would talk to nobody. */
+const getFreePort = async (): Promise<number> => {
   const server = net.createServer()
-  server.once('error', reject)
-  server.listen(0, () => {
+  const socket = dgram.createSocket('udp4')
+  try {
+    server.listen(0)
+    await once(server, 'listening')
     const { port } = server.address() as net.AddressInfo
-    server.close(() => resolve(port))
-  })
-  return promise
+    socket.bind(port)
+    return await once(socket, 'listening').then(() => port, getFreePort)
+  } finally {
+    socket.close()
+    server.close()
+    await once(server, 'close')
+  }
 }
 
 const createWorkDir = (cachedPeers: Hostname[]): string => {
