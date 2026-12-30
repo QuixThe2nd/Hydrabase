@@ -94,7 +94,8 @@ export const verifyClient = async (
 ): Promise<[number, string] | Identity> => {
   if ('apiKey' in auth) {
     trace.step('[HIP1] Verifying API')
-    return auth.apiKey === apiKey
+    // Without a configured key nobody is the API client, not even a client that sends an empty key.
+    return apiKey && auth.apiKey === apiKey
       ? { address: '0x0', ...(node.bio ? { bio: node.bio.slice(0, 140) } : {}), hostname: 'API:0', plugins: [], userAgent: `Hydrabase-API/${VERSION_WITH_HASH}`, username: `${node.username} (API)` }
       : [500, 'Invalid API Key']
   }
