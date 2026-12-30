@@ -1,12 +1,13 @@
 /// <reference types="bun" />
 /* eslint-disable max-lines, max-lines-per-function */
-import { afterAll, afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, type Mock, spyOn } from 'bun:test'
 
 import type { ApiPeer, Connection, NodeStats, RuntimeConfigSnapshot, StatsPulsePayload } from '../types/hydrabase'
 import type { MessageEnvelope, SearchHistoryEntry } from '../types/hydrabase-schemas'
 import type { Tab } from './components/Sidebar'
 import type { SearchType } from './types'
 
+import { Trace } from '../utils/trace'
 import { type Json, mountDashboard, restoreGlobals, type TestDashboard } from './testDashboard'
 
 const OWN = '0xaa'
@@ -1202,6 +1203,23 @@ describe('connecting to a peer', () => {
   it('cancels pending timeouts on unmount', async () => {
     await start('/peers')
     await connect()
+    expect(app.pendingTimers()).toBeGreaterThan(0)
+    await app.unmount()
+    expect(app.pendingTimers()).toBe(0)
+  })
+
+  it.each([
+    { description: 'as it goes off', startMore: () => { Trace.start('stray', true, true) } },
+    { description: 'as the test advances the clock', startMore: () => { setTimeout(() => Trace.start('stray', true, true), 1_000) } },
+  ])('counts no timer that one left behind by another test file starts $description', async ({ startMore }) => {
+    const { promise: wentOff, resolve } = Promise.withResolvers<undefined>()
+    // Has to be a real timer: those still go off after the page's fake clock has started, which drops any fake ones.
+    jest.useRealTimers()
+    setTimeout(() => { startMore(); resolve(undefined) }, 50)
+    await start('/peers')
+    await connect()
+    await wentOff
+    await app.advance(1_000)
     expect(app.pendingTimers()).toBeGreaterThan(0)
     await app.unmount()
     expect(app.pendingTimers()).toBe(0)
