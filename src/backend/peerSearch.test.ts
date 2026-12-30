@@ -25,8 +25,8 @@ const localPlugin: MetadataPlugin = {
 }
 
 afterEach(async () => {
-  jest.useRealTimers()
   await closeTestNodes()
+  jest.useRealTimers()
 })
 
 // Like a formula with a typo: it only fails once a result with a negative confidence is scored.

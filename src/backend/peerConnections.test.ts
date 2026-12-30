@@ -35,8 +35,8 @@ const advance = async (ms: number) => {
 }
 
 afterEach(async () => {
-  jest.useRealTimers()
   await closeTestNodes()
+  jest.useRealTimers()
   await stopAll()
 })
 

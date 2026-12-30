@@ -28,8 +28,8 @@ const takePayloads = (peer: RemotePeer) => peer.take().flatMap(({ message_batch 
 
 beforeEach(() => { jest.useFakeTimers({ now: NOW }) })
 afterEach(async () => {
-  jest.useRealTimers()
   await closeTestNodes()
+  jest.useRealTimers()
 })
 
 describe('the lifetime of a message', () => {
