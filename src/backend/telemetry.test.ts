@@ -176,6 +176,20 @@ describe('Sentry reports', () => {
     expect(getKinds(signature)).toEqual([])
   })
 
+  it('do not contain a malformed signature, which the node cannot read', async () => {
+    const { serve: reportingServe } = Bun
+    // Without an error handler the test runner fails the test, although the server answers.
+    Bun.serve = ((options: Bun.Serve.Options<unknown>) => reportingServe({ ...options, error: () => new Response(null, { status: 500 }) })) as typeof serve
+    cleanups.push(() => { Bun.serve = reportingServe })
+    const credential = createMarker('credential')
+    const host = startNode()
+
+    expect(await request(host, '/ws', { ...HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-signature': credential })).toBe(500)
+
+    expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
+    expect(getKinds(credential)).toEqual([])
+  })
+
   it.each<{ description: string; header: string; prefix: string }>([
     { description: 'Authorization', header: 'Authorization', prefix: 'Bearer ' },
     { description: 'Cookie', header: 'Cookie', prefix: 'theme=dark; visitor=' },
