@@ -15,12 +15,13 @@ import { Trace } from '../utils/trace'
 import { BRANCH } from './branch'
 import { buildFailureNotice, ConnectionFailures } from './ConnectionFailures'
 import { authenticatedPeers, normalizeHostname } from './networking/authenticatedPeers'
-import { isAllowedPeer } from './networking/utils'
+import { isAllowedPeer, isPeerHostname } from './networking/utils'
 import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
 import { PeerMessages } from './PeerMessages'
 import { searchPeers } from './peerSearch'
+import { RecentDials } from './RecentDials'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
@@ -29,6 +30,8 @@ const CURRENT_VERSION = VERSION.trim()
 /** Saved peers are dialled one at a time on startup, and an unreachable one can take 10 seconds. */
 const MAX_SAVED_PEERS = 50
 const SWEEP_MS = 10_000
+/** Hosts that strangers can make this node connect to within a minute. */
+const MAX_RECENT_CONNECT_BACKS = 64
 /** The API client is not a peer, so it has no address that could be saved or dialled. */
 const API_HOSTNAME = 'API:0'
 const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
@@ -69,6 +72,7 @@ export default class PeerManager {
   private readonly messages: PeerMessages
   private readonly peerConnectedHandlers: ((peer: Peer) => Promise<void> | void)[] = []
   private readonly peerDisconnectedHandlers: ((peer: Peer) => void)[] = []
+  private readonly recentConnectBacks = new RecentDials(MAX_RECENT_CONNECT_BACKS)
   private readonly recentConnectionFailures = new ConnectionFailures()
   private readonly recentPeerAddresses = new Map<`${string}:${number}`, `0x${string}`>()
   private readonly reconnectAttempts = new Reconnects((hostname, trace) => this.reconnect(hostname, trace))
@@ -103,15 +107,19 @@ export default class PeerManager {
     // Keep discovery constrained while allowing local development/test ports.
     if (!isAllowedPeer(hostname, port)) return trace.silentFail('Invalid port range')
 
-    const connectionKey = normalizeHostname(_peer)
-    if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
-    this.connectingPeers.add(connectionKey)
-    try {
-      const socket = await this.dialer.dial(_peer, preferTransport, trace)
-      return socket && this.addSocket(socket, trace)
-    } finally {
-      this.connectingPeers.delete(connectionKey)
-    }
+    return await this.dialAndAdd(_peer, trace, preferTransport)
+  }
+
+  /**
+   * Connects to the host that somebody claimed to be, because a peer up to 0.1.10 cannot always prove that itself.
+   * Anybody can claim to be any host, so a host is dialled once a minute at most, and not at all while its peer is connected.
+   */
+  public connectBack(hostname: `${string}:${number}`): void {
+    if (!isPeerHostname(hostname)) return
+    const normalizedHostname = normalizeHostname(hostname)
+    if (this.hasSatisfiedConnection(normalizedHostname) || !this.recentConnectBacks.take(normalizedHostname)) return
+    const trace = Trace.start(`[PEERS] Connecting back to ${normalizedHostname}`)
+    this.dialAndAdd(normalizedHostname, trace, 'TCP').catch((err: unknown) => trace.fail(err instanceof Error ? err.message : String(err)))
   }
 
   public createAndSendMessage(to: `0x${string}`, payload: string, trace: Trace): void {
@@ -313,6 +321,18 @@ export default class PeerManager {
     this.messages.deliverTo(peer, history)
     // Last, because an attempt that fails before this must count, or the peer is dialled every 5 seconds forever.
     this.reconnectAttempts.cancel(normalizedHostname)
+  }
+
+  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP'): Promise<boolean> {
+    const connectionKey = normalizeHostname(hostname)
+    if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
+    this.connectingPeers.add(connectionKey)
+    try {
+      const socket = await this.dialer.dial(hostname, preferTransport, trace)
+      return socket && this.addSocket(socket, trace)
+    } finally {
+      this.connectingPeers.delete(connectionKey)
+    }
   }
 
   private findConnectedPeer(normalizedHostname: `${string}:${number}`): Peer | undefined {

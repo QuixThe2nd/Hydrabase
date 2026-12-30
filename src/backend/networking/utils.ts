@@ -9,6 +9,21 @@ const PEER_PORT_MAX = 5000
 export const isPeerLocalHostname = (hostname: string): boolean =>
   hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
 
+const isPrivateIPv4Host = (host: string): boolean => {
+  if (!/^\d+\.\d+\.\d+\.\d+$/u.test(host)) return false
+  const [aRaw, bRaw] = host.split('.')
+  const a = Number(aRaw)
+  const b = Number(bRaw)
+  if (a === 10) return true
+  if (a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
+
+/** Whether a host is on this machine or in a private network. Other networks can have another host at the same address. */
+export const isLocalHost = (host: string): boolean => isPeerLocalHostname(host) || isPrivateIPv4Host(host)
+
 /** Returns true if the peer is allowed (localhost or port in range 4000-5000), false otherwise. */
 export const isAllowedPeer = (hostname: string, port: number): boolean =>
   isPeerLocalHostname(hostname) || (port >= PEER_PORT_MIN && port <= PEER_PORT_MAX)

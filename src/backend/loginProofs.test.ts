@@ -99,6 +99,13 @@ describe('a WebSocket login with a proof', () => {
     expect(Bun.peek.status(peer.login)).toBe('pending')
   })
 
+  it('is still taken for the peer if the proof is for an account that the node had before, but the login is for a hostname of the node', async () => {
+    const { node, peer } = await startBoth()
+    const login = proveClient(peer.account, peer.node, node.hostname, quietTrace(), [], true)
+
+    expect(await logInByWebSocket(node.hostname, { ...login, 'x-proof': signProof(peer.account, peer.hostname, createAuthor().address) })).toBe(peer.address)
+  })
+
   it('is refused by every node but the one it was sent to', async () => {
     const { node } = await startBoth()
     const attacker = startPeer()
