@@ -387,6 +387,8 @@ export default class PeerManager {
   }
 
   private async reconnect(hostname: `${string}:${number}`, trace: Trace): Promise<boolean> {
+    // That dial can still fail. If it does not, it cancels the next attempt.
+    if (this.connectingPeers.has(hostname)) return trace.softFail(`[PEERS] Already connecting to peer ${hostname}`)
     if (this.hasSatisfiedConnection(hostname)) trace.step(`[PEERS] Reconnect already satisfied for ${hostname}; skipping duplicate attempt`)
     else {
       this.knownPeers.delete(hostname)

@@ -219,6 +219,26 @@ describe('reconnecting', () => {
     expect(add).toHaveBeenCalledTimes(1)
   })
 
+  it('goes on if an attempt was due during another dial to the peer, which then fails', async () => {
+    jest.useFakeTimers()
+    const { connect, peerManager } = createTestNode()
+    const lost = createRemotePeer('lost')
+    await connect(lost)
+    const answer = Promise.withResolvers<Response>()
+    const fetch = spyOn(globalThis, 'fetch').mockReturnValue(answer.promise)
+    try {
+      lost.socket.close()
+      const dial = peerManager.add(lost.socket.identity.hostname, quietTrace())
+      await advance(5 * SECOND)
+      answer.reject(new Error('unreachable'))
+      expect(await dial).toBe(false)
+      expect(fetch).toHaveBeenCalledTimes(1)
+
+      await advance(10 * SECOND)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { fetch.mockRestore() }
+  })
+
   it('stops after an attempt that succeeds', async () => {
     jest.useFakeTimers()
     const { connect, peerManager } = createTestNode()
