@@ -79,7 +79,8 @@ export const SendMessageSchema = z.object({
 export type SendMessage = z.infer<typeof SendMessageSchema>
 
 export const ConnectPeerSchema = z.object({
-  hostname: z.string().regex(/^.+:\d+$/u).transform(v => v as `${string}:${number}`)
+  // Any text, because a request that is refused here gets no answer. PeerManager refuses invalid hostnames with one.
+  hostname: z.string().transform(v => v as `${string}:${number}`)
 })
 export type ConnectPeer = z.infer<typeof ConnectPeerSchema>
 

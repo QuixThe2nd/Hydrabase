@@ -406,6 +406,10 @@ describe('the hostname that the API client asks to connect to', () => {
     expect(host.paths).toEqual([])
     expect(answer).toMatchObject({ connection_error: { hostname, message: 'Failed to connect to peer', stack: expect.stringContaining(refusal(hostname)), status: 500 } })
   })
+
+  it.each(['example.com', 'example.com:', 'example.com:http', '2001:db8::1:http', ''])('is refused as %j, which has no port', async hostname => {
+    expect(await requestConnection(hostname)).toMatchObject({ connection_error: { hostname, message: 'Failed to connect to peer', status: 500 } })
+  })
 })
 
 describe('hostnames that are saved or configured', () => {
