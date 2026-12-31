@@ -110,4 +110,4 @@ export const setting = sqliteTable('settings', {
 })
 
 export const schema = { album, announcedPeers, artist, authenticatedPeer, dhtNode, messageReadState, peerStats, searchHistory, setting, soul, track, wsServer } as const
-// Bunx drizzle-kit generate --dialect sqlite --schema ./src/db/schema.ts
+// Bunx drizzle-kit generate
