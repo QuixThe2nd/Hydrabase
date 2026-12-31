@@ -3,6 +3,7 @@
 import type { ComponentProps } from 'react'
 
 import { jest } from 'bun:test'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 import type { ActivityFeed } from './components/ActivityFeed'
 import type { ApiKeyGate } from './components/ApiKeyGate'
@@ -32,6 +33,7 @@ export interface TestDashboard {
   isShown: (name: keyof Views) => boolean
   /** Opens the socket and returns the requests sent on connect. */
   open: () => Promise<Json[]>
+  /** How many timers the page has set that are still running. Leaves out those of other code in the process. */
   pendingTimers: () => number
   /** Props `App` last passed to the named component. */
   props: <Name extends keyof Views>(name: Name) => Views[Name]
@@ -79,6 +81,9 @@ interface FakeNode {
 type Fetch = (url: string) => Promise<Response>
 
 interface Fiber { child: Fiber | null; memoizedProps: unknown; sibling: Fiber | null; stateNode: unknown; type: unknown }
+
+/** What `setInterval` and `setTimeout` return. Bun sets this once the timer has gone off for the last time or is cleared, on the fake clock too. */
+interface Timer { readonly _destroyed: boolean }
 
 /** The components `App` renders. Their props are the dashboard's observable output, their callbacks its input. */
 interface Views {
@@ -183,6 +188,19 @@ const findFiber = (fiber: Fiber | null, matches: (fiber: Fiber) => boolean): Fib
   return findFiber(fiber.child, matches) ?? findFiber(fiber.sibling, matches)
 }
 
+/** The timers set by the page. Its promises and timers keep this context; code that other tests left running never has it. */
+const pageTimers = new AsyncLocalStorage<Timer[]>()
+
+const recordTimers = (start: typeof setInterval | typeof setTimeout) => new Proxy(start, {
+  apply: (target, self, args) => {
+    const timer: Timer = Reflect.apply(target, self, args)
+    pageTimers.getStore()?.push(timer)
+    return timer
+  },
+})
+
+const realTimers = { setInterval, setTimeout }
+
 const realGlobals = new Map<string, PropertyDescriptor | undefined>()
 
 const setGlobals = (globals: Json): void => {
@@ -209,6 +227,8 @@ export const restoreGlobals = (): void => {
 
 /** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
 export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
+  // Bun 1.5 replaces these when the fake clock starts. Set first, so that `restoreGlobals` puts the real ones back and no recorder wraps that of an earlier page.
+  setGlobals(realTimers)
   jest.useFakeTimers({ now: NOW })
   jest.clearAllTimers()
   const browser: FakeBrowser = {
@@ -245,6 +265,8 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       setItem: (key: string, value: string) => { browser.stored[key] = value },
     },
     ResizeObserver: new Proxy(Object, { construct: () => ({ disconnect: noop, observe: noop }) }),
+    setInterval: recordTimers(setInterval),
+    setTimeout: recordTimers(setTimeout),
     VERSION: 'test',
     WebSocket: new Proxy(FakeSocket, {
       construct: (_target, [url, protocols]: [string, string[]]) => {
@@ -269,9 +291,13 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
   const { default: App } = await import('./App')
   const root = createRoot(container as unknown as Element)
 
-  const run = (action: () => unknown): Promise<void> => act(async () => {
-    action()
-    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+  const timers: Timer[] = []
+  // `act` has to be awaited in here: React renders and runs effects in the context that awaits it.
+  const run = (action: () => unknown): Promise<void> => pageTimers.run(timers, async () => {
+    await act(async () => {
+      action()
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    })
   })
   const socket = () => {
     const latest = browser.sockets.at(-1)
@@ -286,7 +312,8 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
   await run(() => root.render(createElement(App)))
 
   return {
-    advance: (ms: number) => run(() => jest.advanceTimersByTime(ms)),
+    // Outside the page's context, which any leftover timer that goes off would otherwise get. The page's own timers bring theirs.
+    advance: (ms: number) => run(() => pageTimers.exit(() => jest.advanceTimersByTime(ms))),
     browser,
     click: (text: string) => run(() => {
       const fiber = find(candidate => isClickable(candidate) && candidate.stateNode.textContent.includes(text))
@@ -309,7 +336,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       })
       return socket().sent.splice(0)
     },
-    pendingTimers: () => jest.getTimerCount(),
+    pendingTimers: () => timers.filter(timer => !timer._destroyed).length,
     props: <Name extends keyof Views>(name: Name): Views[Name] => {
       const fiber = findView(name)
       if (!fiber) throw new Error(`${name} is not rendered`)

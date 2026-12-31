@@ -26,8 +26,8 @@ const takeBatches = (peer: RemotePeer) => peer.take().flatMap(({ message_batch }
 const takeBatchedPayloads = (peer: RemotePeer) => takeBatches(peer).flat().map(({ envelope }) => envelope.payload)
 
 afterEach(async () => {
-  jest.useRealTimers()
   await closeTestNodes()
+  jest.useRealTimers()
 })
 
 describe('receiving messages', () => {

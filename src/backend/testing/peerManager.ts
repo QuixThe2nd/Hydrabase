@@ -35,7 +35,10 @@ export interface TestNode {
 
 const cleanups: (() => Promise<void> | void)[] = []
 
-/** Closes every connection opened since the last call and cancels the reconnects that closing them schedules. */
+/**
+ * Closes every connection opened since the last call and cancels the reconnects that closing them schedules.
+ * Call it before going back to the real clock: the 120-second timers of those reconnects' traces are not cancelled, and end only with a fake clock.
+ */
 export const closeTestNodes = async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 }
