@@ -138,15 +138,6 @@ const filmStyles = `
     .film-votes { display: inline; }
     .film-details { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   }
-  @media (max-width: 640px) {
-    .film-search input { font-size: 16px !important; }
-    .search-sidebar { width: 76px !important; overflow-y: auto; }
-    .search-sidebar > :first-child { padding: 12px 0 !important; text-align: center; }
-    .search-sidebar > :first-child span { display: inline-block; line-height: 1.1; width: 6ch; word-break: break-all; }
-    .search-sidebar > :first-child img, .search-sidebar > :last-child, .search-sidebar nav + div { display: none !important; }
-    .search-sidebar nav button { flex-direction: column; font-size: 11px !important; gap: 4px !important; padding: 8px 0 !important; }
-    .search-sidebar nav span { margin-left: 0 !important; }
-  }
   @media (prefers-reduced-motion: reduce) { .film-search * { animation: none !important; transition: none !important; } }
 `
 
