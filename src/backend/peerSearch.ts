@@ -66,20 +66,20 @@ export const searchPeers = async <T extends Request['type']>(peers: PeerMap, for
   await ownAnswers // If the own lookup failed, no peer is to blame
 
   // Merge in the order in which the peers connected, so the results do not depend on which one answers first.
-  const results = new Map<bigint, SearchResult[T] & { confidences: number[] }>()
+  const merged = new Map<bigint, { confidences: number[]; result: SearchResult[T] }>()
   for (const { answer, peer } of searches) {
     try {
       // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
       for (const { confidence, hash, result } of await answer) {
-        const previous = results.get(hash)
+        const previous = merged.get(hash)
         const isBest = !previous || confidence > Math.max(...previous.confidences)
         // The address in the answer is only a claim, so the result gets the one that the connection proved.
-        results.set(hash, { ...isBest ? { ...result, address: peer.address } : previous, confidences: [...previous?.confidences ?? [], confidence] })
+        merged.set(hash, { confidences: [...previous?.confidences ?? [], confidence], result: isBest ? { ...result, address: peer.address } : previous.result })
       }
     } catch (err) {
       warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  trace.step(`[PEERS] Received ${results.size} results`)
-  return new Map([...results].map(([hash, result]) => [hash, { ...result, confidence: avg(result.confidences) }]))
+  trace.step(`[PEERS] Received ${merged.size} results`)
+  return new Map([...merged].map(([hash, { confidences, result }]) => [hash, { ...result, confidence: avg(confidences) }]))
 }
