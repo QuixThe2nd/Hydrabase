@@ -3,12 +3,14 @@ import type { UTPConnection } from 'utp-socket'
 
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test'
 import { EventEmitter } from 'node:events'
+import utp from 'utp-socket'
 
 import type { Config } from '../../types/hydrabase'
 
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
 import { proveClient, proveServer } from '../protocol/HIP1_Identity'
+import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
 import { upgradeHostname } from '../protocol/HIP4_HostnameUpgrades'
 import { authenticatedPeers } from './authenticatedPeers'
 import { authenticateServerHTTP } from './http'
@@ -168,8 +170,9 @@ describe('following advertised hostnames', () => {
     let isDestroyed = false
     const connection = Object.assign(new EventEmitter(), { destroy: () => { isDestroyed = true }, remoteAddress: '203.0.113.1' }) as unknown as UTPConnection
 
-    const client = UTPClient.authenticateConnectedPeer(connection)
-    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: first.getPublicName() })}\n`))
+    const client = UTPClient.authenticateConnectedPeer(connection, utp(), '0x1', () => undefined)
+    const proof = signLoginProof(first.account, first.getPublicName(), '0x1', Trace.start('Test proof', true, true))
+    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: first.getPublicName(), proof })}\n`))
 
     expect(await client).toBe(false)
     expect(isDestroyed).toBe(true)

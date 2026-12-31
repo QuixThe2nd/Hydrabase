@@ -8,7 +8,7 @@ import { log } from '../utils/log'
 import { makeSentryRelease } from '../utils/sentryRelease'
 import { BRANCH } from './branch'
 
-const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'sec-websocket-protocol', 'x-api-key', 'x-signature']
+const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'sec-websocket-protocol', 'x-api-key', 'x-proof', 'x-signature']
 const HEADER_ATTRIBUTE = 'http.request.header.'
 
 /** Sentry copies the request headers to the event and to the attributes of its spans, each cookie as its own attribute. */

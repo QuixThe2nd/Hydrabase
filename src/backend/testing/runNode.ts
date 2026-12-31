@@ -1,11 +1,15 @@
 import { Database } from 'bun:sqlite'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
+import dgram from 'node:dgram'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { z } from 'zod'
 
+import type { Config } from '../../types/hydrabase'
 import type { RouterOptions } from './scriptedRouter'
 
 import { Trace } from '../../utils/trace'
@@ -21,6 +25,10 @@ const WAIT_TIMEOUT_MS = 30_000
 /** Docker kills a container this long after asking it to stop. */
 const STOP_GRACE_MS = 10_000
 const EVENT_PREFIX = 'EVENT '
+const API_KEY = 'test'
+
+const ConnectionSchema = z.object({ hostname: z.string(), type: z.string() })
+const PeerStatsSchema = z.object({ stats_peers: z.array(z.object({ connection: ConnectionSchema.optional() })) })
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -29,15 +37,21 @@ export const stopAll = async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 }
 
-const getFreePort = () => {
-  const { promise, reject, resolve } = Promise.withResolvers<number>()
+/** A port that is free for TCP and UDP. A node that finds either in use moves to another port, and tests would talk to nobody. */
+const getFreePort = async (): Promise<number> => {
   const server = net.createServer()
-  server.once('error', reject)
-  server.listen(0, () => {
+  const socket = dgram.createSocket('udp4')
+  try {
+    server.listen(0)
+    await once(server, 'listening')
     const { port } = server.address() as net.AddressInfo
-    server.close(() => resolve(port))
-  })
-  return promise
+    socket.bind(port)
+    return await once(socket, 'listening').then(() => port, getFreePort)
+  } finally {
+    socket.close()
+    server.close()
+    await once(server, 'close')
+  }
 }
 
 const createWorkDir = (cachedPeers: Hostname[]): string => {
@@ -66,11 +80,41 @@ const parseEvents = (stdout: string): string[] => {
   return events
 }
 
-/** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. */
+/** Asks a node's dashboard API who it is connected to. */
+const getConnections = async (port: number) => {
+  const { promise, reject, resolve } = Promise.withResolvers<z.infer<typeof ConnectionSchema>[]>()
+  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
+  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
+  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+  socket.addEventListener('message', ({ data }) => {
+    const peers = PeerStatsSchema.safeParse(JSON.parse(String(data))).data?.stats_peers
+    if (peers) resolve(peers.flatMap(({ connection }) => connection ? [connection] : []))
+  })
+  socket.addEventListener('close', () => reject(new Error('The node closed the dashboard connection')))
+  try {
+    return await promise
+  } finally {
+    socket.close()
+  }
+}
+
+/** Asks a node's dashboard API to connect to this peer. */
+const requestConnection = (port: number, hostname: Hostname) => {
+  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
+  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
+  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ connect_peer: { hostname }, nonce: 1 })))
+  cleanups.push(() => socket.close())
+}
+
+/** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
 // eslint-disable-next-line max-lines-per-function
-export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router }: RouterOptions & {
+export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', ...router }: RouterOptions & {
   bootstrapPeers?: string[]
   cachedPeers?: Hostname[]
+  hostname?: string
+  ip?: string
+  preferTransport?: 'TCP' | 'UTP'
 }) => {
   const cwd = createWorkDir(cachedPeers)
   const port = await getFreePort()
@@ -78,14 +122,15 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
     cwd,
     env: {
       HOME: cwd,
+      HYDRABASE_APIKEY: API_KEY,
       HYDRABASE_BOOTSTRAPPEERS: bootstrapPeers.join(','),
       HYDRABASE_DEV_WATCH: 'false',
       HYDRABASE_DHT_BOOTSTRAPNODES: '127.0.0.1:1',
-      HYDRABASE_NODE_HOSTNAME: '127.0.0.1',
-      HYDRABASE_NODE_IP: '127.0.0.1',
+      HYDRABASE_NODE_HOSTNAME: hostname,
+      HYDRABASE_NODE_IP: ip,
       HYDRABASE_NODE_LISTENADDRESS: '127.0.0.1',
       HYDRABASE_NODE_PORT: String(port),
-      HYDRABASE_NODE_PREFERTRANSPORT: 'TCP',
+      HYDRABASE_NODE_PREFERTRANSPORT: preferTransport,
       PATH: process.env['PATH'],
       TEST_ROUTER: JSON.stringify(router),
     },
@@ -120,6 +165,15 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
 
   return {
     answersHttp: () => waitUntil('HTTP', () => fetch(`http://127.0.0.1:${port}/`).then(res => res.ok, () => false)),
+    /** Waits until the node has added the peer with this hostname. Returns `UTP`, `SERVER` if the peer logged in to the node, or `CLIENT` if the node logged in to the peer. */
+    connectsTo: async (hostname: Hostname) => {
+      let type: string | undefined
+      await waitUntil(`a connection to ${hostname}`, async () => {
+        type = (await getConnections(port)).find(connection => connection.hostname === hostname)?.type
+        return type !== undefined
+      })
+      return type
+    },
     events,
     exits: async () => {
       await child.exited
@@ -127,8 +181,12 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
       return { code: child.exitCode, signal: child.signalCode }
     },
     finishesStartup: () => waitUntil('startup to finish', () => /STARTUP \(/u.test(stdout)),
+    hostname: `127.0.0.1:${port}` as Hostname,
     kill: (signal: NodeJS.Signals) => child.kill(signal),
+    /** Waits until the node has dropped the peer with this hostname. */
+    loses: (hostname: Hostname) => waitUntil(`the end of the connection to ${hostname}`, async () => (await getConnections(port)).every(connection => connection.hostname !== hostname)),
     output,
+    port,
     prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
     reports: (event: string) => waitUntil(`event "${event}"`, () => events().includes(event)),
     stderr: () => stderr,
@@ -141,6 +199,9 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], ...router
   }
 }
 
+/** The settings of a peer that advertises this hostname. */
+export const createPeerConfig = (hostname: string, port: number): Config['node'] => ({ connectMessage: '', hostname, ip: '127.0.0.1', listenAddress: '127.0.0.1', port, preferTransport: 'TCP', username: 'TestPeer' })
+
 /** A remote peer that authenticates and accepts connections. Holds its auth answer until `answer` is called if `isHeld`. */
 export const startPeer = ({ isHeld = false } = {}) => {
   const account = new Account(generatePrivateKey())
@@ -148,14 +209,18 @@ export const startPeer = ({ isHeld = false } = {}) => {
   const dialed = Promise.withResolvers<undefined>()
   const disconnected = Promise.withResolvers<undefined>()
   const held = Promise.withResolvers<undefined>()
+  const login = Promise.withResolvers<Headers>()
   if (!isHeld) held.resolve(undefined)
   const server = Bun.serve({
     fetch: async (req, self) => {
-      if (new URL(req.url).pathname !== '/auth') return self.upgrade(req) ? undefined : new Response(null, { status: 400 })
+      if (new URL(req.url).pathname !== '/auth') {
+        login.resolve(new Headers(req.headers))
+        return self.upgrade(req) ? undefined : new Response(null, { status: 400 })
+      }
       dialed.resolve(undefined)
       await held.promise
       const trace = Trace.start('Test peer auth', true, true)
-      const node = { connectMessage: '', hostname: '127.0.0.1', ip: '127.0.0.1', listenAddress: '127.0.0.1', port: Number(self.port), preferTransport: 'TCP' as const, username: 'TestPeer' }
+      const node = createPeerConfig('127.0.0.1', Number(self.port))
       const auth = await proveServer(account, node, trace)
       trace.success()
       return Response.json(auth)
@@ -170,7 +235,29 @@ export const startPeer = ({ isHeld = false } = {}) => {
     held.resolve(undefined)
     await server.stop(true)
   })
-  return { address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname }
+  return { account, address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, login: login.promise, node: createPeerConfig('127.0.0.1', Number(server.port)) }
+}
+
+/** Waits until the node has sent the requests that it decided on before. By then it has connected to a peer that it dials now. */
+export const settle = async ({ port }: { port: number }) => {
+  const peer = startPeer()
+  requestConnection(port, peer.hostname)
+  await peer.connected
+}
+
+/** A host that has nothing to do with Hydrabase. Counts the requests that reach it. */
+export const startBystander = (address = '127.0.0.1') => {
+  let requests = 0
+  const server = Bun.serve({
+    fetch: () => {
+      requests++
+      return new Response(null, { status: 404 })
+    },
+    hostname: address,
+    port: 0,
+  })
+  cleanups.push(() => server.stop(true))
+  return { countRequests: () => requests, port: Number(server.port) }
 }
 
 /** An address on which nothing listens. */

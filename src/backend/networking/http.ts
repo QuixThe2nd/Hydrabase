@@ -7,7 +7,8 @@ import { Trace } from '../../utils/trace'
 import { type Auth, AuthSchema, type Identity, proveServer, verifyServer } from '../protocol/HIP1_Identity'
 import { serveStaticFile } from '../webui'
 import { authenticatedPeers } from './authenticatedPeers'
-import { describeInvalidHostname, isPeerHostname, isPeerLocalHostname } from './utils'
+import { fetchPeer } from './peerFetch'
+import { describeInvalidHostname, isLocalHost, isPeerHostname } from './utils'
 import { handleConnection, websocketHandlers } from './ws/server'
 
 const parseHost = (hostname: `${string}:${number}`): string => {
@@ -16,22 +17,7 @@ const parseHost = (hostname: `${string}:${number}`): string => {
   return hostname.slice(0, separatorIndex)
 }
 
-const isPrivateIPv4Host = (host: string): boolean => {
-  if (!/^\d+\.\d+\.\d+\.\d+$/u.test(host)) return false
-  const [aRaw, bRaw] = host.split('.')
-  const a = Number(aRaw)
-  const b = Number(bRaw)
-  if (a === 10) return true
-  if (a === 127) return true
-  if (a === 192 && b === 168) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  return false
-}
-
-const isLocalRouteHostname = (hostname: `${string}:${number}`): boolean => {
-  const host = parseHost(hostname)
-  return isPeerLocalHostname(host) || isPrivateIPv4Host(host)
-}
+const isLocalRouteHostname = (hostname: `${string}:${number}`): boolean => isLocalHost(parseHost(hostname))
 
 const AUTH_CACHE_TTL_MS = 60 * 60 * 1000
 
@@ -96,29 +82,40 @@ const handleAdvertisedHostname = (
   return authenticate(auth.hostname, trace)
 }
 
-/** `advertisedBy` is the host that led to this hostname, unless it is the first one to be asked. */
-export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace, advertisedBy?: `${string}:${number}`): Promise<[number, string] | Identity> => {
+/** Asks a host who it is. Returns why that failed instead of throwing. */
+export type Ask = (hostname: `${string}:${number}`, trace: Trace) => Promise<[number, string] | Auth>
+
+export const askHost: Ask = async (hostname, trace) => {
+  try {
+    trace.step('[HTTP] Fetching auth')
+    const response = await fetchPeer(`http://${hostname}/auth`)
+    trace.step(`[HTTP] Fetched auth → ${response.status}`)
+    const body = await response.text()
+    const { data: auth, error } = AuthSchema.safeParse(JSON.parse(body))
+    if (auth) return auth
+    const invalidHostname = error.issues.find(({ path }) => path[0] === 'hostname')
+    const message = `[HIP1] Failed to parse server authentication${invalidHostname ? `: ${invalidHostname.message}` : ''}`
+    trace.step(message)
+    return [500, message]
+  } catch (err) {
+    return [500, err instanceof Error ? err.message : 'Unknown error']
+  }
+}
+
+/** `ask` limits the requests if a stranger named the host. `advertisedBy` is the host that led to this hostname, unless it is the first one to be asked. */
+export const authenticateServerHTTP = async (hostname: `${string}:${number}`, trace: Trace, ask = askHost, advertisedBy?: `${string}:${number}`): Promise<[number, string] | Identity> => {
   if (!isPeerHostname(hostname)) {
     trace.step('[HTTP] Refusing to ask an invalid hostname')
     return [500, describeInvalidHostname(hostname)]
   }
   const cache = getCachedAuthentication(hostname, trace)
   if (cache) return cache
-  
+
+  const auth = await ask(hostname, trace)
+  if (Array.isArray(auth)) return auth
   try {
-    trace.step('[HTTP] Fetching auth')
-    const response = await fetch(`http://${hostname}/auth`, { signal: AbortSignal.timeout(10_000) })
-    trace.step(`[HTTP] Fetched auth → ${response.status}`)
-    const body = await response.text()
-    const { data: auth, error } = AuthSchema.safeParse(JSON.parse(body))
-    if (!auth) {
-      const invalidHostname = error.issues.find(({ path }) => path[0] === 'hostname')
-      const message = `[HIP1] Failed to parse server authentication${invalidHostname ? `: ${invalidHostname.message}` : ''}`
-      trace.step(message)
-      return [500, message]
-    }
     if (auth.hostname !== hostname) {
-      return handleAdvertisedHostname(auth, hostname, trace, advertisedBy, (nextHostname, nextTrace) => authenticateServerHTTP(nextHostname, nextTrace, hostname))
+      return handleAdvertisedHostname(auth, hostname, trace, advertisedBy, (nextHostname, nextTrace) => authenticateServerHTTP(nextHostname, nextTrace, ask, hostname))
     }
 
     return verifyAuthenticatedServer(auth, hostname, trace)
@@ -128,9 +125,9 @@ export const authenticateServerHTTP = async (hostname: `${string}:${number}`, tr
   }
 }
 
-export const authenticatePeer = async (hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace): Promise<[number, string] | Identity> => {
+export const authenticatePeer = async (hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, ask?: Ask): Promise<[number, string] | Identity> => {
   trace.step(`Authenticating peer with ${preferTransport}`)
-  return await logContext('HTTP', () => authenticateServerHTTP(hostname, trace))
+  return await logContext('HTTP', () => authenticateServerHTTP(hostname, trace, ask))
 }
 
 export const startServer = (
@@ -140,6 +137,8 @@ export const startServer = (
   apiKey: string,
   identity: Identity = { address: account.address, bio: node.bio?.slice(0, 140), hostname: `${node.hostname}:${node.port}`, plugins: [], userAgent: 'Hydrabase', username: node.username }
 ) => logContext('HTTP', () => {
+  // Peers log in to the hostname that /auth tells them. It can be an external IP that is not in the config.
+  let advertisedHostname = identity.hostname
   const server = Bun.serve({
     fetch: async (req, server) => {
       const url = new URL(req.url)
@@ -150,7 +149,7 @@ export const startServer = (
         trace.fail('Failed to get client IP')
         return new Response('Failed to get client IP', { status: 500 })
       }
-      const response = await handleConnection(server, req, ip, node, apiKey, trace, peerManager, node.preferTransport, account, identity)
+      const response = await handleConnection(server, req, ip, node, apiKey, trace, peerManager, node.preferTransport, account, { ...identity, hostname: advertisedHostname })
       if (response === undefined) return new Response(null)
       const {res} = response
       const {apiPeer} = peerManager
@@ -171,9 +170,10 @@ export const startServer = (
     port: node.port,
     routes: { '/auth': async () => {
       const trace = Trace.start('Peer requested server auth')
-      const res = new Response(JSON.stringify(await proveServer(account, node, trace, identity.plugins))) 
+      const auth = await proveServer(account, node, trace, identity.plugins)
+      if (!isLocalRouteHostname(auth.hostname)) advertisedHostname = auth.hostname
       trace.success()
-      return res
+      return new Response(JSON.stringify(auth))
     } },
     websocket: websocketHandlers(peerManager)
   })

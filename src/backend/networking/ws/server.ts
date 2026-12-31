@@ -8,6 +8,7 @@ import type PeerManager from '../../PeerManager'
 import { logContext, warn, withTelemetryContext } from '../../../utils/log'
 import { Trace } from '../../../utils/trace'
 import { type Identity, verifyClient } from '../../protocol/HIP1_Identity'
+import { isSignedForAnyHostname } from '../../protocol/HIP1_Identity/loginProof'
 
 const MAX_PLUGIN_COUNT = 32
 const MAX_PLUGIN_LENGTH = 128
@@ -108,8 +109,6 @@ export const handleConnection = async (
   identity?: Identity
 ): Promise<undefined | { address?: `0x${string}`, hostname?: `${string}:${number}`, res: [number, string] }> => {
   trace.step(`Client connecting from ${ip.address}:${ip.port}`)
-  const hostHeader = req.headers.get('host')?.trim()
-  const requestedHostname = hostHeader && hostHeader.includes(':') ? hostHeader as `${string}:${number}` : undefined
   // Bun's Request.headers does not have .entries() or [Symbol.iterator], so use forEach
   const headers: Record<string, string> = {}
   req.headers.forEach((value, key) => {
@@ -127,7 +126,7 @@ export const handleConnection = async (
     return { res: [400, 'Invalid x-plugins header'] }
   }
 
-  const auth = 'x-api-key' in headers ? { apiKey: headers['x-api-key'] } : 'sec-websocket-protocol' in headers ? { apiKey: headers['sec-websocket-protocol'].replace('x-api-key-', '') } : { address: headers['x-address'] as `0x${string}`, bio: headers['x-bio'], hostname: headers['x-hostname'] as `${string}:${number}`, plugins, signature: headers['x-signature'] as string, userAgent: headers['x-useragent'] as string, username: headers['x-username'] as string, }
+  const auth = 'x-api-key' in headers ? { apiKey: headers['x-api-key'] } : 'sec-websocket-protocol' in headers ? { apiKey: headers['sec-websocket-protocol'].replace('x-api-key-', '') } : { address: headers['x-address'] as `0x${string}`, bio: headers['x-bio'], hostname: headers['x-hostname'] as `${string}:${number}`, plugins, proof: headers['x-proof'], signature: headers['x-signature'] as string, userAgent: headers['x-useragent'] as string, username: headers['x-username'] as string, }
   const isApiKeyAuth = 'apiKey' in auth
   const hasRequiredHeaders = isApiKeyAuth || Boolean(auth.address && auth.hostname && auth.signature && auth.username)
   if (!hasRequiredHeaders) {
@@ -141,12 +140,15 @@ export const handleConnection = async (
     return { address: auth.address, hostname: auth.hostname, res: [409, 'Already connected'] }
   }
   const peer = await Promise.race([
-    verifyClient(node, `${ip.address}:${ip.port}`, auth, apiKey, trace, preferTransport, account, identity, ip, requestedHostname),
+    // The server knows its port even if the config leaves the choice to the system.
+    verifyClient({ ...node, port: server.port ?? node.port }, `${ip.address}:${ip.port}`, auth, apiKey, trace, preferTransport, account, identity, ip, peerManager.askFor(ip.address)),
     new Promise<[number, string]>(resolve => { setTimeout(() => { resolve([408, `Verification timed out after ${VERIFY_TIMEOUT_MS / 1000}s`]) }, VERIFY_TIMEOUT_MS) })
   ])
   if (Array.isArray(peer)) {
     trace.fail(peer[1])
     if (isApiKeyAuth) return { res: peer }
+    // A peer up to 0.1.10 that reached this node by a hostname the node does not know cannot prove who it is, unless it is asked at its own hostname.
+    if (peer[0] === 403 && auth.proof === undefined && isSignedForAnyHostname(auth)) peerManager.connectBack(auth.hostname, ip.address)
     return { hostname: auth.hostname, res: peer }
   }
   const { address, bio, hostname, plugins: verifiedPlugins, userAgent, username } = peer

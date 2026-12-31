@@ -3,6 +3,7 @@ import type { UTPConnection } from 'utp-socket'
 
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { EventEmitter } from 'node:events'
+import utp from 'utp-socket'
 
 import type { Config } from '../../types/hydrabase'
 import type { DhtNodeRepository } from '../db/repositories/DhtNodeRepository'
@@ -10,6 +11,7 @@ import type { DhtNodeRepository } from '../db/repositories/DhtNodeRepository'
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
 import { proveClient, proveServer } from '../protocol/HIP1_Identity'
+import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
 import { closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { DHT_Node } from './dht'
@@ -268,11 +270,13 @@ describe('the hostname that an inbound WebSocket client claims', () => {
 })
 
 describe('the hostname in a UTP greeting', () => {
-  const greet = async (hello: string) => {
+  const greet = async ({ account, advertised }: TestHost) => {
     let isDestroyed = false
     const connection = Object.assign(new EventEmitter(), { destroy: () => { isDestroyed = true }, remoteAddress: '203.0.113.1', setTimeout: () => undefined }) as unknown as UTPConnection
-    const client = UTPClient.authenticateConnectedPeer(connection)
-    connection.emit('data', Buffer.from(`${JSON.stringify({ hello })}\n`))
+    const { address } = new Account(generatePrivateKey())
+    const client = UTPClient.authenticateConnectedPeer(connection, utp(), address, () => undefined)
+    const proof = signLoginProof(account, advertised as Hostname, address, Trace.start('Test greeting', true, true))
+    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: advertised, proof })}\n`))
     return { client: await client, isDestroyed }
   }
 
@@ -280,7 +284,7 @@ describe('the hostname in a UTP greeting', () => {
     const host = new TestHost()
     host.advertised = create(host.port)
 
-    const { client, isDestroyed } = await greet(host.advertised)
+    const { client, isDestroyed } = await greet(host)
 
     expect(client).toMatchObject({ identity: { address: host.account.address, hostname: host.advertised } })
     expect(isDestroyed).toBe(false)
@@ -293,7 +297,7 @@ describe('the hostname in a UTP greeting', () => {
     host.advertised = create(host.port)
     const logs = recordLogs()
 
-    const { client, isDestroyed } = await greet(host.advertised)
+    const { client, isDestroyed } = await greet(host)
 
     expect({ client, isDestroyed, paths: host.paths }).toEqual({ client: false, isDestroyed: true, paths: [] })
     expect(logs.map(({ m }) => m)).toEqual([expect.stringContaining(refusal(host.advertised))])

@@ -3,6 +3,7 @@ import type { UTPConnection } from 'utp-socket'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import net from 'node:net'
+import utp from 'utp-socket'
 
 import type { Config } from '../../types/hydrabase'
 import type PeerManager from '../PeerManager'
@@ -10,6 +11,7 @@ import type PeerManager from '../PeerManager'
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
 import { proveClient, proveServer, verifyClient } from '../protocol/HIP1_Identity'
+import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
 import { closeTestNodes, createTestNode } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { startServer } from './http'
@@ -174,8 +176,10 @@ describe.each([
     let isDestroyed = false
     const connection = Object.assign(new EventEmitter(), { destroy: () => { isDestroyed = true }, remoteAddress: '127.0.0.1' }) as unknown as UTPConnection
 
-    const client = UTPClient.authenticateConnectedPeer(connection)
-    connection.emit('data', Buffer.from(`${JSON.stringify({ hello: startHost() })}\n`))
+    const client = UTPClient.authenticateConnectedPeer(connection, utp(), '0x1', () => undefined)
+    const hello = startHost()
+    const proof = signLoginProof(new Account(generatePrivateKey()), hello, '0x1', quietTrace())
+    connection.emit('data', Buffer.from(`${JSON.stringify({ hello, proof })}\n`))
 
     expect(await client).toBe(false)
     expect(isDestroyed).toBe(true)

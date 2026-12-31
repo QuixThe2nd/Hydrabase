@@ -9,6 +9,21 @@ const PEER_PORT_MAX = 5000
 export const isPeerLocalHostname = (hostname: string): boolean =>
   hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
 
+const isPrivateIPv4Host = (host: string): boolean => {
+  if (!/^\d+\.\d+\.\d+\.\d+$/u.test(host)) return false
+  const [aRaw, bRaw] = host.split('.')
+  const a = Number(aRaw)
+  const b = Number(bRaw)
+  if (a === 10) return true
+  if (a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
+
+/** Whether a host is on this machine or in a private network. Other networks can have another host at the same address. */
+export const isLocalHost = (host: string): boolean => isPeerLocalHostname(host) || isPrivateIPv4Host(host)
+
 /** Returns true if the peer is allowed (localhost or port in range 4000-5000), false otherwise. */
 export const isAllowedPeer = (hostname: string, port: number): boolean =>
   isPeerLocalHostname(hostname) || (port >= PEER_PORT_MIN && port <= PEER_PORT_MAX)
@@ -29,6 +44,30 @@ export const isPeerHostname = (hostname: unknown): hostname is `${string}:${numb
 export const describeInvalidHostname = (hostname: unknown): string => `Invalid hostname ${JSON.stringify(hostname)}`
 
 export const PeerHostnameSchema = z.custom<`${string}:${number}`>(isPeerHostname, { error: ({ input }) => describeInvalidHostname(input) })
+
+/** The same text for every spelling of a host, as a URL has it. An IPv4 address inside an IPv6 one is that IPv4 address. Names are not looked up. */
+const canonicalizeHost = (host: string): string => {
+  const parseUrlHost = (text: string) => URL.parse(`http://${text}`)?.hostname
+  // Final dots change nothing, but a URL keeps them in a name and does not take digits before two of them for an address.
+  const canonicalHost = parseUrlHost((parseUrlHost(host) ?? host).replace(/\.+$/u, '')) ?? host
+  const { high, low } = /^\[::ffff:(?<high>[\da-f]+):(?<low>[\da-f]+)\]$/u.exec(canonicalHost)?.groups ?? {}
+  return high && low ? new URL(`http://${parseInt(high, 16) * 0x10000 + parseInt(low, 16)}`).hostname : canonicalHost
+}
+
+/** The same text for every spelling of a hostname. It leads to the same host. */
+export const canonicalizeHostname = (hostname: `${string}:${number}`): `${string}:${number}` => {
+  const separatorIndex = hostname.lastIndexOf(':')
+  return `${canonicalizeHost(hostname.slice(0, separatorIndex))}:${Number(hostname.slice(separatorIndex + 1))}`
+}
+
+/** The network that belongs to whoever uses this IP address: a /64 for IPv6, because providers assign at least that much, or else only the address. */
+export const getNetwork = (address: string): string => {
+  const host = canonicalizeHost(isIPv6(address) ? `[${address}]` : address)
+  if (!host.startsWith('[')) return host
+  const [start = [], end = []] = host.slice(1, -1).split('::').map(half => half.split(':').filter(Boolean))
+  const zeros = Array.from({ length: 8 - start.length - end.length }, () => '0')
+  return [...start, ...zeros, ...end].slice(0, 4).join(':')
+}
 
 const ipServers = ['https://icanhazip.com', 'https://api.ipify.org']
 const IP_FETCH_TIMEOUT_MS = 3_000

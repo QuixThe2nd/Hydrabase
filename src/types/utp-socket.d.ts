@@ -3,6 +3,12 @@ declare module 'utp-socket' {
   import { Duplex } from 'stream'
 
   export interface UTPConnection extends Duplex {
+    /** Private. Whether `close` was emitted, or is about to be. */
+    _closed: boolean;
+    /** Private. Stops the timers, forgets the connection and emits `close`, once. */
+    _closing(): void;
+    /** Private. The id by which the other side knows this connection. */
+    _sendId: number;
     address(): AddressInfo;
     destroy(): void;
     on(event: 'close' | 'connect' | 'end', listener: () => void): this;

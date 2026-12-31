@@ -6,6 +6,7 @@ import type { MessageEnvelope, Request, Response, SearchResult } from '../types/
 import type { Account } from './crypto/Account'
 import type { Repositories } from './db'
 import type MetadataManager from './metadata'
+import type { Ask } from './networking/http'
 import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 // @ts-expect-error: This is supported by bun
@@ -15,7 +16,7 @@ import { Trace } from '../utils/trace'
 import { BRANCH } from './branch'
 import { buildFailureNotice, ConnectionFailures } from './ConnectionFailures'
 import { authenticatedPeers, normalizeHostname } from './networking/authenticatedPeers'
-import { isAllowedPeer } from './networking/utils'
+import { isAllowedPeer, isPeerHostname } from './networking/utils'
 import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
@@ -23,6 +24,7 @@ import { PeerMessages } from './PeerMessages'
 import { searchPeers } from './peerSearch'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
+import { type Stranger, StrangerDials } from './StrangerDials'
 import { compareVersions, parseHydrabaseUserAgent } from './versioning'
 
 const CURRENT_VERSION = VERSION.trim()
@@ -72,6 +74,7 @@ export default class PeerManager {
   private readonly recentConnectionFailures = new ConnectionFailures()
   private readonly recentPeerAddresses = new Map<`${string}:${number}`, `0x${string}`>()
   private readonly reconnectAttempts = new Reconnects((hostname, trace) => this.reconnect(hostname, trace))
+  private readonly strangerDials = new StrangerDials()
 
   constructor(
     private readonly account: Account, 
@@ -103,15 +106,24 @@ export default class PeerManager {
     // Keep discovery constrained while allowing local development/test ports.
     if (!isAllowedPeer(hostname, port)) return trace.silentFail('Invalid port range')
 
-    const connectionKey = normalizeHostname(_peer)
-    if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
-    this.connectingPeers.add(connectionKey)
-    try {
-      const socket = await this.dialer.dial(_peer, preferTransport, trace)
-      return socket && this.addSocket(socket, trace)
-    } finally {
-      this.connectingPeers.delete(connectionKey)
-    }
+    return await this.dialAndAdd(_peer, trace, preferTransport)
+  }
+
+  /** Asks hosts that an unproven connection from this IP address names, within the limits for all such connections. */
+  public askFor(address: string): Ask {
+    return this.strangerDials.from(address).ask
+  }
+
+  /**
+   * Connects to the host that somebody at the IP address `claimedBy` claimed to be, because a peer up to 0.1.10 cannot always prove that itself.
+   * Anybody can claim to be any host, so this counts towards the same limits as `askFor`, and a host is not dialled at all while its peer is connected.
+   */
+  public connectBack(hostname: `${string}:${number}`, claimedBy: string): void {
+    if (!isPeerHostname(hostname)) return
+    const normalizedHostname = normalizeHostname(hostname)
+    if (this.hasSatisfiedConnection(normalizedHostname)) return
+    const trace = Trace.start(`[PEERS] Connecting back to ${normalizedHostname}`)
+    this.dialAndAdd(normalizedHostname, trace, 'TCP', this.strangerDials.from(claimedBy)).catch((err: unknown) => trace.fail(err instanceof Error ? err.message : String(err)))
   }
 
   public createAndSendMessage(to: `0x${string}`, payload: string, trace: Trace): void {
@@ -313,6 +325,19 @@ export default class PeerManager {
     this.messages.deliverTo(peer, history)
     // Last, because an attempt that fails before this must count, or the peer is dialled every 5 seconds forever.
     this.reconnectAttempts.cancel(normalizedHostname)
+  }
+
+  /** `stranger` is who named this host, unless this node chose to dial it by itself. */
+  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', stranger?: Stranger): Promise<boolean> {
+    const connectionKey = normalizeHostname(hostname)
+    if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
+    this.connectingPeers.add(connectionKey)
+    try {
+      const socket = await this.dialer.dial(hostname, preferTransport, trace, stranger)
+      return socket && this.addSocket(socket, trace)
+    } finally {
+      this.connectingPeers.delete(connectionKey)
+    }
   }
 
   private findConnectedPeer(normalizedHostname: `${string}:${number}`): Peer | undefined {

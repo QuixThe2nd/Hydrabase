@@ -4,6 +4,8 @@ import type { Account } from '../../crypto/Account'
 import { warn } from '../../../utils/log'
 import { Trace } from '../../../utils/trace'
 import { proveClient } from '../../protocol/HIP1_Identity'
+import { signLoginProof } from '../../protocol/HIP1_Identity/loginProof'
+import { fetchPeer } from '../peerFetch'
 
 export default class WebSocketClient implements Socket {
   private static readonly OPEN_TIMEOUT_MS = 30_000
@@ -25,7 +27,7 @@ export default class WebSocketClient implements Socket {
     private readonly onFail: (error: Error) => void
   ) {
     this.trace = trace
-    this._connect(account)
+    this._connect()
   }
 
   static init = (identity: Identity, account: Account, node: Config['node'], localPlugins: string[], trace: Trace): Promise<WebSocketClient> => new Promise<WebSocketClient>((res, rej) => {
@@ -63,11 +65,9 @@ export default class WebSocketClient implements Socket {
   }
 
   // eslint-disable-next-line max-lines-per-function
-  private _connect(account: Account) {
+  private _connect() {
     this.trace.step('Connecting')
-    const authHeaders = Object.fromEntries(
-      Object.entries(proveClient(account, this.node, this.identity.hostname, this.trace, this.localPlugins, true)).filter(([, value]) => typeof value === 'string')
-    ) as Record<string, string>
+    const authHeaders = this.createLoginHeaders()
     const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
     this.socket = new BunWebSocket(`ws://${this.identity.hostname}`, {
       headers: authHeaders,
@@ -122,16 +122,11 @@ export default class WebSocketClient implements Socket {
   private async _fetchRejectionReason() {
     try {
       const httpUrl = `http://${this.identity.hostname}`
-      const authHeaders = Object.fromEntries(
-        Object.entries(proveClient(this.account, this.node, this.identity.hostname, this.trace, this.localPlugins, true)).filter(([, value]) => typeof value === 'string')
-      ) as Record<string, string>
-      const response = await fetch(httpUrl, { 
-        headers: {
-          'Connection': 'upgrade',
-          'Upgrade': 'websocket',
-          ...authHeaders
-        },
-        method: 'GET'
+      const authHeaders = this.createLoginHeaders()
+      const response = await fetchPeer(httpUrl, {
+        'Connection': 'upgrade',
+        'Upgrade': 'websocket',
+        ...authHeaders
       }).catch(() => null)
       
       if (response && response.ok === false) {
@@ -147,5 +142,11 @@ export default class WebSocketClient implements Socket {
   private _flushQueue() {
     const queue = this.retryQueue.splice(0)
     for (const fn of queue) fn()
+  }
+
+  /** The proof names the address of the peer, because the peer may not know the hostname that it was dialled by. */
+  private createLoginHeaders(): Record<string, string> {
+    const headers = proveClient(this.account, this.node, this.identity.hostname, this.trace, this.localPlugins, true)
+    return { ...headers, 'x-proof': signLoginProof(this.account, `${this.node.hostname}:${this.node.port}`, this.identity.address, this.trace) }
   }
 }

@@ -3,6 +3,7 @@ import z from 'zod'
 import type { Config } from '../../../types/hydrabase'
 import type { Trace } from '../../../utils/trace'
 import type { Account } from '../../crypto/Account'
+import type { Ask } from '../../networking/http'
 
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../../../VERSION' with { type: 'text' }
@@ -10,6 +11,8 @@ import { BRANCH, GIT_HASH } from '../../branch'
 import { Signature } from '../../crypto/Signature'
 import { describeInvalidHostname, getIp, isPeerHostname, isPeerLocalHostname, PeerHostnameSchema } from '../../networking/utils'
 import { upgradeHostname } from '../HIP4_HostnameUpgrades'
+import { recoverProofSigner } from './loginProof'
+import { getOwnHostnames } from './ownHostnames'
 
 const VERSION_WITH_HASH = `${VERSION.trim()}+${GIT_HASH}`
 
@@ -83,14 +86,14 @@ export function proveClient(account: Account, node: Config['node'], hostname: `$
 export const verifyClient = async (
   node: Config['node'],
   hostname: string,
-  auth: Auth | { apiKey: string },
+  auth: (Auth & { proof?: string | undefined }) | { apiKey: string },
   apiKey: string | undefined,
   trace: Trace,
   preferTransport: 'TCP' | 'UTP' = node.preferTransport,
   account?: Account,
   identity?: Identity,
   ip?: { address: string },
-  requestedHostname?: `${string}:${number}`
+  ask?: Ask
 ): Promise<[number, string] | Identity> => {
   if ('apiKey' in auth) {
     trace.step('[HIP1] Verifying API')
@@ -102,23 +105,17 @@ export const verifyClient = async (
   trace.step(`[HIP1] Verifying client ${auth.username} running ${auth.userAgent}`)
   trace.step(`[HIP1] Verifying client address ${auth.address}`)
   if (!isPeerHostname(auth.hostname)) return [400, describeInvalidHostname(auth.hostname)]
-  const candidates = new Set<`${string}:${number}`>()
-  if (requestedHostname) candidates.add(requestedHostname)
-  candidates.add(`${node.hostname}:${node.port}`)
-  candidates.add(`${node.ip}:${node.port}`)
-
-  let signatureValid = false
-  for (const candidate of candidates) {
-    const valid = Signature.fromString(auth.signature).verify(`I am connecting to ${candidate}`, auth.address, trace)
-    trace.step(`[HIP1] Signature verify for ${auth.address}: message="I am connecting to ${candidate}" result=${valid}`)
-    if (!valid) continue
-    if (candidate !== `${node.hostname}:${node.port}`) trace.step(`[HIP1] Accepted signature against alternate hostname ${candidate}`)
-    signatureValid = true
-    break
+  const proofSigner = account && auth.proof !== undefined ? recoverProofSigner(auth.proof, auth.hostname, account.address) : undefined
+  if (account && auth.proof !== undefined && proofSigner === undefined) return [400, 'Malformed login proof']
+  if (proofSigner !== auth.address) {
+    if (proofSigner !== undefined) trace.step(`[HIP1] Login proof for ${auth.address} at ${auth.hostname} is by another account or for another node`)
+    // Peers up to 0.1.10 only sign the hostname that they dialled. Any node can pass that login on, so it must be a hostname of this one.
+    const signature = Signature.fromString(auth.signature)
+    const dialled = getOwnHostnames(node, identity?.hostname, ip?.address).find(own => signature.message === `I am connecting to ${own}`) ?? `${node.hostname}:${node.port}`
+    if (!signature.verify(`I am connecting to ${dialled}`, auth.address, trace)) return [403, 'Failed to authenticate address']
   }
-  if (!signatureValid) return [403, 'Failed to authenticate address']
   if (account && identity && ip) {
-    const isHostnameValid = await upgradeHostname(hostname, auth, trace, preferTransport, identity, ip)
+    const isHostnameValid = await upgradeHostname(hostname, auth, trace, preferTransport, identity, ip, ask)
     if (Array.isArray(isHostnameValid)) return isHostnameValid
   }
   return auth

@@ -6,11 +6,13 @@ import type { Account } from './crypto/Account'
 import type MetadataManager from './metadata'
 import type { PeerMap } from './PeerMap'
 import type { Identity } from './protocol/HIP1_Identity'
+import type { Stranger } from './StrangerDials'
 
 import { normalizeHostname } from './networking/authenticatedPeers'
 import { authenticatePeer } from './networking/http'
 import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
+import { signLoginProof } from './protocol/HIP1_Identity/loginProof'
 
 /** Opens connections to peers: checks that a peer should be dialled, authenticates it, and tries both transports. */
 export class PeerDialer {
@@ -23,7 +25,8 @@ export class PeerDialer {
     private readonly utpSocket: null | UTPSocket,
   ) {}
 
-  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace): Promise<false | Socket> {
+  /** `stranger` is who named this host, unless this node chose to dial it by itself. */
+  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, stranger?: Stranger): Promise<false | Socket> {
     trace.step(`[PEERS][CONNECT] Creating socket to ${hostname} (prefer ${preferTransport})`)
     const normalizedHostname = normalizeHostname(hostname)
     const refusal = this.refuseHostname(normalizedHostname)
@@ -33,12 +36,12 @@ export class PeerDialer {
     }
 
     trace.step(`[PEERS][CONNECT] Authenticating ${normalizedHostname} using ${preferTransport}`)
-    const identity = await authenticatePeer(hostname, preferTransport, trace)
+    const identity = await authenticatePeer(hostname, preferTransport, trace, stranger?.ask)
     if (Array.isArray(identity)) {
       trace.step(`[PEERS][CONNECT] Authentication failed for ${normalizedHostname} (${preferTransport}): ${identity[1]}`)
       return trace.softFail(identity[1])
     }
-    const identityRefusal = this.refuseIdentity(normalizedHostname, identity)
+    const identityRefusal = this.refuseIdentity(normalizedHostname, identity, stranger)
     if (identityRefusal) {
       trace.step(`[PEERS][CONNECT] ${identityRefusal}`)
       return trace.softFail(identityRefusal)
@@ -78,10 +81,12 @@ export class PeerDialer {
   }
 
   /** Returns why the peer found at this address should not be connected to, if so. */
-  private refuseIdentity(hostname: `${string}:${number}`, identity: Identity): string | undefined {
+  private refuseIdentity(hostname: `${string}:${number}`, identity: Identity, stranger?: Stranger): string | undefined {
     if (this.peers.has(identity.address)) return `[PEERS] Already connected/connecting to peer ${identity.username} ${identity.address} ${identity.hostname}`
     if (identity.address === this.account.address) return `[PEERS] Not connecting to self ${identity.address}`
     if (this.isOwnHostname(identity.hostname) || (identity.hostname !== hostname && this.knownPeers.has(identity.hostname))) return `[PEERS] Not connecting to self ${hostname}`
+    // Last, because it uses up the only connection that strangers can cause to this host within a minute.
+    if (stranger && !stranger.mayConnectTo(identity.hostname)) return `[PEERS] Not connecting to ${identity.hostname} for a stranger again`
     return undefined
   }
 
@@ -95,7 +100,9 @@ export class PeerDialer {
     const socketIdentity: SharedIdentity = { ...identity, bio: identity.bio }
     if (transport === 'TCP') return await WebSocketClient.init(socketIdentity, this.account, this.nodeConfig, this.metadataManager.installedPlugins.map(plugin => plugin.id), trace)
     if (!this.utpSocket) return 'UTP unavailable in current runtime'
-    return await UTPClient.connectToAuthenticatedPeer(socketIdentity, this.utpSocket, `${this.nodeConfig.hostname}:${this.nodeConfig.port}`, trace)
+    const ownHostname = `${this.nodeConfig.hostname}:${this.nodeConfig.port}` as const
+    const greeting = { hello: ownHostname, proof: signLoginProof(this.account, ownHostname, identity.address, trace) }
+    return await UTPClient.connectToAuthenticatedPeer(socketIdentity, this.utpSocket, greeting, trace)
   }
 
   private async tryTransport(hostname: `${string}:${number}`, normalizedHostname: `${string}:${number}`, transport: 'TCP' | 'UTP', identity: Identity, trace: Trace, phase: 'Fallback' | 'Primary'): Promise<Socket | string> {

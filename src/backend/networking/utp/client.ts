@@ -3,7 +3,16 @@ import type { UTPConnection, UTPSocket } from 'utp-socket'
 import type { Identity, Socket } from '../../../types/hydrabase'
 
 import { Trace } from '../../../utils/trace'
-import { authenticateServerHTTP } from '../http'
+import { recoverProofSigner } from '../../protocol/HIP1_Identity/loginProof'
+import { type Ask, authenticateServerHTTP } from '../http'
+import { resetConnection } from './reset'
+
+interface Greeting {
+  /** Whatever the peer sent, or `undefined` if it sent none. */
+  proof: unknown
+  remainingBuffer: string
+  serviceHostname: `${string}:${number}`
+}
 
 export class UTPClient implements Socket {
   private static readonly CONNECT_TIMEOUT_MS = 8_000
@@ -29,7 +38,11 @@ export class UTPClient implements Socket {
     conn.on('data', data => this.handleData(data.toString()))
   }
   static readonly authenticateConnectedPeer = async (
-    conn: UTPConnection
+    conn: UTPConnection,
+    utpSocket: UTPSocket,
+    ownAddress: `0x${string}`,
+    connectBack: (hostname: `${string}:${number}`) => void,
+    ask?: Ask
   ): Promise<false | UTPClient> => {
     const trace = Trace.start(`[UTP] Authenticating inbound connection from ${conn.remoteAddress}`)
     // Wait for the connecting peer's in-band greeting containing its service hostname.
@@ -41,19 +54,37 @@ export class UTPClient implements Socket {
       conn.destroy()
       return false
     }
-    const { remainingBuffer, serviceHostname } = greetingResult
+    const { proof, remainingBuffer, serviceHostname } = greetingResult
+    if (proof === undefined) {
+      // Peers up to 0.1.10 do not send one, and anybody can name any host. Once it is reset, the peer accepts a connection from this node.
+      trace.softFail(`[UTP] Rejected inbound connection without a proof for ${serviceHostname}, connecting to that host instead`)
+      resetConnection(conn, utpSocket)
+      connectBack(serviceHostname)
+      return false
+    }
+    const proofSigner = recoverProofSigner(proof, serviceHostname, ownAddress)
+    if (proofSigner === undefined) {
+      trace.fail(`[UTP] Rejected inbound connection with a malformed proof for ${serviceHostname}`)
+      resetConnection(conn, utpSocket)
+      return false
+    }
     trace.step(`[UTP] Received greeting, authenticating service at ${serviceHostname}`)
-    const identity = await authenticateServerHTTP(serviceHostname, trace)
+    const identity = await authenticateServerHTTP(serviceHostname, trace, ask)
     if (Array.isArray(identity)) {
       trace.fail(`[UTP] Rejected unauthenticated inbound connection from ${serviceHostname}: ${identity[1]}`)
       conn.destroy()
+      return false
+    }
+    if (proofSigner !== identity.address) {
+      trace.fail(`[UTP] Rejected inbound connection with an invalid proof for ${serviceHostname}`)
+      resetConnection(conn, utpSocket)
       return false
     }
     trace.step(`[UTP] Authenticated inbound peer ${identity.username} (${identity.address})`)
     trace.success()
     return new UTPClient({ ...identity, bio: identity.bio, hostname: serviceHostname }, conn, remainingBuffer)
   }
-  static readonly connectToAuthenticatedPeer = (identity: Identity, utpSocket: UTPSocket, localHostname: `${string}:${number}`, trace: Trace): Promise<UTPClient> => new Promise<UTPClient>((res, rej) => {
+  static readonly connectToAuthenticatedPeer = (identity: Identity, utpSocket: UTPSocket, greeting: { hello: `${string}:${number}`; proof: string }, trace: Trace): Promise<UTPClient> => new Promise<UTPClient>((res, rej) => {
     trace.step(`[UTP] Establishing outbound connection to ${identity.hostname}`)
     const [host, portStr] = identity.hostname.split(':') as [string, `${number}`]
     const conn = utpSocket.connect(Number(portStr), host)
@@ -70,7 +101,7 @@ export class UTPClient implements Socket {
       settled = true
       clearTimeout(connectTimeout)
       trace.step('[UTP] Connection established, sending greeting')
-      conn.write(`${JSON.stringify({ hello: localHostname })}${UTPClient.FRAME_DELIMITER}`)
+      conn.write(`${JSON.stringify(greeting)}${UTPClient.FRAME_DELIMITER}`)
       res(new UTPClient(identity, conn))
     })
     conn.on('error', err => {
@@ -140,7 +171,7 @@ export class UTPClient implements Socket {
   private static readonly readServiceHostnameFromGreeting = (
     conn: UTPConnection,
     trace: Trace
-  ): Promise<null | { remainingBuffer: string; serviceHostname: `${string}:${number}` }> => new Promise(resolve => {
+  ): Promise<Greeting | null> => new Promise(resolve => {
     const MAX_GREETING_BYTES = 4_096
     let settled = false
     let timer: NodeJS.Timeout | null = null
@@ -148,7 +179,7 @@ export class UTPClient implements Socket {
 
     let onData: ((chunk: Buffer) => void) | null = null
 
-    const finish = (result: null | { remainingBuffer: string; serviceHostname: `${string}:${number}` }): void => {
+    const finish = (result: Greeting | null): void => {
       if (settled) return
       settled = true
       if (timer !== null) clearTimeout(timer)
@@ -170,9 +201,9 @@ export class UTPClient implements Socket {
       try {
         const parsed: unknown = JSON.parse(frame)
         if (typeof parsed === 'object' && parsed !== null && 'hello' in parsed) {
-          const { hello } = parsed as Record<string, unknown>
+          const { hello, proof } = parsed as Record<string, unknown>
           if (typeof hello === 'string' && hello.includes(':')) {
-            finish({ remainingBuffer, serviceHostname: hello as `${string}:${number}` })
+            finish({ proof, remainingBuffer, serviceHostname: hello as `${string}:${number}` })
             return
           }
         }
