@@ -72,6 +72,15 @@ it('handles missing metadata without an empty image or a zero rating', async () 
   expect(app.text()).not.toContain('View on TMDB')
 })
 
+it.each([['movies', movie], ['shows', show]] as const)('shows the confidence of %s like the average above them', async (type, film) => {
+  await start(`/search/${type}`)
+  await search(film.name, [{ ...film, confidence: 0.90999999 }])
+  await app.click(film.name)
+  expect(app.text()).not.toContain('0.90999999')
+  // The average, the table and the details.
+  expect(app.text().match(/91\.0%/gu)).toHaveLength(3)
+})
+
 it.each([
   ['javascript', 'alert(1)'],
   ['http', '//www.themoviedb.org/movie/123'],

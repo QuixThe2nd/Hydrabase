@@ -4,14 +4,16 @@ import { useId, useState } from 'react'
 import type { Movie, Show } from '../../types/hydrabase-schemas'
 
 import { ACCENT, BG3, BORD, confColor, panel, TEXT } from '../theme'
+import { fmtFound } from '../utils'
 
 type Film = Movie | Show
 
 const secondary = '#94a9bc'
+const percent = (confidence: number) => `${(confidence * 100).toFixed(1)}%`
 const technical = (film: Film) => [
   ['Popularity', film.popularity],
   ['Soul ID', film.soul_id],
-  ['Confidence', film.confidence],
+  ['Confidence', percent(film.confidence)],
   ['Plugin ID', film.plugin_id],
   ['release_date' in film ? 'Movie ID' : 'Show ID', film.id],
 ] as const
@@ -82,7 +84,7 @@ export const FilmResults = ({ elapsed, films, type }: { elapsed: null | number; 
   const avg = films.reduce((sum, film) => sum + film.confidence, 0) / films.length
   return <>
     <div style={{ color: secondary, fontSize: 12 }}>
-      {films.length} {films.length === 1 ? type.slice(0, -1) : type} found · {elapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avg) }}>{(avg * 100).toFixed(1)}%</span>
+      {fmtFound(films.length, type)} · {elapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avg) }}>{percent(avg)}</span>
     </div>
     <div style={panel({ containerType: 'inline-size' })}>
       <table aria-label={`${type} found`} className="film-table">
@@ -101,7 +103,7 @@ const filmStyles = `
   .film-search .fbtn { font-size: 12px; min-height: 28px; }
   .film-search .fbtn:not(.on) { color: ${TEXT}; }
   .film-search .fbtn.on { font-weight: 700; border-color: ${ACCENT}; }
-  .film-search :is(button, input, a) { scroll-margin-block-end: 64px; }
+  .film-search :is(button, input, a) { scroll-margin-block-end: calc(64px + var(--status-wrap)); }
   .film-search :focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
   .film-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 12px; line-height: 1.5; text-align: start; }
   .film-table th { text-align: start; color: ${secondary}; text-transform: uppercase; font-size: 10px; letter-spacing: .06em; padding: 8px; }
@@ -135,15 +137,6 @@ const filmStyles = `
     .film-row td:first-child { grid-row: span 4; }
     .film-votes { display: inline; }
     .film-details { grid-template-columns: minmax(0, 1fr); padding: 12px; }
-  }
-  @media (max-width: 640px) {
-    .film-search input { font-size: 16px !important; }
-    .search-sidebar { width: 76px !important; overflow-y: auto; }
-    .search-sidebar > :first-child { padding: 12px 0 !important; text-align: center; }
-    .search-sidebar > :first-child span { display: inline-block; line-height: 1.1; width: 6ch; word-break: break-all; }
-    .search-sidebar > :first-child img, .search-sidebar > :last-child, .search-sidebar nav + div { display: none !important; }
-    .search-sidebar nav button { flex-direction: column; font-size: 11px !important; gap: 4px !important; padding: 8px 0 !important; }
-    .search-sidebar nav span { margin-left: 0 !important; }
   }
   @media (prefers-reduced-motion: reduce) { .film-search * { animation: none !important; transition: none !important; } }
 `

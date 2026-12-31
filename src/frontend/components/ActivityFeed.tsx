@@ -95,7 +95,7 @@ export const ActivityFeed = ({ eventLog }: Props) => {
   const latest = eventLog[eventLog.length - 1]
 
   return (
-    <div style={{ background: '#010409', borderTop: `1px solid ${BORD}`, bottom: 28, left: 0, position: 'fixed', right: 0, zIndex: 47 }}>
+    <div style={{ background: '#010409', borderTop: `1px solid ${BORD}` }}>
       {expanded && (
         <div>
           <ActivityTabs eventLogCount={eventLog.length} onTabSelect={setTab} tab={tab} traceCount={traces.length} />

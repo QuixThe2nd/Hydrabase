@@ -2,6 +2,7 @@ import ipLookup from '@iplookup/country'
 import { countryCodeEmoji } from 'country-code-emoji'
 
 import type { Config, NodeStats, PartialNodeStats, RuntimeConfigEnvVar } from '../types/hydrabase'
+import type { SearchType } from './types'
 
 import { toRuntimeConfigEnvVars } from '../types/configEnv'
 
@@ -21,6 +22,12 @@ export const fmtBytes = (bytes: number): string => bytes > 1024 * 1024
   : `${bytes}B`
 
 export const shortAddr = (a?: null | string): string => a ? `${a.slice(0, 10)}…${a.slice(-6)}` : '—'
+
+/** Such as "1 track found". `artist.tracks` and `album.tracks` find tracks too. */
+export const fmtFound = (count: number, type: SearchType): string => {
+  const plural = type.slice(type.indexOf('.') + 1)
+  return `${count} ${count === 1 ? plural.slice(0, -1) : plural} found`
+}
 
 const fmtDuration = (totalSeconds: number): string => {
   const seconds = Math.max(0, Math.floor(totalSeconds))
