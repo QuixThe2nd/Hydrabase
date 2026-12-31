@@ -8,9 +8,11 @@ import { ArtistRepository } from './repositories/ArtistRepository'
 import { AuthenticatedPeerRepository } from './repositories/AuthenticatedPeerRepository'
 import { DhtNodeRepository } from './repositories/DhtNodeRepository'
 import { MessageReadStateRepository } from './repositories/MessageReadStateRepository'
+import { MovieRepository } from './repositories/MovieRepository'
 import { PeerRepository } from './repositories/PeerRepository'
 import { SearchHistoryRepository } from './repositories/SearchHistoryRepository'
 import { SettingsRepository } from './repositories/SettingsRepository'
+import { ShowRepository } from './repositories/ShowRepository'
 import { StatsRepository } from './repositories/StatsRepository'
 import { TrackRepository } from './repositories/TrackRepository'
 import { WsServerRepository } from './repositories/WsServerRepository'
@@ -23,10 +25,12 @@ export interface Repositories {
   authenticatedPeer: AuthenticatedPeerRepository
   dhtNode: DhtNodeRepository
   messageReadState: MessageReadStateRepository
+  movie: MovieRepository
   onVotesChanged: (handler: () => void) => void
   peer: PeerRepository
   searchHistory: SearchHistoryRepository
   settings: SettingsRepository
+  show: ShowRepository
   stats: StatsRepository
   track: TrackRepository
   wsServer: WsServerRepository
@@ -52,10 +56,12 @@ export const startDatabase = async (pluginConfidenceFormula: string): Promise<Re
     authenticatedPeer: new AuthenticatedPeerRepository(db),
     dhtNode: new DhtNodeRepository(db),
     messageReadState: new MessageReadStateRepository(db),
+    movie: new MovieRepository(db),
     onVotesChanged,
     peer: new PeerRepository(db, pluginConfidenceFormula),
     searchHistory: new SearchHistoryRepository(db),
     settings: new SettingsRepository(db),
+    show: new ShowRepository(db),
     stats: new StatsRepository(db),
     track,
     wsServer: new WsServerRepository(db),

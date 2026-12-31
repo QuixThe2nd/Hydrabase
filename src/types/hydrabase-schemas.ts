@@ -51,6 +51,29 @@ export const AlbumSearchResultSchema = z.object({
   total_tracks: z.number()
 })
 
+/** TMDB often lacks a poster, date or overview. Those are empty then. */
+const filmFields = {
+  address: z.string().startsWith('0x').transform(v => v as `0x${string}`),
+  confidence: z.number().min(-1).max(1),
+  external_urls: z.object({ tmdb: z.url() }).partial(),
+  genres: z.array(z.string()),
+  id: z.string(),
+  image_url: z.string(),
+  name: z.string(),
+  original_language: z.string(),
+  original_name: z.string(),
+  overview: z.string(),
+  plugin_id: z.string(),
+  popularity: z.number(),
+  soul_id: z.string(),
+  vote_average: z.number(),
+  vote_count: z.number()
+}
+
+export const MovieSearchResultSchema = z.object({ ...filmFields, release_date: z.string() })
+
+export const ShowSearchResultSchema = z.object({ ...filmFields, first_air_date: z.string() })
+
 /** A plugin has only the methods for what its service offers. */
 export interface MetadataPlugin {
   albumTracks?: (id: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
@@ -91,6 +114,7 @@ export const MessageEnvelopeSchema = z.object({
 export type Album = z.infer<typeof AlbumSearchResultSchema>
 export type Artist = z.infer<typeof ArtistSearchResultSchema>
 export type MessageEnvelope = z.infer<typeof MessageEnvelopeSchema>
+export type Movie = z.infer<typeof MovieSearchResultSchema>
 export interface PendingRequest<T extends Request['type']> {
   resolve: (value: false | Response<T>) => void
   startedAt: number
@@ -139,4 +163,5 @@ export interface SearchResultsProps {
   searchResults: null | unknown[]
   searchType: Request['type']
 }
+export type Show = z.infer<typeof ShowSearchResultSchema>
 export type Track = z.infer<typeof TrackSearchResultSchema>

@@ -9,6 +9,7 @@ import { Trace } from '../utils/trace'
 import { Account, getPrivateKey } from './crypto/Account'
 import { startDatabase } from './db'
 import { startDevWatchers } from './devWatch'
+import { startFilmExpiry } from './filmExpiry'
 import { joinNetwork } from './joinNetwork'
 import MetadataManager from './metadata'
 import ITunes from './metadata/plugins/iTunes'
@@ -110,6 +111,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const runtimeSettings = new RuntimeSettingsManager(CONFIG, repos, formula => repos.peer.setPluginConfidenceFormula(formula), envLockedPaths)
   runtimeSettings.loadFromStorage()
   if (!envLockedPaths.includes('telemetry')) initTelemetry(CONFIG.telemetry)
+  startFilmExpiry(repos)
   authenticatedPeers.init(repos.authenticatedPeer)
   // Read before any peer can connect: each new connection changes the stored list.
   const cachedPeers = repos.wsServer.getAll()
