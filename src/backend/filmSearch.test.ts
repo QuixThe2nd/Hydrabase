@@ -1,58 +1,12 @@
 /* eslint-disable max-lines-per-function */
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test'
 
-import type { MetadataPlugin, Movie, Request, Show } from '../types/hydrabase-schemas'
-
-import { captureLogs, closeTestNodes, createApiClient, createRemotePeer, createTestNode, type RemotePeer } from './testing/peerManager'
+import { ask, createFilmPlugin, movie, MUSIC_PLUGIN, show } from './testing/films'
+import { captureLogs, closeTestNodes, createApiClient, createRemotePeer, createTestNode } from './testing/peerManager'
 import { runNode, startPeer, stopAll } from './testing/runNode'
-
-type PluginResult<T> = Omit<T, 'address' | 'soul_id'>
 
 const DAY_MS = 86_400_000
 const V3_KEY = '0123456789abcdef0123456789abcdef'
-
-const film = (id: string) => ({
-  confidence: 1,
-  external_urls: { tmdb: `https://www.themoviedb.org/movie/${id}` },
-  genres: ['Drama'],
-  id,
-  image_url: '',
-  name: `Fight ${id}`,
-  original_language: 'en',
-  original_name: `Kampf ${id}`,
-  overview: '',
-  plugin_id: 'films',
-  popularity: 1.5,
-  vote_average: 8.4,
-  vote_count: 3,
-})
-const movie = (id: string): PluginResult<Movie> => ({ ...film(id), release_date: '' })
-const show = (id: string): PluginResult<Show> => ({ ...film(id), first_air_date: '' })
-
-/** A plugin for films only. It has no methods for music. */
-const createFilmPlugin = (ids: string[]) => {
-  const queries: string[] = []
-  const find = <T>(create: (id: string) => T) => (query: string) => {
-    queries.push(query)
-    return Promise.resolve(ids.map(create))
-  }
-  const plugin: MetadataPlugin = { id: 'films', searchMovies: find(movie), searchShows: find(show) }
-  return { plugin, queries }
-}
-
-/** A plugin for one type of music only. */
-const MUSIC_PLUGIN: MetadataPlugin = {
-  id: 'music',
-  searchArtists: () => Promise.resolve([{ confidence: 1, external_urls: {}, followers: 0, genres: [], id: '1', image_url: '', name: 'Artist', plugin_id: 'music', popularity: 0 }]),
-}
-
-/** Asks the node as `client` would, and returns its answer. */
-const ask = async (client: RemotePeer, request: Request) => {
-  client.take()
-  client.send({ nonce: 7, request })
-  while (!client.received.some(({ payload }) => payload.response)) await Bun.sleep(1)
-  return client.received.filter(({ payload }) => payload.response).map(({ nonce, payload }) => ({ nonce, response: payload.response }))
-}
 
 afterEach(async () => {
   setSystemTime()
@@ -73,9 +27,9 @@ describe.each(['movies', 'shows'] as const)('searching for %s', type => {
     expect(repos.searchHistory.getAll()).toEqual([expect.objectContaining({ query: 'fight', resultCount: 2, type })])
   })
 
-  it('sends a connected peer nothing, and does not wait for it', async () => {
+  it('sends a connected peer without TMDB nothing, and does not wait for it', async () => {
     const { connect, node } = createTestNode({ plugins: [createFilmPlugin(['1']).plugin] })
-    const peer = createRemotePeer('silent', () => undefined)
+    const peer = createRemotePeer('silent', () => undefined, { plugins: ['iTunes'] })
     await connect(peer)
     peer.take()
 
@@ -85,12 +39,12 @@ describe.each(['movies', 'shows'] as const)('searching for %s', type => {
     expect(peer.take()).toEqual([])
   })
 
-  it('gives a peer an empty answer at once, without asking the plugins', async () => {
+  it('gives a peer without TMDB an empty answer at once, without asking the plugins', async () => {
     const { plugin, queries } = createFilmPlugin(['1'])
     const { connect, node } = createTestNode({ plugins: [plugin] })
     await node.search(type, 'fight')
     queries.splice(0)
-    const peer = createRemotePeer('curious')
+    const peer = createRemotePeer('curious', undefined, { plugins: ['iTunes'] })
     await connect(peer)
 
     expect(await ask(peer, { query: 'fight', type })).toEqual([{ nonce: 7, response: [] }])
