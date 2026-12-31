@@ -51,14 +51,15 @@ export const AlbumSearchResultSchema = z.object({
   total_tracks: z.number()
 })
 
+/** A plugin has only the methods for what its service offers. */
 export interface MetadataPlugin {
-  albumTracks: (id: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
-  artistAlbums: (id: string) => Promise<Omit<Album, 'address' | 'soul_id'>[]>
-  artistTracks: (id: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
+  albumTracks?: (id: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
+  artistAlbums?: (id: string) => Promise<Omit<Album, 'address' | 'soul_id'>[]>
+  artistTracks?: (id: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
   id: string
-  searchAlbums: (query: string) => Promise<Omit<Album, 'address' | 'soul_id'>[]>
-  searchArtists: (query: string) => Promise<Omit<Artist, 'address' | 'soul_id'>[]>
-  searchTracks: (query: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
+  searchAlbums?: (query: string) => Promise<Omit<Album, 'address' | 'soul_id'>[]>
+  searchArtists?: (query: string) => Promise<Omit<Artist, 'address' | 'soul_id'>[]>
+  searchTracks?: (query: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
 }
 
 
