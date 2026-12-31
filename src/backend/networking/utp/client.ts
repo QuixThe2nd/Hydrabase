@@ -4,14 +4,15 @@ import type { Identity, Socket } from '../../../types/hydrabase'
 
 import { Trace } from '../../../utils/trace'
 import { recoverProofSigner } from '../../protocol/HIP1_Identity/loginProof'
+import { EarlyMessages } from '../EarlyMessages'
 import { type Ask, authenticateServerHTTP } from '../http'
 import { splitHostname } from '../utils'
 import { resetConnection } from './reset'
 
 interface Greeting {
+  early: EarlyMessages
   /** Whatever the peer sent, or `undefined` if it sent none. */
   proof: unknown
-  remainingBuffer: string
   serviceHostname: `${string}:${number}`
 }
 
@@ -23,8 +24,7 @@ export class UTPClient implements Socket {
   private readonly messageHandlers: ((message: string) => void)[] = []
   private receiveBuffer = ''
 
-  private constructor(public readonly identity: Identity, private readonly conn: UTPConnection, initialBuffer = '') {
-    this.receiveBuffer = initialBuffer
+  private constructor(public readonly identity: Identity, private readonly conn: UTPConnection, private readonly early: EarlyMessages) {
     conn.setTimeout(120_000, () => {
       const trace = Trace.start(`[UTP] Connection timed out for ${identity.address}`)
       this.close()
@@ -36,8 +36,8 @@ export class UTPClient implements Socket {
       this.close()
       trace.fail('Closed errored connection')
     })
-    conn.on('data', data => this.handleData(data.toString()))
   }
+  // eslint-disable-next-line max-lines-per-function
   static readonly authenticateConnectedPeer = async (
     conn: UTPConnection,
     utpSocket: UTPSocket,
@@ -49,13 +49,13 @@ export class UTPClient implements Socket {
     // Wait for the connecting peer's in-band greeting containing its service hostname.
     // remotePort is the ephemeral source port, not the peer's service port, so we cannot
     // call authenticateServerHTTP against remoteAddress:remotePort.
-    const greetingResult = await UTPClient.readServiceHostnameFromGreeting(conn, trace)
+    const greetingResult = await UTPClient.readServiceHostnameFromGreeting(conn, utpSocket, trace)
     if (!greetingResult) {
       trace.fail('[UTP] Rejected inbound connection: missing or invalid greeting')
       conn.destroy()
       return false
     }
-    const { proof, remainingBuffer, serviceHostname } = greetingResult
+    const { early, proof, serviceHostname } = greetingResult
     if (proof === undefined) {
       // Peers up to 0.1.10 do not send one, and anybody can name any host. Once it is reset, the peer accepts a connection from this node.
       trace.softFail(`[UTP] Rejected inbound connection without a proof for ${serviceHostname}, connecting to that host instead`)
@@ -73,6 +73,7 @@ export class UTPClient implements Socket {
     const identity = await authenticateServerHTTP(serviceHostname, trace, ask)
     if (Array.isArray(identity)) {
       trace.fail(`[UTP] Rejected unauthenticated inbound connection from ${serviceHostname}: ${identity[1]}`)
+      early.drop()
       conn.destroy()
       return false
     }
@@ -81,9 +82,13 @@ export class UTPClient implements Socket {
       resetConnection(conn, utpSocket)
       return false
     }
+    if (early.isDropped) {
+      trace.fail(`[UTP] Rejected inbound connection from ${serviceHostname}, which ended or sent too much before its login was checked`)
+      return false
+    }
     trace.step(`[UTP] Authenticated inbound peer ${identity.username} (${identity.address})`)
     trace.success()
-    return new UTPClient({ ...identity, bio: identity.bio, hostname: serviceHostname }, conn, remainingBuffer)
+    return new UTPClient({ ...identity, bio: identity.bio, hostname: serviceHostname }, conn, early)
   }
   static readonly connectToAuthenticatedPeer = (identity: Identity, utpSocket: UTPSocket, greeting: { hello: `${string}:${number}`; proof: string }, trace: Trace): Promise<UTPClient> => new Promise<UTPClient>((res, rej) => {
     trace.step(`[UTP] Establishing outbound connection to ${identity.hostname}`)
@@ -103,7 +108,7 @@ export class UTPClient implements Socket {
       clearTimeout(connectTimeout)
       trace.step('[UTP] Connection established, sending greeting')
       conn.write(`${JSON.stringify(greeting)}${UTPClient.FRAME_DELIMITER}`)
-      res(new UTPClient(identity, conn))
+      res(new UTPClient(identity, conn, UTPClient.keepEarlyMessages(conn, utpSocket)))
     })
     conn.on('error', err => {
       if (settled) return
@@ -129,6 +134,14 @@ export class UTPClient implements Socket {
     }
 
     return { frames, rest: buffer.slice(cursor) }
+  }
+  /** Keeps `first` and what arrives after it. A peer that sends too much is cut off at once, because it may ignore a `destroy`. */
+  private static readonly keepEarlyMessages = (conn: UTPConnection, utpSocket: UTPSocket, first = ''): EarlyMessages => {
+    const early = new EarlyMessages(() => resetConnection(conn, utpSocket))
+    early.hold(first)
+    conn.on('data', early.hold)
+    conn.once('close', early.drop)
+    return early
   }
   private static readonly parseNextLegacyFrame = (buffer: string, start: number):
     { complete: false } | { complete: true; frame: string; nextCursor: number } => {
@@ -171,6 +184,7 @@ export class UTPClient implements Socket {
   // eslint-disable-next-line max-lines-per-function
   private static readonly readServiceHostnameFromGreeting = (
     conn: UTPConnection,
+    utpSocket: UTPSocket,
     trace: Trace
   ): Promise<Greeting | null> => new Promise(resolve => {
     const MAX_GREETING_BYTES = 4_096
@@ -198,13 +212,13 @@ export class UTPClient implements Socket {
       const delimiterIndex = buffer.indexOf(UTPClient.FRAME_DELIMITER)
       if (delimiterIndex === -1) return
       const frame = buffer.slice(0, delimiterIndex)
-      const remainingBuffer = buffer.slice(delimiterIndex + 1)
       try {
         const parsed: unknown = JSON.parse(frame)
         if (typeof parsed === 'object' && parsed !== null && 'hello' in parsed) {
           const { hello, proof } = parsed as Record<string, unknown>
           if (typeof hello === 'string' && hello.includes(':')) {
-            finish({ proof, remainingBuffer, serviceHostname: hello as `${string}:${number}` })
+            // More can arrive before whoever waits for the greeting goes on.
+            finish({ early: UTPClient.keepEarlyMessages(conn, utpSocket, buffer.slice(delimiterIndex + 1)), proof, serviceHostname: hello as `${string}:${number}` })
             return
           }
         }
@@ -224,14 +238,17 @@ export class UTPClient implements Socket {
   })
 
   public readonly close = () => {
+    this.early.drop()
     this.conn.destroy()
   }
   public readonly onClose = (handler: () => void) => this.closeHandlers.push(handler)
 
   public readonly onMessage = (handler: (message: string) => void) => {
     this.messageHandlers.push(handler)
-    this.flushFrames()
-    this.flushLegacyJsonFrames()
+    if (this.messageHandlers.length > 1) return
+    this.conn.removeListener('data', this.early.hold)
+    this.conn.on('data', data => this.handleData(data.toString()))
+    this.handleData(this.early.take().join(''))
   }
 
   public readonly send = (message: string) => {
@@ -239,7 +256,6 @@ export class UTPClient implements Socket {
   }
 
   private readonly flushFrames = (): void => {
-    if (this.messageHandlers.length === 0) return
     for (;;) {
       const delimiterIndex = this.receiveBuffer.indexOf(UTPClient.FRAME_DELIMITER)
       if (delimiterIndex === -1) return
@@ -251,7 +267,7 @@ export class UTPClient implements Socket {
   }
 
   private readonly flushLegacyJsonFrames = (): void => {
-    if (this.messageHandlers.length === 0 || this.receiveBuffer.length === 0) return
+    if (this.receiveBuffer.length === 0) return
 
     const { frames, rest } = UTPClient.extractLegacyJsonFrames(this.receiveBuffer)
     if (frames.length === 0) return

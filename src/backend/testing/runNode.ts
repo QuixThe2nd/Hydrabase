@@ -18,6 +18,7 @@ import { SettingsRepository } from '../db/repositories/SettingsRepository'
 import { WsServerRepository } from '../db/repositories/WsServerRepository'
 import { schema } from '../db/schema'
 import { proveServer } from '../protocol/HIP1_Identity'
+import { Inbox } from './inbox'
 
 type Hostname = `${string}:${number}`
 
@@ -208,14 +209,19 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {},
 /** The settings of a peer that advertises this hostname. */
 export const createPeerConfig = (hostname: string, port: number): Config['node'] => ({ connectMessage: '', hostname, ip: '127.0.0.1', listenAddress: '127.0.0.1', port, preferTransport: 'TCP', username: 'TestPeer' })
 
-/** A remote peer that authenticates and accepts connections. Holds its auth answer until `answer` is called if `isHeld`. */
-export const startPeer = ({ isHeld = false } = {}) => {
-  const account = new Account(generatePrivateKey())
+/**
+ * A remote peer that authenticates and accepts connections. Holds its auth answer until `answer` is called if `isHeld`.
+ * Sends `early` as soon as a node has logged in. The node has read all of that once `arrived` resolves.
+ */
+export const startPeer = ({ account = new Account(generatePrivateKey()), early = [], isHeld = false }: { account?: Account; early?: string[]; isHeld?: boolean } = {}) => {
+  const arrived = Promise.withResolvers<undefined>()
   const connected = Promise.withResolvers<undefined>()
   const dialed = Promise.withResolvers<undefined>()
   const disconnected = Promise.withResolvers<undefined>()
   const held = Promise.withResolvers<undefined>()
   const login = Promise.withResolvers<Headers>()
+  const inbox = new Inbox()
+  let socket: Bun.ServerWebSocket<undefined> | undefined
   if (!isHeld) held.resolve(undefined)
   const server = Bun.serve({
     fetch: async (req, self) => {
@@ -233,15 +239,29 @@ export const startPeer = ({ isHeld = false } = {}) => {
     },
     hostname: '127.0.0.1',
     port: 0,
-    // A node only messages a peer once it has added it, so the first message proves the peer was added.
-    websocket: { close: () => disconnected.resolve(undefined), message: () => connected.resolve(undefined) },
+    websocket: {
+      close: () => disconnected.resolve(undefined),
+      // A node only messages a peer once it has added it, so the first message proves the peer was added.
+      message: (_, message) => {
+        inbox.receive(String(message))
+        connected.resolve(undefined)
+      },
+      open: ws => {
+        socket = ws
+        for (const frame of early) ws.send(frame)
+        // Answered by the node's WebSocket itself, in order with the messages.
+        ws.ping()
+      },
+      pong: () => arrived.resolve(undefined),
+    },
   })
   cleanups.push(async () => {
     // Bun 1.3 waits for open requests even when told to close them, so answer a held one first.
     held.resolve(undefined)
-    await server.stop(true)
+    // It also waits forever once this side has closed the connection, so that is enough.
+    await Promise.race([server.stop(true), disconnected.promise])
   })
-  return { account, address: account.address, answer: () => held.resolve(undefined), connected: connected.promise, dialed: dialed.promise, disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, login: login.promise, node: createPeerConfig('127.0.0.1', Number(server.port)) }
+  return { account, address: account.address, answer: () => held.resolve(undefined), arrived: arrived.promise, connected: connected.promise, dialed: dialed.promise, disconnect: () => socket?.close(), disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, inbox, login: login.promise, node: createPeerConfig('127.0.0.1', Number(server.port)), send: (message: string) => socket?.send(message) }
 }
 
 /** Waits until the node has sent the requests that it decided on before. By then it has connected to a peer that it dials now. */
