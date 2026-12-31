@@ -71,11 +71,10 @@ export const searchPeers = async <T extends Request['type']>(peers: PeerMap, for
     try {
       // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
       for (const { confidence, hash, result } of await answer) {
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { address: _address, confidence: _confidence, ...content } = result
         const previous = results.get(hash)
         const isBest = !previous || confidence > Math.max(...previous.confidences)
-        results.set(hash, { ...isBest ? content as Exclude<SearchResult[T], 'confidence'> : previous, confidences: [...previous?.confidences ?? [], confidence] })
+        // The address in the answer is only a claim, so the result gets the one that the connection proved.
+        results.set(hash, { ...isBest ? { ...result, address: peer.address } : previous, confidences: [...previous?.confidences ?? [], confidence] })
       }
     } catch (err) {
       warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)
