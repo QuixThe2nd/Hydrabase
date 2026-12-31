@@ -1,9 +1,9 @@
-name: Enforce dev → master
+name: Enforce dev → main
 
 on:
   pull_request:
     branches:
-      - master
+      - main
 
 jobs:
   check-source:
@@ -12,6 +12,6 @@ jobs:
       - name: Fail if not from dev
         run: |
           if [[ "${{ github.head_ref }}" != "dev" ]]; then
-            echo "Send your PR to the dev branch instead. PRs to master must come from dev"
+            echo "Send your PR to the dev branch instead. PRs to main must come from dev"
             exit 1
           fi
