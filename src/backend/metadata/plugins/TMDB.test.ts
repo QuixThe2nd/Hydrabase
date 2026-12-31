@@ -215,4 +215,25 @@ describe('genre names', () => {
     for (const films of await Promise.all([early, late])) expect(films).toEqual([{ genres: [], id: '550' }])
     expect(countGenreRequests(tmdb)).toHaveLength(1)
   })
+
+  it('still arrive for a waiting search after the search that requested them reached its time limit', async () => {
+    const answer = Promise.withResolvers<undefined>()
+    const tmdb = startTMDB(() => Response.json(page([FIGHT_CLUB, null])), async url => {
+      await answer.promise
+      return answerGenres(url)
+    })
+    const { advance, search, untilWaiting } = createSearches()
+
+    const early = search('early')
+    await untilWaiting(1)
+    await advance(5_000)
+    const late = search('late')
+    await untilWaiting(2)
+    await advance(5_000)
+    expect(await early).toEqual([{ genres: [], id: '550' }])
+    answer.resolve(undefined)
+
+    expect(await late).toEqual([{ genres: ['Drama', 'Thriller'], id: '550' }])
+    expect(countGenreRequests(tmdb)).toHaveLength(1)
+  })
 })
