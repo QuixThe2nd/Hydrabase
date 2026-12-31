@@ -29,6 +29,10 @@ const PEERLESS_SEARCH_INTERVAL_MS = 30_000
 // addresses than this within a minute wait for a later search, in case the room is flooded with
 // fake ones.
 const MAX_RECENT_DIALS = 512
+// The room changes every hour, but other nodes only join the new one at their next announce, by
+// default up to 15 minutes later. Until then they are only found in the previous room. The rest
+// is margin for slow announces and clocks that differ.
+const ROOM_CHANGE_MS = 20 * 60_000
 
 export class DHT_Node {
   public readonly resolved = {
@@ -68,7 +72,7 @@ export class DHT_Node {
     this.startColdBootstrap()
   }
   static readonly getNodeId = (node: Config['node']) => SHA1.hash(`${node.hostname}:${node.port}`, 'hex')
-  static readonly getRoomId = (roomSeed: string) => Bun.SHA1.hash(roomSeed + String(Math.round(Date.now()/1000/60/60)), 'hex')
+  static readonly getRoomId = (roomSeed: string, at = Date.now()) => Bun.SHA1.hash(roomSeed + String(Math.round(at/1000/60/60)), 'hex')
   public readonly add = (node: DHTNode) => this.dht.addNode(node)
   public readonly isReady = () => (this.whenReady ??= new Promise<undefined>(res => {
     const id = setInterval(() => {
@@ -85,9 +89,12 @@ export class DHT_Node {
     this.nodeHandlers.push(handler)
   }
   private readonly announce = () => {
-    const room = DHT_Node.getRoomId(this.config.roomSeed)
+    const now = Date.now()
+    const room = DHT_Node.getRoomId(this.config.roomSeed, now)
     this.dht.announce(room, this.node.port, err => { if (err) warn('WARN:', `An error occurred during announce - ${err.message} ${this.nodes.length}`) })
-    this.dht.lookup(room, err => { if (err) error('ERROR:', `An error occurred during lookup ${err.message}`) })
+    this.lookup(room)
+    const recentRoom = DHT_Node.getRoomId(this.config.roomSeed, now - ROOM_CHANGE_MS)
+    if (recentRoom !== room && this.peers.connectedPeers.length === 0) this.lookup(recentRoom)
   }
   private readonly countResolved = () => {
     const resolved = Object.values(this.resolved).filter(resolved => resolved).length
@@ -112,6 +119,9 @@ export class DHT_Node {
     this.resolved.cacheLoaded = true
     const {notResolved,resolved} = this.countResolved()
     this.startupTrace.step(`${resolved}/${resolved+notResolved} Loaded cached nodes`)
+  }
+  private readonly lookup = (room: string) => {
+    this.dht.lookup(room, err => { if (err) error('ERROR:', `An error occurred during lookup ${err.message}`) })
   }
   private readonly registerHandlers = () => {
     this.peers.onPeerConnected(() => this.scheduleSearch())

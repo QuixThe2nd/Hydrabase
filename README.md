@@ -160,6 +160,8 @@ Hydrabase nodes connect to BitTorrent's DHT network and query it for an infohash
 
 The search repeats every 15 minutes (`dht.reannounce`). While a node has no peers it searches sooner: after 30 seconds, then doubling the wait each time up to the normal interval. An address that could not be reached is tried again when a later search finds it, at most once a minute.
 
+The infohash changes every hour, at half past. Other nodes only move to the new one at their next announce, so for the first 20 minutes a node without peers also searches the previous infohash.
+
 #### Gossip Network
 
 Each time 2 Hydrabase nodes create a connection, they announce each other to all known peers and also announce all known peers to the new peer. This acts as a more reliable peer discovery network, using DHT as a bootstrap network. After your first connection, you'll rapidly connect to all other peers.

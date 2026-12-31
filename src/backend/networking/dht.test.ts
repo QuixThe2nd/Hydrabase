@@ -42,6 +42,7 @@ class StubDHT extends EventEmitter {
   readonly announce = mock()
   found: Hostname[] = []
   readonly listen = mock()
+  readonly otherRoomSearches: { at: number; room: string }[] = []
   readonly searches: number[] = []
   readonly toJSON = mock(() => ({ nodes: Array.from({ length: 20 }, (_, i) => ({ host: '127.0.0.1', port: i + 1 })), values: {} }))
   constructor() {
@@ -51,6 +52,10 @@ class StubDHT extends EventEmitter {
   // DHT_Node also looks up its own id, as a Buffer, to fill the routing table; only the room is a hex string.
   lookup(target: Buffer | string) {
     if (typeof target !== 'string') return
+    if (target !== DHT_Node.getRoomId(dhtConfig.roomSeed)) {
+      this.otherRoomSearches.push({ at: Date.now(), room: target })
+      return
+    }
     this.searches.push(Date.now())
     for (let reply = 0; reply < 3; reply++) this.found.forEach(hostname => this.emit('peer', toPeer(hostname), Buffer.from(target, 'hex')))
   }
@@ -225,6 +230,41 @@ describe('DHT peer search', () => {
     peers.disconnect(PEER_A)
     await advance(MINUTE)
     expect(dht.searches.length).toBeGreaterThan(1)
+  })
+})
+
+describe('DHT peer search after the room changed', () => {
+  const ROOM_CHANGE = Date.UTC(2026, 0, 1, 12, 30)
+  const getRoomAt = (time: number) => {
+    jest.setSystemTime(time)
+    return DHT_Node.getRoomId(dhtConfig.roomSeed)
+  }
+
+  it('includes the previous room until all peers had time to move, without announcing there', async () => {
+    const previousRoom = getRoomAt(ROOM_CHANGE - 1)
+    const room = getRoomAt(ROOM_CHANGE)
+    expect(room).not.toBe(previousRoom)
+    const { dht } = await startNode()
+    await advance(59 * MINUTE)
+
+    const early = dht.searches.filter(at => at <= ROOM_CHANGE + REANNOUNCE)
+    expect(early.length).toBeGreaterThan(1)
+    expect(dht.otherRoomSearches.slice(0, early.length)).toEqual(early.map(at => ({ at, room: previousRoom })))
+    // Never more than one extra lookup per search, and none for the rest of the hour.
+    expect(dht.searches).toEqual(expect.arrayContaining(dht.otherRoomSearches.map(({ at }) => at)))
+    expect(dht.otherRoomSearches.length).toBeLessThan(dht.searches.length)
+    expect(dht.otherRoomSearches.every(({ at }) => at < ROOM_CHANGE + 2 * REANNOUNCE)).toBe(true)
+    expect(new Set(dht.announce.mock.calls.map(([announcedRoom]) => announcedRoom))).toEqual(new Set([room]))
+  })
+
+  it('leaves the previous room alone while a peer is connected', async () => {
+    jest.setSystemTime(ROOM_CHANGE)
+    const { dht, node, peers } = createNode()
+    peers.connect(PEER_A)
+    node.isReady()
+    await advance(59 * MINUTE)
+    expect(dht.searches.length).toBeGreaterThan(1)
+    expect(dht.otherRoomSearches).toHaveLength(0)
   })
 })
 
