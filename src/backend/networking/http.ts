@@ -7,6 +7,7 @@ import { Trace } from '../../utils/trace'
 import { type Auth, AuthSchema, type Identity, proveServer, verifyServer } from '../protocol/HIP1_Identity'
 import { serveStaticFile } from '../webui'
 import { authenticatedPeers } from './authenticatedPeers'
+import { fetchPeer } from './peerFetch'
 import { describeInvalidHostname, isLocalHost, isPeerHostname } from './utils'
 import { handleConnection, websocketHandlers } from './ws/server'
 
@@ -87,7 +88,7 @@ export type Ask = (hostname: `${string}:${number}`, trace: Trace) => Promise<[nu
 export const askHost: Ask = async (hostname, trace) => {
   try {
     trace.step('[HTTP] Fetching auth')
-    const response = await fetch(`http://${hostname}/auth`, { signal: AbortSignal.timeout(10_000) })
+    const response = await fetchPeer(`http://${hostname}/auth`)
     trace.step(`[HTTP] Fetched auth → ${response.status}`)
     const body = await response.text()
     const { data: auth, error } = AuthSchema.safeParse(JSON.parse(body))

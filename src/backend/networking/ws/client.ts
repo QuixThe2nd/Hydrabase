@@ -5,6 +5,7 @@ import { warn } from '../../../utils/log'
 import { Trace } from '../../../utils/trace'
 import { proveClient } from '../../protocol/HIP1_Identity'
 import { signLoginProof } from '../../protocol/HIP1_Identity/loginProof'
+import { fetchPeer } from '../peerFetch'
 
 export default class WebSocketClient implements Socket {
   private static readonly OPEN_TIMEOUT_MS = 30_000
@@ -122,13 +123,10 @@ export default class WebSocketClient implements Socket {
     try {
       const httpUrl = `http://${this.identity.hostname}`
       const authHeaders = this.createLoginHeaders()
-      const response = await fetch(httpUrl, { 
-        headers: {
-          'Connection': 'upgrade',
-          'Upgrade': 'websocket',
-          ...authHeaders
-        },
-        method: 'GET'
+      const response = await fetchPeer(httpUrl, {
+        'Connection': 'upgrade',
+        'Upgrade': 'websocket',
+        ...authHeaders
       }).catch(() => null)
       
       if (response && response.ok === false) {
