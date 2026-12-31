@@ -9,6 +9,7 @@ import type { Config, Socket } from '../types/hydrabase'
 import type { Album, Artist, MetadataPlugin, Request, SearchResult, Track } from '../types/hydrabase-schemas'
 import type { Trace } from '../utils/trace'
 import type { Repositories } from './db'
+import type { OwnAnswers } from './peerSearch'
 import type { RuntimeSettingsManager } from './RuntimeSettingsManager'
 
 import { Account, generatePrivateKey } from './crypto/Account'
@@ -72,8 +73,8 @@ const createPlugin = (results: Catalog, id = 'iTunes'): MetadataPlugin => ({
 class RecordingPeerManager extends PeerManager {
   public scores: number[] = []
 
-  public override async requestAll<T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, confirmedHashes: Set<bigint>, installedPlugins: Set<string>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> {
-    const answers = await super.requestAll(formulas, request, confirmedHashes, installedPlugins, trace)
+  public override async requestAll<T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> {
+    const answers = await super.requestAll(formulas, request, ownAnswers, trace)
     this.scores = [...answers.values()].map(({ confidence }) => confidence)
     return answers
   }
