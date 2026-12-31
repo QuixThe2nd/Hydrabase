@@ -33,13 +33,13 @@ export class PeerRepository {
 
   accumulateSessionStats(address: `0x${string}`, sessionUL: number, sessionDL: number): void {
     try {
-      this.db.run(sql.raw(`
+      this.db.run(sql`
         INSERT INTO peer_stats (address, lifetime_ul, lifetime_dl) 
-        VALUES ('${address}', ${sessionUL}, ${sessionDL})
+        VALUES (${address}, ${sessionUL}, ${sessionDL})
         ON CONFLICT(address) DO UPDATE SET
           lifetime_ul = lifetime_ul + ${sessionUL},
           lifetime_dl = lifetime_dl + ${sessionDL}
-      `))
+      `)
     } catch {
       // Table might not exist on old databases; will be created on next migration
     }
@@ -81,10 +81,10 @@ export class PeerRepository {
 
   getConnectionCount(address: `0x${string}`): number {
     try {
-      const result = this.db.all<{ count: number }>(sql.raw(`
+      const result = this.db.all<{ count: number }>(sql`
         SELECT COUNT(DISTINCT announcer_address) AS count FROM announced_peers 
-        WHERE announced_address = '${address}'
-      `))
+        WHERE announced_address = ${address}
+      `)
       return result[0]?.count ?? 0
     } catch {
       // Table might not exist on old databases
@@ -94,10 +94,10 @@ export class PeerRepository {
 
   getConnections(address: `0x${string}`): `0x${string}`[] {
     try {
-      const result = this.db.all<{ announcer_address: string }>(sql.raw(`
+      const result = this.db.all<{ announcer_address: string }>(sql`
         SELECT DISTINCT announcer_address FROM announced_peers 
-        WHERE announced_address = '${address}'
-      `))
+        WHERE announced_address = ${address}
+      `)
       return result.map(r => r.announcer_address as `0x${string}`)
     } catch {
       // Table might not exist on old databases
@@ -131,9 +131,9 @@ export class PeerRepository {
 
   getLifetimeStats(address: `0x${string}`): { lifetimeDL: number; lifetimeUL: number } {
     try {
-      const [result] = this.db.all<{ lifetime_dl: number; lifetime_ul: number }>(sql.raw(`
-        SELECT lifetime_dl, lifetime_ul FROM peer_stats WHERE address = '${address}'
-      `))
+      const [result] = this.db.all<{ lifetime_dl: number; lifetime_ul: number }>(sql`
+        SELECT lifetime_dl, lifetime_ul FROM peer_stats WHERE address = ${address}
+      `)
       return result ? { lifetimeDL: result.lifetime_dl, lifetimeUL: result.lifetime_ul } : { lifetimeDL: 0, lifetimeUL: 0 }
     } catch {
       // Table might not exist on old databases; will be created on next migration
@@ -163,21 +163,21 @@ export class PeerRepository {
   }
 
   getPlugins(address: `0x${string}`): string[] {
-    return this.db.all<{ plugin_id: string }>(sql.raw(`
-      SELECT DISTINCT plugin_id FROM tracks WHERE address = '${address}' AND confidence = 1
-      UNION SELECT DISTINCT plugin_id FROM artists WHERE address = '${address}' AND confidence = 1
-      UNION SELECT DISTINCT plugin_id FROM albums WHERE address = '${address}' AND confidence = 1
-    `)).map(r => r.plugin_id)
+    return this.db.all<{ plugin_id: string }>(sql`
+      SELECT DISTINCT plugin_id FROM tracks WHERE address = ${address} AND confidence = 1
+      UNION SELECT DISTINCT plugin_id FROM artists WHERE address = ${address} AND confidence = 1
+      UNION SELECT DISTINCT plugin_id FROM albums WHERE address = ${address} AND confidence = 1
+    `).map(r => r.plugin_id)
   }
 
   recordAnnouncement(announcedAddress: `0x${string}`, announcerAddress: `0x${string}`): void {
     try {
-      this.db.run(sql.raw(`
+      this.db.run(sql`
         INSERT INTO announced_peers (announced_address, announcer_address, timestamp) 
-        VALUES ('${announcedAddress}', '${announcerAddress}', ${Date.now()})
+        VALUES (${announcedAddress}, ${announcerAddress}, ${Date.now()})
         ON CONFLICT(announcer_address, announced_address) DO UPDATE SET
           timestamp = ${Date.now()}
-      `))
+      `)
     } catch {
       // Table might not exist on old databases; will be created on next migration
     }
