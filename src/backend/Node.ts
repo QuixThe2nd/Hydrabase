@@ -1,7 +1,7 @@
 import utp from 'utp-socket'
 
 import type { Config } from '../types/hydrabase'
-import type { MessageEnvelope, Request, Response } from '../types/hydrabase-schemas'
+import type { Request, Response } from '../types/hydrabase-schemas'
 import type { Peer } from './Peer'
 
 import { error, type HydrabaseGlobal } from '../utils/log'
@@ -52,15 +52,6 @@ export class Node {
 
     private readonly formulas: Config['formulas']
   ) {}
-
-  public readonly relayStoreMessage = (envelope: MessageEnvelope): number => {
-    if (!this.peers) return 0
-    const trace = Trace.start('[HIP2] Relaying message')
-    const sent = this.peers.sendMessage(envelope, trace)
-    if (sent > 0) trace.success()
-    else trace.softFail('No eligible peers available to relay message')
-    return sent
-  }
 
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
     const results = await this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)

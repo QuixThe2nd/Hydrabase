@@ -102,16 +102,15 @@ export class PeerMessages {
     trace.step(`[HIP2] Processed message batch from ${peer.username} (${peer.address}): ${counts.accepted} accepted, ${relayed} relayed, ${counts.duplicate} duplicates, ${counts.expired} expired, ${counts.hop_limit} over hop limit, ${counts.invalid} invalid`)
   }
 
-  public send(envelope: MessageEnvelope, trace: Trace): number {
+  public send(envelope: MessageEnvelope, trace: Trace): void {
     if (isExpired(envelope)) {
       trace.step(`[HIP2] Not sending expired message for ${describeRecipient(envelope)}`)
-      return 0
+      return
     }
     this.peers.get('0x0')?.sendMessagePacket({ envelope, hops: 0 }, trace)
     const sent = this.broadcast(envelope, 0, trace)
     this.holdIfOffline(envelope, trace)
     trace.step(`[HIP2] Broadcast message for ${describeRecipient(envelope)} to ${count(sent, 'peer')} at hop 0`)
-    return sent
   }
 
   private broadcast(envelope: MessageEnvelope, hops: number, trace: Trace, sender?: `0x${string}`): number {
