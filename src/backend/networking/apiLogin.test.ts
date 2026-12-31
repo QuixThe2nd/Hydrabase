@@ -13,7 +13,7 @@ import { Account, generatePrivateKey } from '../crypto/Account'
 import { Signature } from '../crypto/Signature'
 import { proveClient, proveServer, verifyClient } from '../protocol/HIP1_Identity'
 import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
-import { closeTestNodes, createApiClient, createTestNode } from '../testing/peerManager'
+import { closeTestNodes, createApiClient, createTestNode, recordLogs } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { startServer } from './http'
 import { UTPClient } from './utp/client'
@@ -169,6 +169,27 @@ describe.each([...NO_KEY, { apiKey: API_KEY, configured: 'set' }])('a peer that 
 
     expect(await logIn(node, proveClient(peer.account, peer.config, node.hostname, quietTrace(), [], true))).toEqual({ isApiClient: false, message: 'Already connected', status: 409 })
     expect(node.peerManager.connectedPeers).toHaveLength(1)
+  })
+})
+
+describe('a refused login', () => {
+  it.each<{ createHeaders: (node: TestServer) => Record<string, string>; message: string; mistake: string }>([
+    { createHeaders: () => ({ 'x-api-key': WRONG.key }), message: 'Invalid API Key', mistake: 'a wrong key' },
+    {
+      createHeaders: ({ hostname }) => {
+        const [peer, other] = [serve(), serve()]
+        return { ...proveClient(peer.account, peer.config, hostname, quietTrace(), [], true), 'x-hostname': other.hostname }
+      },
+      message: 'Invalid address',
+      mistake: 'the hostname of another peer',
+    },
+  ])('is reported once if it has $mistake', async ({ createHeaders, message }) => {
+    const node = serve(API_KEY)
+    const headers = createHeaders(node)
+    const logs = recordLogs()
+
+    expect(await logIn(node, headers)).toEqual({ isApiClient: false, message, status: 500 })
+    expect(logs.filter(({ lv }) => lv === 'ERROR').map(({ m }) => m)).toEqual([message])
   })
 })
 

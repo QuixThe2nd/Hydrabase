@@ -24,7 +24,7 @@ export const upgradeHostname = async (hostname: string, auth: Auth, trace: Trace
       const identity = await authenticateHostname(auth.hostname, auth.address, preferTransport, trace, _identity, ip, ask)
       if (Array.isArray(identity)) return resolve(identity)
       if (identity.address !== auth.address) {
-        trace.fail(`[HIP4] Invalid Address - Expected ${auth.address} - Got ${identity.address}`)
+        trace.step(`[HIP4] Invalid Address - Expected ${auth.address} - Got ${identity.address}`)
         return resolve([500, 'Invalid address'])
       }
       return resolve(true)
