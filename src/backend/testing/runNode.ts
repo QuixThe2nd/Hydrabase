@@ -10,6 +10,7 @@ import path from 'node:path'
 import { z } from 'zod'
 
 import type { Config, RuntimeConfigPatch } from '../../types/hydrabase'
+import type { Request } from '../../types/hydrabase-schemas'
 import type { RouterOptions } from './scriptedRouter'
 
 import { Trace } from '../../utils/trace'
@@ -31,6 +32,7 @@ const API_KEY = 'test'
 
 const ConnectionSchema = z.object({ hostname: z.string(), type: z.string() })
 const PeerStatsSchema = z.object({ stats_peers: z.array(z.object({ connection: ConnectionSchema.optional() })) })
+const SearchAnswerSchema = z.object({ response: z.array(z.unknown()) })
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -56,7 +58,7 @@ const getFreePort = async (): Promise<number> => {
   }
 }
 
-const createWorkDir = (cachedPeers: Hostname[], settings: RuntimeConfigPatch): string => {
+const createWorkDir = (cachedPeers: Hostname[], settings: RuntimeConfigPatch, prepareDatabase: (sqlite: Database) => void): string => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hydrabase-test-'))
   for (const entry of ['drizzle', 'public', 'src']) fs.symlinkSync(path.join(REPO_DIR, entry), path.join(cwd, entry))
   fs.mkdirSync(path.join(cwd, 'data'))
@@ -65,6 +67,7 @@ const createWorkDir = (cachedPeers: Hostname[], settings: RuntimeConfigPatch): s
   migrate(db, { migrationsFolder: path.join(REPO_DIR, 'drizzle') })
   new WsServerRepository(db).replaceAll(cachedPeers)
   new SettingsRepository(db).upsertMany([{ key: 'runtime.config.desired', updatedAt: 0, updatedBy: 'test', value: JSON.stringify(settings) }])
+  prepareDatabase(sqlite)
   sqlite.close()
   return cwd
 }
@@ -83,15 +86,20 @@ const parseEvents = (stdout: string): string[] => {
   return events
 }
 
-/** Asks a node's dashboard API who it is connected to. */
-const getConnections = async (port: number) => {
-  const { promise, reject, resolve } = Promise.withResolvers<z.infer<typeof ConnectionSchema>[]>()
+const connectToApi = (port: number) => {
   // Bun accepts headers here, which the DOM type of WebSocket leaves out.
   const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+  return new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+}
+
+/** Asks a node's dashboard API something, if there is a `request` to send, and waits for the first message that `read` finds the answer in. */
+const askApi = async <T>(port: number, read: (message: unknown) => T | undefined, request?: Record<string, unknown>) => {
+  const { promise, reject, resolve } = Promise.withResolvers<T>()
+  const socket = connectToApi(port)
+  if (request) socket.addEventListener('open', () => socket.send(JSON.stringify(request)))
   socket.addEventListener('message', ({ data }) => {
-    const peers = PeerStatsSchema.safeParse(JSON.parse(String(data))).data?.stats_peers
-    if (peers) resolve(peers.flatMap(({ connection }) => connection ? [connection] : []))
+    const answer = read(JSON.parse(String(data)))
+    if (answer !== undefined) resolve(answer)
   })
   socket.addEventListener('close', () => reject(new Error('The node closed the dashboard connection')))
   try {
@@ -101,28 +109,31 @@ const getConnections = async (port: number) => {
   }
 }
 
+/** Asks a node's dashboard API who it is connected to. */
+const getConnections = (port: number) => askApi(port, message => PeerStatsSchema.safeParse(message).data?.stats_peers.flatMap(({ connection }) => connection ? [connection] : []))
+
 /** Asks a node's dashboard API to connect to this peer. */
 const requestConnection = (port: number, hostname: Hostname) => {
-  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
-  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
+  const socket = connectToApi(port)
   socket.addEventListener('open', () => socket.send(JSON.stringify({ connect_peer: { hostname }, nonce: 1 })))
   cleanups.push(() => socket.close())
 }
 
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
 // eslint-disable-next-line max-lines-per-function
-export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {}, hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', settings = {}, ...router }: RouterOptions & {
+export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {}, hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', prepareDatabase = () => undefined, settings = {}, ...router }: RouterOptions & {
   bootstrapPeers?: string[]
   cachedPeers?: Hostname[]
   env?: Record<string, string>
   hostname?: string
   ip?: string
   preferTransport?: 'TCP' | 'UTP'
+  /** Changes the database that the node starts with. */
+  prepareDatabase?: (sqlite: Database) => void
   /** What the user saved in the web UI. */
   settings?: RuntimeConfigPatch
 }) => {
-  const cwd = createWorkDir(cachedPeers, settings)
+  const cwd = createWorkDir(cachedPeers, settings, prepareDatabase)
   const port = await getFreePort()
   const child = Bun.spawn([process.execPath, '--preload', path.join(import.meta.dir, 'scriptedRouter.ts'), 'src/backend/index.ts'], {
     cwd,
@@ -195,7 +206,17 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {},
     output,
     port,
     prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
+    queryDatabase: (query: string) => {
+      const sqlite = new Database(path.join(cwd, 'data/db.sqlite'), { readonly: true })
+      try {
+        return sqlite.query(query).all()
+      } finally {
+        sqlite.close()
+      }
+    },
     reports: (event: string) => waitUntil(`event "${event}"`, () => events().includes(event)),
+    /** Searches as an API client would. */
+    search: (type: Request['type'], query: string) => askApi(port, message => SearchAnswerSchema.safeParse(message).data?.response, { nonce: 1, request: { query, type } }),
     stderr: () => stderr,
     terminate: async () => {
       child.kill('SIGTERM')
