@@ -3,6 +3,7 @@ import { type JSX, useState } from 'react'
 import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
+import { fmtFound } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
 
 const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
@@ -113,7 +114,7 @@ const SearchResults = ({ onTogglePlay, playingId, searchElapsed, searchLoading, 
     : 0
   return <>
     <div style={{ color: MUTED, fontSize: 11, marginBottom: 2 }}>
-      {searchResults.length} {searchType + (searchResults.length === 1 ? '' : 's')} found · {searchElapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avgConfidence) }}>{(avgConfidence * 100).toFixed(1)}</span>
+      {fmtFound(searchResults.length, searchType)} · {searchElapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avgConfidence) }}>{(avgConfidence * 100).toFixed(1)}</span>
       {selected && <span> · <button onClick={() => setSelected(null)} style={{ background: 'none', border: 'none', color: MUTED, cursor: 'pointer', fontSize: 11, padding: 0, textDecoration: 'underline' }}>clear selection</button></span>}
     </div>
     <div style={{ ...panel(), overflow: 'hidden', padding: 0 }}>
@@ -178,7 +179,7 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
         </div>}
       </div>}
     </div>
-    {film && <FilmNotice status={searchLoading ? `Searching ${searchType}…` : searchError ?? (searchResults && `${searchResults.length} results found`)} />}
+    {film && <FilmNotice status={searchLoading ? `Searching ${searchType}…` : searchError ?? (searchResults && fmtFound(searchResults.length, searchType))} />}
     {searchLoading && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {[1, 2, 3, 4, 5].map((i) => <div key={i} style={{ ...panel(), animation: 'blink 1.2s infinite', height: 44 }} />)}
     </div>}

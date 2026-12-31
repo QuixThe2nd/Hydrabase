@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import type { Movie, Show } from '../../types/hydrabase-schemas'
 
 import { ACCENT, BG3, BORD, confColor, panel, TEXT } from '../theme'
+import { fmtFound } from '../utils'
 
 type Film = Movie | Show
 
@@ -82,7 +83,7 @@ export const FilmResults = ({ elapsed, films, type }: { elapsed: null | number; 
   const avg = films.reduce((sum, film) => sum + film.confidence, 0) / films.length
   return <>
     <div style={{ color: secondary, fontSize: 12 }}>
-      {films.length} {films.length === 1 ? type.slice(0, -1) : type} found · {elapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avg) }}>{(avg * 100).toFixed(1)}%</span>
+      {fmtFound(films.length, type)} · {elapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avg) }}>{(avg * 100).toFixed(1)}%</span>
     </div>
     <div style={panel({ containerType: 'inline-size' })}>
       <table aria-label={`${type} found`} className="film-table">
