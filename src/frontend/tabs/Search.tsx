@@ -23,7 +23,7 @@ const DetailRow = ({ label, value }: { label: string; value: React.ReactNode }) 
   if (value === undefined || value === null || value === '') return null
   return <div style={{ borderBottom: `1px solid ${BORD}`, display: 'flex', gap: 10, padding: '5px 0' }}>
     <span style={{ color: MUTED, flexShrink: 0, fontSize: 11, minWidth: 120 }}>{label}</span>
-    <span style={{ color: TEXT, fontSize: 12, wordBreak: 'break-all' }}>{value}</span>
+    <span style={{ color: TEXT, fontSize: 12, overflowWrap: 'anywhere' }}>{value}</span>
   </div>
 }
 
