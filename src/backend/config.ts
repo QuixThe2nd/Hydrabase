@@ -148,7 +148,7 @@ const parseEnvValue = <P extends EnvConfigPath>(path: P, raw: string, fallback: 
 const readEnvValue = (env: EnvConfigInput, path: EnvConfigPath): string | undefined => {
   const envKeys = getEnvKeysForPath(path)
   for (const envKey of envKeys) {
-    const value = env[envKey]
+    const value = path === 'apiKey' ? env[envKey]?.trim() : env[envKey]
     // An empty key counts as not set. Other settings can be empty on purpose, such as the list of bootstrap peers.
     if (value !== undefined && (path !== 'apiKey' || value !== '')) return value
   }

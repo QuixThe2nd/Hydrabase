@@ -18,7 +18,7 @@ const filterNestedPatch = <T extends object>(
 }
 
 export const applyRuntimePatch = (target: Config, patch: RuntimeConfigPatch): void => {
-  setIfDefined(patch.apiKey, value => { target.apiKey = value })
+  setIfDefined(patch.apiKey, value => { target.apiKey = value.trim() })
   setIfDefined(patch.bootstrapPeers, value => { target.bootstrapPeers = value })
   setIfDefined(patch.soulIdCutoff, value => { target.soulIdCutoff = value })
 
