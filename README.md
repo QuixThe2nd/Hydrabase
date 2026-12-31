@@ -90,7 +90,7 @@ When the node asks a peer for its identity or for the reason of a refused connec
 
 ### 1. Connection & Authentication
 
-To make an API request, you need to connect to a Hydrabase node via WebSocket. Connect to `ws://ip_address:4545` with the `x-api-key` header set to the node's `API_KEY`. A node without an API key refuses all API connections.
+To make an API request, you need to connect to a Hydrabase node via WebSocket. Connect to `ws://ip_address:4545` with the `x-api-key` header set to the node's `API_KEY`. The node refuses a wrong key with HTTP status 401. A node without an API key refuses all API connections the same way.
 
 ### 2. Requests
 

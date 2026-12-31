@@ -38,7 +38,7 @@ const HEADERS = [
 ]
 const inEachHeader = (keys: { key: string; sent: string }[]) => HEADERS.flatMap(({ header, toValue }) => keys.map(({ key, sent }) => ({ header, sent, value: toValue(key) })))
 
-const REFUSED = { isApiClient: false, message: 'Invalid API Key', status: 500 }
+const REFUSED = { isApiClient: false, message: 'Invalid API Key', status: 401 }
 const ACCEPTED = { isApiClient: true, message: '', status: 101 }
 
 interface TestServer {
@@ -107,7 +107,7 @@ describe.each(NO_KEY)('a node whose API key is $configured', ({ apiKey }) => {
   it.each([EMPTY, WRONG, RIGHT])('refuses $sent whoever asks verifyClient', async ({ key }) => {
     const { nodeConfig } = createTestNode().peerManager
 
-    expect(await verifyClient(nodeConfig, '127.0.0.1:1', { apiKey: key }, apiKey, quietTrace())).toEqual([500, 'Invalid API Key'])
+    expect(await verifyClient(nodeConfig, '127.0.0.1:1', { apiKey: key }, apiKey, quietTrace())).toEqual([401, 'Invalid API Key'])
   })
 })
 
@@ -173,8 +173,8 @@ describe.each([...NO_KEY, { apiKey: API_KEY, configured: 'set' }])('a peer that 
 })
 
 describe('a refused login', () => {
-  it.each<{ createHeaders: (node: TestServer) => Record<string, string>; message: string; mistake: string }>([
-    { createHeaders: () => ({ 'x-api-key': WRONG.key }), message: 'Invalid API Key', mistake: 'a wrong key' },
+  it.each<{ createHeaders: (node: TestServer) => Record<string, string>; message: string; mistake: string; status: number }>([
+    { createHeaders: () => ({ 'x-api-key': WRONG.key }), message: 'Invalid API Key', mistake: 'a wrong key', status: 401 },
     {
       createHeaders: ({ hostname }) => {
         const [peer, other] = [serve(), serve()]
@@ -182,14 +182,26 @@ describe('a refused login', () => {
       },
       message: 'Invalid address',
       mistake: 'the hostname of another peer',
+      status: 500,
     },
-  ])('is reported once if it has $mistake', async ({ createHeaders, message }) => {
+  ])('is reported once if it has $mistake', async ({ createHeaders, message, status }) => {
     const node = serve(API_KEY)
     const headers = createHeaders(node)
     const logs = recordLogs()
 
-    expect(await logIn(node, headers)).toEqual({ isApiClient: false, message, status: 500 })
+    expect(await logIn(node, headers)).toEqual({ isApiClient: false, message, status })
     expect(logs.filter(({ lv }) => lv === 'ERROR').map(({ m }) => m)).toEqual([message])
+  })
+
+  it('is reported to the connected API client with the status that the refused one got', async () => {
+    const node = serve(API_KEY)
+    const api = createApiClient()
+    await node.peerManager.add(api.socket, quietTrace())
+
+    const { message, status } = await shakeHands(node.config.port, { 'x-api-key': WRONG.key })
+
+    expect({ message, status }).toEqual({ message: 'Invalid API Key', status: 401 })
+    expect(api.take().flatMap(({ connection_error }) => connection_error ?? [])).toMatchObject([{ message, status }])
   })
 })
 

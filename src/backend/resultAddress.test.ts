@@ -68,3 +68,20 @@ describe.each([...searches])('the address of $type from peers', ({ details, foun
     expect(answer?.response?.map(result => SearchResultSchemas[type].safeParse(result))).toMatchObject([{ data: { address: addresses[0] }, success: true }])
   })
 })
+
+describe.each([...searches])('fresh results for $type', ({ found, soul, type }) => {
+  const sent = { ...found, address: '0x0', soul_id: `soul_${Bun.hash(`${soul}1`)}` }
+
+  it.each([
+    { confidences: [0.5], senders: 'one peer' },
+    { confidences: [0.25, 0.75], senders: 'two peers that send equal results' },
+  ])('reach API clients with only the fields of the schema from $senders', async ({ confidences }) => {
+    const { addresses, connect } = await connectPeers(confidences.map(confidence => [{ ...sent, confidence, fetched_at: Date.now() }]))
+    const client = createApiClient()
+    await connect(client)
+
+    const [answer] = await ask(client, { query: 'fight', type })
+
+    expect(answer?.response).toStrictEqual([{ ...sent, address: addresses.at(-1), confidence: 0.5 }])
+  })
+})
