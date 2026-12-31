@@ -9,10 +9,11 @@ import { fmtFound } from '../utils'
 type Film = Movie | Show
 
 const secondary = '#94a9bc'
+const percent = (confidence: number) => `${(confidence * 100).toFixed(1)}%`
 const technical = (film: Film) => [
   ['Popularity', film.popularity],
   ['Soul ID', film.soul_id],
-  ['Confidence', film.confidence],
+  ['Confidence', percent(film.confidence)],
   ['Plugin ID', film.plugin_id],
   ['release_date' in film ? 'Movie ID' : 'Show ID', film.id],
 ] as const
@@ -83,7 +84,7 @@ export const FilmResults = ({ elapsed, films, type }: { elapsed: null | number; 
   const avg = films.reduce((sum, film) => sum + film.confidence, 0) / films.length
   return <>
     <div style={{ color: secondary, fontSize: 12 }}>
-      {fmtFound(films.length, type)} · {elapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avg) }}>{(avg * 100).toFixed(1)}%</span>
+      {fmtFound(films.length, type)} · {elapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avg) }}>{percent(avg)}</span>
     </div>
     <div style={panel({ containerType: 'inline-size' })}>
       <table aria-label={`${type} found`} className="film-table">
