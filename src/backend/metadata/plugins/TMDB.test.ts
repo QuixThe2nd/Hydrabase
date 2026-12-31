@@ -1,7 +1,7 @@
 /* eslint-disable max-lines-per-function */
-import { afterEach, describe, expect, it, setSystemTime } from 'bun:test'
+import { afterEach, describe, expect, it, jest, setSystemTime } from 'bun:test'
 
-import { type Answer, answerGenres, BREAKING_BAD, type FakeTMDB, FIGHT_CLUB, page, startTMDB, stopTMDB } from '../../testing/fakeTMDB'
+import { type Answer, answerGenres, BREAKING_BAD, type FakeTMDB, FIGHT_CLUB, neverAnswer, page, startTMDB, stopTMDB } from '../../testing/fakeTMDB'
 import { captureLogs, closeTestNodes } from '../../testing/peerManager'
 import TMDB from './TMDB'
 
@@ -9,6 +9,7 @@ const V3_KEY = '0123456789abcdef0123456789abcdef'
 const DAY_MS = 86_400_000
 
 afterEach(async () => {
+  jest.useRealTimers()
   setSystemTime()
   await stopTMDB()
   await closeTestNodes()
@@ -163,5 +164,55 @@ describe('genre names', () => {
     isDown = false
 
     expect(await plugin.searchMovies('b')).toEqual([expect.objectContaining({ genres: ['Drama', 'Thriller'] })])
+  })
+
+  /** Searches on a fake clock. A search that lacks nothing but the genre names says that it left out an invalid film. */
+  const createSearches = () => {
+    jest.useFakeTimers()
+    const logs = captureLogs()
+    const plugin = new TMDB(V3_KEY)
+    const ended: string[] = []
+    return {
+      advance: async (ms: number) => {
+        jest.advanceTimersByTime(ms)
+        for (let i = 0; i < 100; i++) await Promise.resolve()
+      },
+      ended,
+      search: async (query: string) => {
+        const films = await plugin.searchMovies(query)
+        ended.push(query)
+        return films.map(({ genres, id }) => ({ genres, id }))
+      },
+      untilWaiting: async (searches: number) => {
+        while (logs.filter(({ sink, text }) => sink === 'console' && text.includes('invalid')).length < searches) {
+          const { promise, resolve } = Promise.withResolvers<undefined>()
+          setImmediate(resolve, undefined)
+          await promise
+        }
+      },
+    }
+  }
+
+  it('do not keep a search waiting past its own time limit when a later search requested them', async () => {
+    const requested = Promise.withResolvers<undefined>()
+    const tmdb = startTMDB(async ({ searchParams }) => {
+      if (searchParams.get('query') === 'early') await requested.promise
+      return Response.json(page([FIGHT_CLUB, null]))
+    }, url => {
+      requested.resolve(undefined)
+      return neverAnswer(url)
+    })
+    const { advance, ended, search, untilWaiting } = createSearches()
+
+    const early = search('early')
+    await advance(8_000)
+    const late = search('late')
+    await untilWaiting(2)
+    await advance(2_000)
+    expect(ended).toEqual(['early'])
+    await advance(8_000)
+
+    for (const films of await Promise.all([early, late])) expect(films).toEqual([{ genres: [], id: '550' }])
+    expect(countGenreRequests(tmdb)).toHaveLength(1)
   })
 })
