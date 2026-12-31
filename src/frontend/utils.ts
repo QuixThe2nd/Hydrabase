@@ -33,6 +33,9 @@ export const webAddress = (address?: string): string | undefined => {
   }
 }
 
+/** Such as "91.0%" for 0.91. */
+export const fmtPercent = (fraction: number): string => `${(fraction * 100).toFixed(1)}%`
+
 /** Such as "1 track found". `artist.tracks` and `album.tracks` find tracks too. */
 export const fmtFound = (count: number, type: SearchType): string => {
   const plural = type.slice(type.indexOf('.') + 1)

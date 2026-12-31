@@ -7,6 +7,8 @@ import { mountDashboard, restoreGlobals, type TestDashboard } from './testDashbo
 
 const common = { address: '0x1' as const, confidence: 0.95, external_urls: {}, id: 'id-1', image_url: 'https://image.test/a.png', plugin_id: 'P', soul_id: 'soul-1' }
 const track: Track = { ...common, album: 'Discovery', artists: ['Daft Punk'], duration_ms: 1_000, name: 'Voyager', popularity: 1, preview_url: '' }
+const album: Album = { ...common, album_type: 'album', artists: ['Daft Punk'], name: 'Discovery', release_date: '2001-03-12', total_tracks: 14 }
+const artist: Artist = { ...common, followers: 10, genres: ['house'], name: 'Daft Punk', popularity: 1 }
 
 let app: TestDashboard
 /** Searches with `result` as the answer and opens its details. */
@@ -56,4 +58,15 @@ describe('the link of a music result', () => {
     await openDetails('/search/tracks', { ...track, external_urls })
     expect(await clickOpen()).toEqual([['http://music.test/b', '_blank', 'noopener,noreferrer']])
   })
+})
+
+it.each([
+  ['tracks', track],
+  ['albums', album],
+  ['artists', artist],
+])('shows the confidence of %s as a percentage, like that of films', async (type, result) => {
+  await openDetails(`/search/${type}`, { ...result, confidence: 0.90999999 })
+  expect(app.text()).not.toContain('0.90999999')
+  // The average, the table and the details.
+  expect(app.text().match(/91\.0%/gu)).toHaveLength(3)
 })

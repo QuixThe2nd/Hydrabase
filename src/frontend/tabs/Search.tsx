@@ -3,7 +3,7 @@ import { type JSX, useState } from 'react'
 import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
-import { fmtFound, webAddress } from '../utils'
+import { fmtFound, fmtPercent, webAddress } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
 
 const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
@@ -49,7 +49,7 @@ const DetailPanel = ({ onClose, onTogglePlay, playingId, r, type }: { onClose: (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       <DetailRow label="ID" value={r.id} />
       <DetailRow label="Name" value={r.name} />
-      {Object.entries(r).map(([key, val]) => <DetailRow key={key} label={key} value={val === null || val === undefined ? undefined : Array.isArray(val) ? val.join(', ') : typeof val === 'object' ? JSON.stringify(val) : val} />)}
+      {Object.entries({ ...r, confidence: fmtPercent(r.confidence) }).map(([key, val]) => <DetailRow key={key} label={key} value={val === null || val === undefined ? undefined : Array.isArray(val) ? val.join(', ') : typeof val === 'object' ? JSON.stringify(val) : val} />)}
     </div>
   </div>
 }
@@ -78,7 +78,7 @@ const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { 
     <td key="art" style={{ ...cellBase, padding: '6px 8px 6px 10px', width: 44 }}><img alt="" height={30} src={r.image_url} style={isArtist(r, type) ? { borderRadius: '50%', flexShrink: 0 } : { borderRadius: 3, flexShrink: 0 }} width={30} /></td>,
     <td key="name" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div></td>,
     <td className="music-tech" key="soul_id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.soul_id}</div></td>,
-    <td className="music-tech" key="confidence" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.confidence}</div></td>,
+    <td className="music-tech" key="confidence" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtPercent(r.confidence)}</div></td>,
     <td className="music-tech" key="plugin_id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.plugin_id}</div></td>,
     <td className="music-tech" key="id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.id}</div></td>,
   ]
@@ -114,7 +114,7 @@ const SearchResults = ({ onTogglePlay, playingId, searchElapsed, searchLoading, 
     : 0
   return <>
     <div style={{ color: MUTED, fontSize: 11, marginBottom: 2 }}>
-      {fmtFound(searchResults.length, searchType)} · {searchElapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avgConfidence) }}>{(avgConfidence * 100).toFixed(1)}</span>
+      {fmtFound(searchResults.length, searchType)} · {searchElapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avgConfidence) }}>{fmtPercent(avgConfidence)}</span>
       {selected && <span> · <button onClick={() => setSelected(null)} style={{ background: 'none', border: 'none', color: MUTED, cursor: 'pointer', fontSize: 11, padding: 0, textDecoration: 'underline' }}>clear selection</button></span>}
     </div>
     <div style={panel({ containerType: 'inline-size' })}>
