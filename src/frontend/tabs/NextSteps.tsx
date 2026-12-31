@@ -85,14 +85,14 @@ const buildSteps = ({ peers, runtimeConfig, stats }: Pick<NextStepsTabProps, 'pe
   const hasConnectedNonApiPeer = connectedPeers.length > 0
   const isConnectable = hasGithubNode
 
-  const desiredHostname = runtimeConfig?.desired.node.hostname ?? stats?.self.hostname ?? ''
+  const desiredHostname = runtimeConfig?.desired.node?.hostname ?? stats?.self.hostname ?? ''
   const parsedHostname = desiredHostname ? parseEndpoint(desiredHostname).hostname : ''
   const hasPublicDomain = Boolean(parsedHostname) && !isLocalOrPrivateHost(parsedHostname)
 
-  const username = (runtimeConfig?.desired.node.username ?? '').trim()
+  const username = (runtimeConfig?.desired.node?.username ?? '').trim()
   const hasCustomUsername = Boolean(username) && username.toLowerCase() !== DEFAULT_USERNAME
 
-  const bio = (runtimeConfig?.desired.node.bio ?? '').trim()
+  const bio = (runtimeConfig?.desired.node?.bio ?? '').trim()
   const hasCustomBio = Boolean(bio) && bio !== DEFAULT_BIO
 
   return [

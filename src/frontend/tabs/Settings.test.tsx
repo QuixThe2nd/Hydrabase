@@ -204,3 +204,25 @@ describe('SettingsForm', () => {
     expect(controlFor('Node IP (auto-managed)', () => undefined).disabled).toBe(true)
   })
 })
+
+// The dashboard can be connected to a node of another version, which may not know every group.
+describe.each(['dht', 'formulas', 'node', 'rpc', 'upnp'] as const)('settings from a node that sends no %s group', group => {
+  const config: Config = { ...CONFIG }
+  Reflect.deleteProperty(config, group)
+  const incomplete = toDraft(config)
+
+  it('are all shown', () => {
+    const markup = renderForm(config, lock())
+    for (const { label } of EDITS) expect(markup).toContain(`>${label}<`)
+  })
+
+  it('are saved only where they changed', () => {
+    expect(toPatch(incomplete, incomplete, lock())).toStrictEqual({})
+    for (const { patch } of EDITS) expect(toPatch(incomplete, withPatch(incomplete, patch), lock())).toStrictEqual(patch)
+  })
+
+  // The form compares new settings with the old draft once before it replaces the draft.
+  it('do not empty a group that the node sends later', () => {
+    expect(toPatch(current, incomplete, lock())).toStrictEqual({})
+  })
+})

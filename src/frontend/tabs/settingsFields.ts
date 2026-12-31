@@ -39,9 +39,9 @@ const topLevel = <K extends Exclude<keyof SettingsDraft, Group>>(key: K): Settin
 
 const grouped = <G extends Group, K extends keyof SettingsDraft[G] & string>(group: G, key: K): Setting<NonNullable<SettingsDraft[G][K]>> => ({
   // Only node.bio is optional; it is saved as an empty string when missing.
-  copyToPatch: (patch, draft) => ({ ...patch, [group]: { ...patch[group], [key]: draft[group][key] ?? '' } }),
+  copyToPatch: (patch, draft) => draft[group] ? { ...patch, [group]: { ...patch[group], [key]: draft[group][key] ?? '' } } : patch,
   path: `${group}.${key}`,
-  read: draft => draft[group][key] ?? undefined,
+  read: draft => draft[group]?.[key] ?? undefined,
   write: (draft, value) => ({ ...draft, [group]: { ...draft[group], [key]: value } }),
 })
 
