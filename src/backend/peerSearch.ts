@@ -48,7 +48,7 @@ const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'
 /** Asks all peers at the same time and scores their answers. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
 export const searchPeers = async <T extends Request['type']>(peers: PeerMap, formulas: Config['formulas'], request: Request & { type: T }, confirmedHashes: Set<bigint>, installedPlugins: Set<string>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
   const { addresses } = peers
-  trace.step(`[PEERS] Searching ${addresses.length} peer${addresses.length === 1 ? '' : 's'} for ${request.type}: ${request.query}`)
+  trace.step(`[PEERS] Searching ${addresses.length} peer${addresses.length === 1 ? '' : 's'} for ${request.type}`)
   const searches = addresses.flatMap(address => {
     const peer = peers.get(address)
     if (!peer) {

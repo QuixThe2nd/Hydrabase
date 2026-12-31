@@ -34,5 +34,6 @@ process.on('beforeExit', () => {
 })
 
 const { config, envLockedPaths } = await createLiveConfig({ env: process.env })
-initTelemetry(config.telemetry)
+// The environment has the last word, so failures before the saved settings are loaded can be reported. Otherwise startNode decides once they are.
+if (envLockedPaths.includes('telemetry')) initTelemetry(config.telemetry)
 await startNode(config, envLockedPaths)

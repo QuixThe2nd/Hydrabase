@@ -89,7 +89,7 @@ export default class MetadataManager {
   }
 
   public async handleRequest<T extends Request['type']>(request: Request & { type: T }, getPeerConfidence: (address: `0x${string}`) => number): Promise<Response<T>> {
-    const trace = Trace.start(`[META] Searching for ${request.type}: ${request.query}`)
+    const trace = Trace.start(`[META] Searching for ${request.type}`)
     const results: Response<T> = []
     if (request.type === 'tracks') results.push(...await this.searchTracks(request.query) as Response<T>)
     else if (request.type === 'artists') results.push(...await this.searchArtists(request.query) as Response<T>)

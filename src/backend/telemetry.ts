@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/bun'
+import { cpus } from 'node:os'
 
 import type { HydrabaseTelemetryContext } from '../utils/log'
 
@@ -43,6 +44,15 @@ const applyTelemetryScope = (scope: {
   if (telemetry.extras) scope.setExtras(telemetry.extras)
 }
 
+/** With an offline CPU, Bun throws once a field of an entry of os.cpus() is read. Sentry would then drop every report, so they go without the CPU. */
+const describeDevice = () => {
+  try {
+    const [cpu] = cpus()
+    if (cpu?.model !== undefined) return true
+  } catch { /* left out below */ }
+  return { cpu: false, memory: true }
+}
+
 /** `destination` replaces where the reports go, so that tests can record them. */
 // eslint-disable-next-line max-lines-per-function
 export const initTelemetry = (enabled: boolean, destination: Pick<Sentry.BunOptions, 'dsn' | 'transport'> = {}): void => {
@@ -69,7 +79,11 @@ export const initTelemetry = (enabled: boolean, destination: Pick<Sentry.BunOpti
     dsn: 'https://e048333b5d85bdc50499b9de2c440f81@o4511068837314560.ingest.de.sentry.io/4511068838625360',
     enableLogs: true,
     environment,
-    integrations: [Sentry.consoleLoggingIntegration({ levels: ['log', 'warn', 'error'] }), { name: 'RedactCredentials', processEvent: redactCredentials }],
+    integrations: [
+      Sentry.consoleLoggingIntegration({ levels: ['log', 'warn', 'error'] }),
+      Sentry.nodeContextIntegration({ device: describeDevice() }),
+      { name: 'RedactCredentials', processEvent: redactCredentials },
+    ],
     release,
     sendDefaultPii: true,
     tracesSampleRate: 1.0,

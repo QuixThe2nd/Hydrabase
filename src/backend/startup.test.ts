@@ -74,3 +74,26 @@ describe('startup', () => {
     expect(node.output()).not.toContain('Unhandled rejection')
   })
 })
+
+describe('telemetry', () => {
+  it.each<{ env: Record<string, string>; how: string; saved: boolean }>([
+    { env: {}, how: 'in the web UI', saved: true },
+    { env: { HYDRABASE_TELEMETRY: 'true' }, how: 'by the environment, whatever the web UI saved', saved: false },
+  ])('reports a problem during startup if it is switched on $how', async ({ env, saved }) => {
+    const node = await runNode({ env, router: 'refuse:0', settings: { telemetry: saved } })
+    await node.reports('send to Sentry')
+    expect(node.output()).not.toContain('[TELEMETRY] Disabled')
+  })
+
+  it.each<{ env: Record<string, string>; how: string; saved: boolean }>([
+    { env: {}, how: 'in the web UI', saved: false },
+    { env: { HYDRABASE_TELEMETRY: 'false' }, how: 'by the environment, whatever the web UI saved', saved: true },
+  ])('sends nothing if it is switched off $how', async ({ env, saved }) => {
+    const node = await runNode({ env, router: 'refuse:0', settings: { telemetry: saved } })
+    await node.finishesStartup()
+    await node.prints('[UPnP][FAIL] TCP: Port mapping failed')
+    await node.terminate()
+    expect(node.output()).toContain('[TELEMETRY] Disabled')
+    expect(node.events()).not.toContain('send to Sentry')
+  })
+})

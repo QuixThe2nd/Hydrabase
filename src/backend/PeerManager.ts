@@ -265,10 +265,6 @@ export default class PeerManager {
     return searchPeers(this.peers, formulas, request, confirmedHashes, installedPlugins, trace)
   }
 
-  public sendMessage(envelope: MessageEnvelope, trace: Trace): number {
-    return this.messages.send(envelope, trace)
-  }
-
   public sendRefreshUi(trace: Trace): number {
     const peer = this.apiPeer
     if (!peer) return 0

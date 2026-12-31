@@ -1,7 +1,7 @@
 import utp from 'utp-socket'
 
 import type { Config } from '../types/hydrabase'
-import type { MessageEnvelope, Request, Response } from '../types/hydrabase-schemas'
+import type { Request, Response } from '../types/hydrabase-schemas'
 import type { Peer } from './Peer'
 
 import { error, type HydrabaseGlobal } from '../utils/log'
@@ -22,6 +22,7 @@ import PeerManager from './PeerManager'
 import { getResultKey } from './resultKey'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { StatsReporter } from './StatsReporter'
+import { initTelemetry } from './telemetry'
 import { buildWebUI } from './webui'
 
 const {SPOTIFY_CLIENT_ID,SPOTIFY_CLIENT_SECRET} = process.env
@@ -52,15 +53,6 @@ export class Node {
     private readonly formulas: Config['formulas']
   ) {}
 
-  public readonly relayStoreMessage = (envelope: MessageEnvelope): number => {
-    if (!this.peers) return 0
-    const trace = Trace.start('[HIP2] Relaying message')
-    const sent = this.peers.sendMessage(envelope, trace)
-    if (sent > 0) trace.success()
-    else trace.softFail('No eligible peers available to relay message')
-    return sent
-  }
-
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
     const results = await this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
     if (!searchPeers || !this.peers) return results
@@ -70,7 +62,7 @@ export class Node {
     const hashes = new Set(firstHandResults.map(([hash]) => hash))
     const plugins = new Set(firstHandResults.map(([, { plugin_id }]) => plugin_id))
 
-    const trace = Trace.start(`Searching for ${type}: ${query}`)
+    const trace = Trace.start(`Searching for ${type}`)
     const peerResults = await this.peers.requestAll(this.formulas, { query, type }, hashes, plugins, trace)
     const noPeerResults = peerResults.size === 0
 
@@ -107,6 +99,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const repos = await startDatabase(CONFIG.formulas.pluginConfidence)
   const runtimeSettings = new RuntimeSettingsManager(CONFIG, repos, formula => repos.peer.setPluginConfidenceFormula(formula), envLockedPaths)
   runtimeSettings.loadFromStorage()
+  if (!envLockedPaths.includes('telemetry')) initTelemetry(CONFIG.telemetry)
   authenticatedPeers.init(repos.authenticatedPeer)
   // Read before any peer can connect: each new connection changes the stored list.
   const cachedPeers = repos.wsServer.getAll()

@@ -17,6 +17,7 @@ import { AlbumRepository } from '../db/repositories/AlbumRepository'
 import { ArtistRepository } from '../db/repositories/ArtistRepository'
 import { PeerRepository } from '../db/repositories/PeerRepository'
 import { SearchHistoryRepository } from '../db/repositories/SearchHistoryRepository'
+import { SettingsRepository } from '../db/repositories/SettingsRepository'
 import { TrackRepository } from '../db/repositories/TrackRepository'
 import { WsServerRepository } from '../db/repositories/WsServerRepository'
 import { schema } from '../db/schema'
@@ -35,10 +36,7 @@ export interface TestNode {
 
 const cleanups: (() => Promise<void> | void)[] = []
 
-/**
- * Closes every connection opened since the last call and cancels the reconnects that closing them schedules.
- * Call it before going back to the real clock: the 120-second timers of those reconnects' traces are not cancelled, and end only with a fake clock.
- */
+/** Closes every connection opened since the last call and cancels the reconnects that closing them schedules. */
 export const closeTestNodes = async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 }
@@ -95,6 +93,7 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
     artist: new ArtistRepository(db),
     peer: new PeerRepository(db, formulas.pluginConfidence),
     searchHistory: new SearchHistoryRepository(db),
+    settings: new SettingsRepository(db),
     track: new TrackRepository(db),
     wsServer: new WsServerRepository(db),
   } as unknown as Repositories
