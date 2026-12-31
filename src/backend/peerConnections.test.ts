@@ -316,6 +316,50 @@ describe('reconnecting', () => {
     expect(logs.filter(({ m }) => m.includes('Trace exceeded'))).toEqual([])
   })
 
+  it.each<{ end: (attempt: PromiseWithResolvers<boolean>) => void; how: string }>([
+    { end: ({ resolve }) => resolve(false), how: 'fails' },
+    { end: ({ reject }) => reject(new Error('disk is full')), how: 'throws' },
+  ])('stops when the peer cache is purged during an attempt that then $how', async ({ end }) => {
+    jest.useFakeTimers()
+    const { connect, peerManager } = createTestNode()
+    const lost = createUndialablePeer('lost')
+    await connect(lost)
+    const attempt = Promise.withResolvers<boolean>()
+    const add = spyOn(peerManager, 'add').mockReturnValueOnce(attempt.promise)
+    lost.socket.close()
+    await advance(5 * SECOND)
+
+    peerManager.purgePeerCache()
+    end(attempt)
+    await advance(0)
+    await advance(5 * SECOND)
+
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(peerManager.ownsConnection('lost.test:1')).toBe(false)
+  })
+
+  it('is not put off by an attempt from before the peer cache was purged', async () => {
+    jest.useFakeTimers()
+    const { connect, peerManager } = createTestNode()
+    const lost = createUndialablePeer('lost')
+    await connect(lost)
+    const attempt = Promise.withResolvers<boolean>()
+    const add = spyOn(peerManager, 'add').mockReturnValueOnce(attempt.promise)
+    lost.socket.close()
+    await advance(5 * SECOND)
+    peerManager.purgePeerCache()
+    add.mockRestore()
+    await connect(lost)
+    lost.socket.close()
+    const addAgain = spyOn(peerManager, 'add')
+
+    attempt.resolve(false)
+    await advance(0)
+    await advance(5 * SECOND)
+
+    expect(addAgain).toHaveBeenCalledTimes(1)
+  })
+
   it('does not happen for the API client', async () => {
     jest.useFakeTimers()
     const { connect, peerManager } = createTestNode()

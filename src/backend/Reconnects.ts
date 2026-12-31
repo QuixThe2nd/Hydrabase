@@ -7,6 +7,8 @@ const MAX_DELAY_MS = 300_000
 
 /** Dials lost peers again after a growing delay. Maps each address to the number of attempts so far. */
 export class Reconnects extends Map<`${string}:${number}`, number> {
+  /** Counts the calls to `clear`, so that an attempt can tell that it was abandoned while it ran. */
+  private clears = 0
   private readonly timers = new Map<`${string}:${number}`, NodeJS.Timeout>()
 
   /** `reconnect` returns whether the peer is connected again. */
@@ -21,6 +23,7 @@ export class Reconnects extends Map<`${string}:${number}`, number> {
   }
 
   public override clear(): void {
+    this.clears++
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     super.clear()
@@ -44,12 +47,14 @@ export class Reconnects extends Map<`${string}:${number}`, number> {
       // Started here, because a trace that is not ended within 120 seconds is reported as stuck: the delay can be longer, and the attempt can be cancelled.
       const trace = Trace.start(`[PEERS] Reconnecting to ${hostname} (attempt ${attempt}/${MAX_ATTEMPTS}, delay ${delay / 1000}s)`)
       this.timers.delete(hostname)
+      const { clears } = this
       let isReconnected = false
       try {
         isReconnected = await this.reconnect(hostname, trace)
       } catch (error) {
         trace.fail(error instanceof Error ? error.message : String(error))
       }
+      if (clears !== this.clears) return
       // Only the attempts end here: the peer may have been lost again in the meantime, which set a new timer.
       if (isReconnected) this.delete(hostname)
       else this.schedule(hostname)
