@@ -178,7 +178,8 @@ Set `TMDB_API_KEY` to search [TMDB](https://www.themoviedb.org) for films and TV
 
 - A search returns at most the first 3 pages of TMDB's results, which is 60 films or TV shows, plus matching ones that the node saved earlier.
 - TMDB forbids keeping its data for more than 6 months, so nodes delete saved films and TV shows 180 days after they were last fetched.
-- Films and TV shows are not exchanged with peers yet. A peer that asks for them gets an empty response.
+- Nodes exchange films and TV shows only if both run the TMDB plugin. A search then also asks the connected peers that announce it, and a peer gets only what the node fetched from TMDB itself. A peer without TMDB that asks for films or TV shows gets an empty response.
+- Each film or TV show that a peer sends carries the time it was fetched from TMDB. It is saved with that time, so it is deleted 180 days after it was fetched, however late it arrived. Those without a usable time are dropped.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 

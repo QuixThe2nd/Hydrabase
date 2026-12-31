@@ -93,10 +93,19 @@ export const RequestSchema = z.object({
   type: z.union([z.literal('tracks'), z.literal('artists'), z.literal('albums'), z.literal('artist.albums'), z.literal('artist.tracks'), z.literal('album.tracks'), z.literal('movies'), z.literal('shows')])
 })
 
-/** Films and TV shows are not exchanged with peers yet, because those up to 0.1.11 never answer a type they do not know. That is also why ResponseSchema, which checks answers of peers, leaves them out. */
-export const isFilmSearch = (type: Request['type']): boolean => type === 'movies' || type === 'shows'
+/** Only nodes that both run TMDB exchange films and TV shows, because versions up to 0.1.11 never answer a type they do not know. */
+export const isFilmSearch = (type: Request['type']): type is 'movies' | 'shows' => type === 'movies' || type === 'shows'
 
-export const ResponseSchema = z.union([z.array(TrackSearchResultSchema), z.array(ArtistSearchResultSchema), z.array(AlbumSearchResultSchema)])
+/** When the sender fetched a film. Checked per film later, so that a bad time does not cost the whole answer. */
+const uncheckedTime = { fetched_at: z.unknown().optional() }
+
+export const ResponseSchema = z.union([
+  z.array(TrackSearchResultSchema),
+  z.array(ArtistSearchResultSchema),
+  z.array(AlbumSearchResultSchema),
+  z.array(MovieSearchResultSchema.extend(uncheckedTime)),
+  z.array(ShowSearchResultSchema.extend(uncheckedTime)),
+])
 
 /** What peers require of each row, by the type of search. They reject a whole response over one invalid row. */
 export const SearchResultSchemas: { [T in Request['type']]: z.ZodType<SearchResult[T]> } = {

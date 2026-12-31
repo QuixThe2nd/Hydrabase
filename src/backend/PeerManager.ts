@@ -11,6 +11,7 @@ import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../VERSION' with { type: 'text' }
+import { isFilmSearch } from '../types/hydrabase-schemas'
 import { formatUptime, logContext, truncateAddress, warn } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { BRANCH } from './branch'
@@ -112,6 +113,11 @@ export default class PeerManager {
   /** Asks hosts that an unproven connection from this IP address names, within the limits for all such connections. */
   public askFor(address: string): Ask {
     return this.strangerDials.from(address).ask
+  }
+
+  /** Whether a search has to go through the peers. Music searches always do, even without any peer. */
+  public canAsk(type: Request['type']): boolean {
+    return !isFilmSearch(type) || this.peers.connected.some(({ exchangesFilms }) => exchangesFilms)
   }
 
   /**
