@@ -13,12 +13,14 @@ export interface RouterOptions {
   /** How long the router takes to confirm the removals. `slow` is a second. */
   cleanup?: 'finish' | 'hang' | 'slow'
   router?: RouterScript
+  /** Where the node finds TMDB instead of at its real address. */
+  tmdb?: string
 }
 
 /** How the router treats port requests: answer after N ms, answer N ms after SIGTERM, or never answer. */
 type RouterScript = 'silent' | `${'grant' | 'grant-after-sigterm' | 'refuse'}:${number}`
 
-const { addon, cleanup: cleanupSpeed, router = 'grant:0' } = JSON.parse(process.env['TEST_ROUTER'] ?? '{}') as RouterOptions
+const { addon, cleanup: cleanupSpeed, router = 'grant:0', tmdb } = JSON.parse(process.env['TEST_ROUTER'] ?? '{}') as RouterOptions
 const [answer, delay = '0'] = router.split(':')
 const openPorts = new Set<Protocol>()
 const answersOnTheirWay: Promise<undefined>[] = []
@@ -96,7 +98,8 @@ const LOOPBACK = /^(?:127\.[\d.]+|(?:.+\.)?localhost\.?|\[::1\]|\[::ffff:7f[\da-
 
 const realFetch = globalThis.fetch
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-  const { hostname } = new URL(input instanceof Request ? input.url : input)
+  const { hostname, pathname, search } = new URL(input instanceof Request ? input.url : input)
+  if (tmdb && hostname === 'api.themoviedb.org') return realFetch(`${tmdb}${pathname}${search}`, init)
   if (hostname.endsWith('.sentry.io')) reportEvent('send to Sentry')
   return LOOPBACK.test(hostname) ? realFetch(input, init) : Promise.reject(new Error(`Outside network blocked in tests: ${hostname}`))
 }) as typeof fetch

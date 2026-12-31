@@ -27,6 +27,8 @@ const SEARCH_TYPE_PATHS: Record<SearchType, string> = {
   'artist.albums': 'artist-albums',
   'artist.tracks': 'artist-tracks',
   artists: 'artists',
+  movies: 'movies',
+  shows: 'shows',
   tracks: 'tracks',
 }
 

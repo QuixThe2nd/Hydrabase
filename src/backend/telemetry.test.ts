@@ -1,4 +1,4 @@
-/* eslint-disable max-lines-per-function */
+/* eslint-disable max-lines, max-lines-per-function */
 import * as Sentry from '@sentry/bun'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test'
 import net from 'node:net'
@@ -249,6 +249,26 @@ describe('Sentry reports', () => {
     expect(envelopes.flatMap(({ payload }) => payload['spans'] ?? [])).toHaveLength(1)
     expect(getKinds(HARMLESS)).toEqual(['transaction'])
     expect(getKinds(credential)).toEqual([])
+  })
+
+  it('do not contain an API key from the URL of a request that the node sends', async () => {
+    const key = createMarker('urlkey')
+    const server = serve({ fetch: () => new Response(), hostname: '127.0.0.1', port: 0 })
+    cleanups.push(() => server.stop(true))
+    const query = `?api_key=${key}&query=${HARMLESS}`
+    const url = `http://127.0.0.1:${Number(server.port)}/search?query=${HARMLESS}&api_key=${key}#top`
+    // What Sentry records depends on the version of Bun, so this adds all of it to what the real request leaves behind.
+    const data = { 'http.query': query, 'url.full': url, 'url.query': query.slice(1) }
+
+    await Sentry.startSpan({ attributes: data, name: 'parent' }, async () => {
+      await Sentry.startSpan({ attributes: data, name: `GET ${url}` }, () => fetch(url))
+      Sentry.addBreadcrumb({ category: 'http', data, message: `GET ${url}` })
+      Sentry.captureException(new Error('failure'))
+    })
+    await Sentry.flush()
+
+    expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
+    expect(getKinds(key)).toEqual([])
   })
 
   it('still say which request, release and environment they are about', async () => {

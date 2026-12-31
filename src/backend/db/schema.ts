@@ -47,6 +47,36 @@ export const album = sqliteTable('albums', {
     total_tracks: integer('total_tracks'),
   }, table => [uniqueIndex('idx_plugin_album').on(table.plugin_id, table.id, table.address)])
 
+const filmColumns = {
+  address: text('address').notNull(),
+  confidence: real('confidence').notNull(),
+  external_urls: text('external_urls').notNull(),
+  /** When the plugin returned this row, in milliseconds. See FILM_MAX_AGE_MS. */
+  fetched_at: integer('fetched_at').notNull(),
+  genres: text('genres').notNull(),
+  id: text('id').notNull(),
+  image_url: text('image_url').notNull(),
+  name: text('name').notNull(),
+  original_language: text('original_language').notNull(),
+  original_name: text('original_name').notNull(),
+  overview: text('overview').notNull(),
+  plugin_id: text('plugin_id').notNull(),
+  popularity: real('popularity').notNull(),
+  soul_id: text('soul_id').notNull(),
+  vote_average: real('vote_average').notNull(),
+  vote_count: integer('vote_count').notNull(),
+}
+
+export const movie = sqliteTable('movies', {
+  ...filmColumns,
+  release_date: text('release_date').notNull(),
+}, table => [uniqueIndex('idx_plugin_movie').on(table.plugin_id, table.id, table.address)])
+
+export const show = sqliteTable('shows', {
+  ...filmColumns,
+  first_air_date: text('first_air_date').notNull(),
+}, table => [uniqueIndex('idx_plugin_show').on(table.plugin_id, table.id, table.address)])
+
 export const soul = sqliteTable('soul', {
     address: text('address').notNull(),
     idA: text('idA').notNull(),
@@ -109,5 +139,5 @@ export const setting = sqliteTable('settings', {
   value: text('value').notNull(),
 })
 
-export const schema = { album, announcedPeers, artist, authenticatedPeer, dhtNode, messageReadState, peerStats, searchHistory, setting, soul, track, wsServer } as const
-// Bunx drizzle-kit generate --dialect sqlite --schema ./src/db/schema.ts
+export const schema = { album, announcedPeers, artist, authenticatedPeer, dhtNode, messageReadState, movie, peerStats, searchHistory, setting, show, soul, track, wsServer } as const
+// Bunx drizzle-kit generate

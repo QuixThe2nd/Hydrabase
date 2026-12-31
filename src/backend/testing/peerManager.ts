@@ -15,9 +15,11 @@ import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
 import { AlbumRepository } from '../db/repositories/AlbumRepository'
 import { ArtistRepository } from '../db/repositories/ArtistRepository'
+import { MovieRepository } from '../db/repositories/MovieRepository'
 import { PeerRepository } from '../db/repositories/PeerRepository'
 import { SearchHistoryRepository } from '../db/repositories/SearchHistoryRepository'
 import { SettingsRepository } from '../db/repositories/SettingsRepository'
+import { ShowRepository } from '../db/repositories/ShowRepository'
 import { TrackRepository } from '../db/repositories/TrackRepository'
 import { WsServerRepository } from '../db/repositories/WsServerRepository'
 import { schema } from '../db/schema'
@@ -91,9 +93,11 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
   const repos = {
     album: new AlbumRepository(db),
     artist: new ArtistRepository(db),
+    movie: new MovieRepository(db),
     peer: new PeerRepository(db, formulas.pluginConfidence),
     searchHistory: new SearchHistoryRepository(db),
     settings: new SettingsRepository(db),
+    show: new ShowRepository(db),
     track: new TrackRepository(db),
     wsServer: new WsServerRepository(db),
   } as unknown as Repositories
@@ -144,6 +148,7 @@ interface Payload {
   pong?: { peers?: string[] }
   refresh_ui?: string
   request?: Request
+  response?: unknown[]
 }
 
 /** The far end of a connection. `answer` runs while a request is being sent to it, so if it throws, sending throws. */

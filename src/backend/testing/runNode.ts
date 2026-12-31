@@ -7,9 +7,9 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { z } from 'zod'
 
 import type { Config, RuntimeConfigPatch } from '../../types/hydrabase'
+import type { Request } from '../../types/hydrabase-schemas'
 import type { RouterOptions } from './scriptedRouter'
 
 import { Trace } from '../../utils/trace'
@@ -18,6 +18,7 @@ import { SettingsRepository } from '../db/repositories/SettingsRepository'
 import { WsServerRepository } from '../db/repositories/WsServerRepository'
 import { schema } from '../db/schema'
 import { proveServer } from '../protocol/HIP1_Identity'
+import { API_KEY, getConnections, requestConnection, search } from './dashboardApi'
 import { Inbox } from './inbox'
 
 type Hostname = `${string}:${number}`
@@ -27,10 +28,6 @@ const WAIT_TIMEOUT_MS = 30_000
 /** Docker kills a container this long after asking it to stop. */
 const STOP_GRACE_MS = 10_000
 const EVENT_PREFIX = 'EVENT '
-const API_KEY = 'test'
-
-const ConnectionSchema = z.object({ hostname: z.string(), type: z.string() })
-const PeerStatsSchema = z.object({ stats_peers: z.array(z.object({ connection: ConnectionSchema.optional() })) })
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -56,7 +53,7 @@ const getFreePort = async (): Promise<number> => {
   }
 }
 
-const createWorkDir = (cachedPeers: Hostname[], settings: RuntimeConfigPatch): string => {
+const createWorkDir = (cachedPeers: Hostname[], settings: RuntimeConfigPatch, prepareDatabase: (sqlite: Database) => void): string => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hydrabase-test-'))
   for (const entry of ['drizzle', 'public', 'src']) fs.symlinkSync(path.join(REPO_DIR, entry), path.join(cwd, entry))
   fs.mkdirSync(path.join(cwd, 'data'))
@@ -65,6 +62,7 @@ const createWorkDir = (cachedPeers: Hostname[], settings: RuntimeConfigPatch): s
   migrate(db, { migrationsFolder: path.join(REPO_DIR, 'drizzle') })
   new WsServerRepository(db).replaceAll(cachedPeers)
   new SettingsRepository(db).upsertMany([{ key: 'runtime.config.desired', updatedAt: 0, updatedBy: 'test', value: JSON.stringify(settings) }])
+  prepareDatabase(sqlite)
   sqlite.close()
   return cwd
 }
@@ -83,46 +81,21 @@ const parseEvents = (stdout: string): string[] => {
   return events
 }
 
-/** Asks a node's dashboard API who it is connected to. */
-const getConnections = async (port: number) => {
-  const { promise, reject, resolve } = Promise.withResolvers<z.infer<typeof ConnectionSchema>[]>()
-  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
-  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
-  socket.addEventListener('message', ({ data }) => {
-    const peers = PeerStatsSchema.safeParse(JSON.parse(String(data))).data?.stats_peers
-    if (peers) resolve(peers.flatMap(({ connection }) => connection ? [connection] : []))
-  })
-  socket.addEventListener('close', () => reject(new Error('The node closed the dashboard connection')))
-  try {
-    return await promise
-  } finally {
-    socket.close()
-  }
-}
-
-/** Asks a node's dashboard API to connect to this peer. */
-const requestConnection = (port: number, hostname: Hostname) => {
-  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
-  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-  const socket = new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
-  socket.addEventListener('open', () => socket.send(JSON.stringify({ connect_peer: { hostname }, nonce: 1 })))
-  cleanups.push(() => socket.close())
-}
-
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
 // eslint-disable-next-line max-lines-per-function
-export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {}, hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', settings = {}, ...router }: RouterOptions & {
+export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {}, hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', prepareDatabase = () => undefined, settings = {}, ...router }: RouterOptions & {
   bootstrapPeers?: string[]
   cachedPeers?: Hostname[]
   env?: Record<string, string>
   hostname?: string
   ip?: string
   preferTransport?: 'TCP' | 'UTP'
+  /** Changes the database that the node starts with. */
+  prepareDatabase?: (sqlite: Database) => void
   /** What the user saved in the web UI. */
   settings?: RuntimeConfigPatch
 }) => {
-  const cwd = createWorkDir(cachedPeers, settings)
+  const cwd = createWorkDir(cachedPeers, settings, prepareDatabase)
   const port = await getFreePort()
   const child = Bun.spawn([process.execPath, '--preload', path.join(import.meta.dir, 'scriptedRouter.ts'), 'src/backend/index.ts'], {
     cwd,
@@ -195,7 +168,17 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {},
     output,
     port,
     prints: (text: string) => waitUntil(`"${text}"`, () => output().includes(text)),
+    queryDatabase: (query: string) => {
+      const sqlite = new Database(path.join(cwd, 'data/db.sqlite'), { readonly: true })
+      try {
+        return sqlite.query(query).all()
+      } finally {
+        sqlite.close()
+      }
+    },
     reports: (event: string) => waitUntil(`event "${event}"`, () => events().includes(event)),
+    /** Searches as an API client would. */
+    search: (type: Request['type'], query: string) => search(port, type, query),
     stderr: () => stderr,
     terminate: async () => {
       child.kill('SIGTERM')
@@ -267,7 +250,8 @@ export const startPeer = ({ account = new Account(generatePrivateKey()), early =
 /** Waits until the node has sent the requests that it decided on before. By then it has connected to a peer that it dials now. */
 export const settle = async ({ port }: { port: number }) => {
   const peer = startPeer()
-  requestConnection(port, peer.hostname)
+  const socket = requestConnection(port, peer.hostname)
+  cleanups.push(() => socket.close())
   await peer.connected
 }
 
