@@ -163,7 +163,6 @@ export const startServer = (
           status: res[0],
         }, apiPeer.nonce++, trace)
       }
-      trace.fail(res[1])
       return new Response(res[1], { status: res[0] })
     },
     hostname: node.listenAddress,

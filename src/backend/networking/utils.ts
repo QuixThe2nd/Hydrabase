@@ -41,6 +41,12 @@ export const isPeerHostname = (hostname: unknown): hostname is `${string}:${numb
   return !FORBIDDEN_IN_HOST.test(host)
 }
 
+/** The colons of an IPv6 address are not where its port starts, and only URLs have brackets around it. */
+export const splitHostname = (hostname: `${string}:${number}`): { host: string; port: number } => {
+  const separatorIndex = hostname.lastIndexOf(':')
+  return { host: hostname.slice(0, separatorIndex).replace(/^\[(?<address>.*)\]$/u, '$<address>'), port: Number(hostname.slice(separatorIndex + 1)) }
+}
+
 export const describeInvalidHostname = (hostname: unknown): string => `Invalid hostname ${JSON.stringify(hostname)}`
 
 export const PeerHostnameSchema = z.custom<`${string}:${number}`>(isPeerHostname, { error: ({ input }) => describeInvalidHostname(input) })
@@ -95,7 +101,7 @@ export const getIp = async (): Promise<string> => {
         error('ERROR:', `[IP] Failed to fetch external IP from ${ipServer}`, { e: new Error('Received empty response') })
         continue
       }
-      return ip
+      return isIPv6(ip) ? `[${ip}]` : ip
     } catch (e) {
       error('ERROR:', `[IP] Failed to fetch external IP from ${ipServer}`, { e })
     }

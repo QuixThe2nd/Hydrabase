@@ -134,16 +134,14 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
         inboundTrace.step('[UTP] Registering inbound peer')
         const added = await peerManager.add(client, inboundTrace)
         if (!added) {
-          inboundTrace.fail('[UTP] Failed to register inbound peer')
+          // PeerManager has reported why.
           conn.destroy()
           return
         }
         inboundTrace.success()
       } catch (err) {
-        if (inboundTrace) {
-          inboundTrace.fail(err instanceof Error ? err.message : String(err))
-        }
-        Trace.start(`[UTP] Inbound connection error from ${conn.remoteAddress}`).caughtError(err instanceof Error ? err.message : String(err))
+        const trace = inboundTrace ?? Trace.start(`[UTP] Inbound connection error from ${conn.remoteAddress}`)
+        trace.fail(err instanceof Error ? err.message : String(err))
         conn.destroy()
       }
     })

@@ -64,6 +64,17 @@ describe('a UTP greeting with a proof', () => {
     expect(Bun.peek.status(peer.login)).toBe('pending')
   })
 
+  it('is refused with one report if the peer is connected already', async () => {
+    const { address, node, peer } = await startBoth()
+    const greeting = { hello: peer.hostname, proof: signProof(peer.account, peer.hostname, address) }
+    expect(await greetByUtp(node.hostname, greeting)).toBe(peer.address)
+
+    expect(await greetByUtp(node.hostname, greeting)).toBe('refused')
+
+    await node.terminate()
+    expect(node.output().split('\n').filter(line => line.includes('✗ [') && line.includes(peer.address))).toHaveLength(1)
+  })
+
   it('is refused by every node but the one it was sent to', async () => {
     const { node } = await startBoth()
     const attacker = startPeer()

@@ -212,14 +212,10 @@ describe('Sentry reports', () => {
   })
 
   it('do not contain a malformed signature, which the node cannot read', async () => {
-    const { serve: reportingServe } = Bun
-    // Without an error handler the test runner fails the test, although the server answers.
-    Bun.serve = ((options: Bun.Serve.Options<unknown>) => reportingServe({ ...options, error: () => new Response(null, { status: 500 }) })) as typeof serve
-    cleanups.push(() => { Bun.serve = reportingServe })
     const credential = createMarker('credential')
     const host = startNode()
 
-    expect(await request(host, '/ws', { ...HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-signature': credential })).toBe(500)
+    expect(await request(host, '/ws', { ...HANDSHAKE, ...signLogin(host).headers, 'X-Harmless': HARMLESS, 'x-signature': credential })).toBe(400)
 
     expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
     expect(getKinds(credential)).toEqual([])

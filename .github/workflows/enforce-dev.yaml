@@ -1,17 +1,22 @@
-name: Enforce dev → master
+name: Enforce dev → main
 
 on:
   pull_request:
     branches:
-      - master
+      - main
 
 jobs:
   check-source:
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
       - name: Fail if not from dev
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
         run: |
-          if [[ "${{ github.head_ref }}" != "dev" ]]; then
-            echo "Send your PR to the dev branch instead. PRs to master must come from dev"
+          if [[ "$HEAD_REF" != "dev" || "$HEAD_REPO" != "$BASE_REPO" ]]; then
+            echo "Send your PR to the dev branch instead. PRs to main must come from this repository's dev branch"
             exit 1
           fi

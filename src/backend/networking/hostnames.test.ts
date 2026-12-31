@@ -1,5 +1,5 @@
 /* eslint-disable max-lines, max-lines-per-function */
-import type { UTPConnection } from 'utp-socket'
+import type { UTPConnection, UTPSocket } from 'utp-socket'
 
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { EventEmitter } from 'node:events'
@@ -12,6 +12,7 @@ import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
 import { proveClient, proveServer } from '../protocol/HIP1_Identity'
 import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
+import { upgradeHostname } from '../protocol/HIP4_HostnameUpgrades'
 import { closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { DHT_Node } from './dht'
@@ -48,7 +49,7 @@ const ADVERTISED_ELSEWHERE = [
   '例え.テスト:4545',
   'نامه\u200cای.com:4545',
   '[2001:db8::1]:4545',
-  // A node whose public address is IPv6 advertises it without brackets.
+  // A node up to 0.1.10 whose public address is IPv6 advertises it without brackets.
   '2001:db8::1:4545',
   'example.com:1',
   'example.com:65535',
@@ -304,6 +305,28 @@ describe('the hostname in a UTP greeting', () => {
   })
 })
 
+describe.each(['[2001:db8::1]:4545', '2001:db8::1:4545'])('the IPv6 hostname %s', hostname => {
+  const claim = { address: new Account(generatePrivateKey()).address, bio: undefined, hostname: hostname as Hostname, plugins: [], signature: '', userAgent: 'Test', username: 'IPv6' }
+
+  it('is dialled over UTP at its address and port', async () => {
+    const connection = Object.assign(new EventEmitter(), { setTimeout: () => undefined, write: () => true })
+    const connect = mock<(port: number, host: string) => EventEmitter>(() => connection)
+
+    const client = UTPClient.connectToAuthenticatedPeer(claim, { connect } as unknown as UTPSocket, { hello: '127.0.0.1:4100', proof: '' }, quietTrace())
+    connection.emit('connect')
+    await client
+
+    expect(connect.mock.calls).toEqual([[4545, '2001:db8::1']])
+  })
+
+  it.each<{ outcome: string; result: [number, string] | true; source: string }>([
+    { outcome: 'is accepted from', result: true, source: '2001:db8::1' },
+    { outcome: 'is refused from', result: [500, 'Unreachable'], source: '2001:db8::2' },
+  ])('$outcome $source if its host cannot be reached', async ({ result, source }) => {
+    expect(await upgradeHostname(`${source}:50000`, claim, quietTrace(), 'TCP', claim, { address: source }, () => Promise.resolve([500, 'Unreachable']))).toEqual(result)
+  })
+})
+
 describe('hostnames that a connected peer announces', () => {
   const connectAnnouncer = async () => {
     const { connect, peerManager } = createTestNode()
@@ -382,6 +405,10 @@ describe('the hostname that the API client asks to connect to', () => {
 
     expect(host.paths).toEqual([])
     expect(answer).toMatchObject({ connection_error: { hostname, message: 'Failed to connect to peer', stack: expect.stringContaining(refusal(hostname)), status: 500 } })
+  })
+
+  it.each(['example.com', 'example.com:', 'example.com:http', '2001:db8::1:http', ''])('is refused as %j, which has no port', async hostname => {
+    expect(await requestConnection(hostname)).toMatchObject({ connection_error: { hostname, message: 'Failed to connect to peer', status: 500 } })
   })
 })
 

@@ -10,9 +10,10 @@ import type PeerManager from '../PeerManager'
 
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
+import { Signature } from '../crypto/Signature'
 import { proveClient, proveServer, verifyClient } from '../protocol/HIP1_Identity'
 import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
-import { closeTestNodes, createTestNode } from '../testing/peerManager'
+import { closeTestNodes, createApiClient, createTestNode, recordLogs } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { startServer } from './http'
 import { UTPClient } from './utp/client'
@@ -142,6 +143,53 @@ describe.each([...NO_KEY, { apiKey: API_KEY, configured: 'set' }])('a peer that 
 
     expect(await logIn(node, { ...signLogin(node).headers, ...claim })).toEqual({ isApiClient: false, message, status })
     expect(node.peerManager.connectedPeers).toHaveLength(0)
+  })
+
+  it.each([
+    { toSignature: () => 'malformed', what: 'is no signature at all' },
+    { toSignature: (message: string) => new Signature({ message, recid: 0, signature: new Uint8Array(64) }).toString(), what: 'nobody can have made' },
+  ])('is refused if it has a signature that $what', async ({ toSignature }) => {
+    const node = serve(apiKey)
+
+    expect(await logIn(node, { ...signLogin(node).headers, 'x-signature': toSignature(`I am connecting to ${node.hostname}`) })).toEqual({ isApiClient: false, message: 'Malformed signature', status: 400 })
+    expect(node.peerManager.connectedPeers).toHaveLength(0)
+  })
+
+  it('is not told whether the API client is connected if it claims its address', async () => {
+    const node = serve(apiKey)
+    await node.peerManager.add(createApiClient().socket, quietTrace())
+
+    expect(await shakeHands(node.config.port, { ...signLogin(node).headers, 'x-address': API_ADDRESS })).toEqual({ message: 'Failed to authenticate address', status: 403 })
+  })
+
+  it('is told that it is connected already if it logs in again', async () => {
+    const node = serve(apiKey)
+    const { headers, peer } = signLogin(node)
+    await logIn(node, headers)
+
+    expect(await logIn(node, proveClient(peer.account, peer.config, node.hostname, quietTrace(), [], true))).toEqual({ isApiClient: false, message: 'Already connected', status: 409 })
+    expect(node.peerManager.connectedPeers).toHaveLength(1)
+  })
+})
+
+describe('a refused login', () => {
+  it.each<{ createHeaders: (node: TestServer) => Record<string, string>; message: string; mistake: string }>([
+    { createHeaders: () => ({ 'x-api-key': WRONG.key }), message: 'Invalid API Key', mistake: 'a wrong key' },
+    {
+      createHeaders: ({ hostname }) => {
+        const [peer, other] = [serve(), serve()]
+        return { ...proveClient(peer.account, peer.config, hostname, quietTrace(), [], true), 'x-hostname': other.hostname }
+      },
+      message: 'Invalid address',
+      mistake: 'the hostname of another peer',
+    },
+  ])('is reported once if it has $mistake', async ({ createHeaders, message }) => {
+    const node = serve(API_KEY)
+    const headers = createHeaders(node)
+    const logs = recordLogs()
+
+    expect(await logIn(node, headers)).toEqual({ isApiClient: false, message, status: 500 })
+    expect(logs.filter(({ lv }) => lv === 'ERROR').map(({ m }) => m)).toEqual([message])
   })
 })
 
