@@ -36,11 +36,11 @@ export const webAddress = (address?: string): string | undefined => {
 /** Such as "91.0%" for 0.91. */
 export const fmtPercent = (fraction: number): string => `${(fraction * 100).toFixed(1)}%`
 
+/** Such as "1 track" and "2 tracks". */
+export const fmtCount = (count: number, singular: string): string => `${count} ${singular}${count === 1 ? '' : 's'}`
+
 /** Such as "1 track found". `artist.tracks` and `album.tracks` find tracks too. */
-export const fmtFound = (count: number, type: SearchType): string => {
-  const plural = type.slice(type.indexOf('.') + 1)
-  return `${count} ${count === 1 ? plural.slice(0, -1) : plural} found`
-}
+export const fmtFound = (count: number, type: SearchType): string => `${fmtCount(count, type.slice(type.indexOf('.') + 1, -1))} found`
 
 const fmtDuration = (totalSeconds: number): string => {
   const seconds = Math.max(0, Math.floor(totalSeconds))

@@ -70,3 +70,23 @@ it.each([
   // The average, the table and the details.
   expect(app.text().match(/91\.0%/gu)).toHaveLength(3)
 })
+
+it.each([
+  ['0 tracks', 'albums', { ...album, total_tracks: 0 }],
+  ['1 track', 'albums', { ...album, total_tracks: 1 }],
+  ['2 tracks', 'albums', { ...album, total_tracks: 2 }],
+  ['0 followers', 'artists', { ...artist, followers: 0 }],
+  ['1 follower', 'artists', { ...artist, followers: 1 }],
+  ['2 followers', 'artists', { ...artist, followers: 2 }],
+])('says "%s" in the details of %s', async (count, type, result) => {
+  await openDetails(`/search/${type}`, result)
+  expect(app.text().match(/\d+ (?:follower|track)s?/gu)).toEqual([count])
+})
+
+it('counts no, one and several results in the search history', async () => {
+  app = await mountDashboard('/search/tracks')
+  await app.open()
+  await app.receive({ search_history: [0, 1, 2].map(resultCount => ({ id: resultCount, query: 'daft', resultCount, timestamp: 1, type: 'tracks' })) })
+  await app.run(() => app.props('SearchTab').setShowHistory(true))
+  expect(app.text().match(/\d+ results?/gu)).toEqual(['0 results', '1 result', '2 results'])
+})

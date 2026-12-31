@@ -3,7 +3,7 @@ import { type JSX, useState } from 'react'
 import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
-import { fmtFound, fmtPercent, webAddress } from '../utils'
+import { fmtCount, fmtFound, fmtPercent, webAddress } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
 
 const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
@@ -14,8 +14,8 @@ const isArtist = (_r: SearchResult[keyof SearchResult], type: Request['type']): 
 
 const getSubtitle = (r: SearchResult[keyof SearchResult], type: Request['type']): string => {
   if (isTrack(r, type)) return `${r.artists.join(', ')} · ${r.album}`
-  if (isAlbum(r, type)) return `${r.artists.join(', ')} · ${r.release_date.slice(0, 4)} · ${r.total_tracks} tracks`
-  if (isArtist(r, type)) return `${r.followers} followers · ${r.genres.join(', ')}`
+  if (isAlbum(r, type)) return `${r.artists.join(', ')} · ${r.release_date.slice(0, 4)} · ${fmtCount(r.total_tracks, 'track')}`
+  if (isArtist(r, type)) return `${fmtCount(r.followers, 'follower')} · ${r.genres.join(', ')}`
   return ''
 }
 
@@ -197,7 +197,7 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
             <div style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.query}</div>
             <div style={{ color: MUTED, fontSize: 10, marginTop: 2 }}>
               <span style={{ background: '#21262d', border: `1px solid ${BORD}`, borderRadius: 3, padding: '1px 5px' }}>{entry.type}</span>
-              <span style={{ marginLeft: 6 }}>{entry.resultCount} results</span>
+              <span style={{ marginLeft: 6 }}>{fmtCount(entry.resultCount, 'result')}</span>
               <span style={{ marginLeft: 6 }}>· {formatRelativeTime(entry.timestamp)}</span>
             </div>
           </div>
