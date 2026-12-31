@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7-labs
 
 # Keep digest pinning for reproducible builds. Bump tag+digest together intentionally.
-ARG BUN_IMAGE=oven/bun:1.3.11-slim@sha256:478281fdd196871c7e51ba6a820b7803a8ae97042ec86cdbc2e1c6b6626442d9
+ARG BUN_IMAGE=oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
 
 FROM ${BUN_IMAGE} AS deps
 WORKDIR /app
