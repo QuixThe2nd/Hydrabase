@@ -39,6 +39,9 @@ const showSchema = filmSchema.extend({ first_air_date: optionalTextSchema, name:
 const pageSchema = z.object({ results: z.array(z.unknown()), total_pages: z.number() })
 const genresSchema = z.object({ genres: z.array(z.object({ id: z.number(), name: z.string() })) })
 
+/** One request that all searches of a kind share, so it belongs to none of them. `waiting` counts those that wait for it now. */
+interface SharedGenres { controller: AbortController; expiresAt: number; response: Promise<z.infer<typeof genresSchema>>; waiting: number }
+
 /** Reads a Retry-After header, which holds seconds or a date. */
 const getRetryDelay = (header: string): number => {
   const delay = /^\d+$/u.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()
@@ -66,7 +69,7 @@ export default class TMDB implements MetadataPlugin {
   readonly #key: string
   /** When TMDB accepts requests again. */
   private blockedUntil = 0
-  private readonly genres = new Map<Kind, { expiresAt: number; response: Promise<z.infer<typeof genresSchema>> }>()
+  private readonly genres = new Map<Kind, SharedGenres>()
 
   constructor(key: string, private readonly timeoutMs = SEARCH_TIMEOUT_MS) {
     this.#key = key
@@ -96,20 +99,32 @@ export default class TMDB implements MetadataPlugin {
     }
   }
 
-  /** Without the names, a search still has its results, so this never fails. */
+  /** Without the names, a search still has its results, so this never fails. It waits no longer than `signal` allows. */
   private async getGenreNames(kind: Kind, signal: AbortSignal): Promise<Map<number, string>> {
     let entry = this.genres.get(kind)
     if (!entry || Date.now() >= entry.expiresAt) {
-      entry = { expiresAt: Date.now() + GENRES_MAX_AGE_MS, response: this.request(genresSchema, `genre/${kind}/list`, {}, signal) }
+      entry = this.requestGenres(kind)
       this.genres.set(kind, entry)
     }
+    const { promise: timeout, reject } = Promise.withResolvers<never>()
+    const stopWaiting = () => { reject(this.toSafeError(signal.reason, signal)) }
+    signal.addEventListener('abort', stopWaiting)
+    entry.waiting++
     try {
-      const { genres } = await entry.response
+      if (signal.aborted) stopWaiting()
+      const { genres } = await Promise.race([entry.response, timeout])
       return new Map(genres.map(({ id, name }) => [id, name]))
     } catch (err) {
-      if (this.genres.get(kind) === entry) this.genres.delete(kind)
+      // Others may still get the names. Without any others, the next search has to ask again.
+      if (entry.waiting === 1) {
+        if (this.genres.get(kind) === entry) this.genres.delete(kind)
+        entry.controller.abort()
+      }
       warn('WARN:', '[TMDB] Failed to load genre names, so results have no genres', { err })
       return new Map()
+    } finally {
+      entry.waiting--
+      signal.removeEventListener('abort', stopWaiting)
     }
   }
 
@@ -127,6 +142,14 @@ export default class TMDB implements MetadataPlugin {
     const { data, success } = schema.safeParse(json)
     if (!success) throw new Error('TMDB answered with unexpected JSON')
     return data
+  }
+
+  /** Has its own time limit, because searches could keep it going forever by joining it. Twice theirs, so that it outlasts all that join in the first half. */
+  private requestGenres(kind: Kind): SharedGenres {
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, 2 * this.timeoutMs)
+    const response = this.request(genresSchema, `genre/${kind}/list`, {}, controller.signal).finally(() => { clearTimeout(timer) })
+    return { controller, expiresAt: Date.now() + GENRES_MAX_AGE_MS, response, waiting: 0 }
   }
 
   private async search<T extends { id: number }>(kind: Kind, schema: z.ZodType<T>, query: string) {

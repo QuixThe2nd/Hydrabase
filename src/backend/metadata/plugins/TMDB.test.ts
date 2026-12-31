@@ -167,7 +167,7 @@ describe('genre names', () => {
   })
 
   /** Searches on a fake clock. A search that lacks nothing but the genre names says that it left out an invalid film. */
-  const createSearches = () => {
+  const createSearches = (tmdb: FakeTMDB) => {
     jest.useFakeTimers()
     const logs = captureLogs()
     const plugin = new TMDB(V3_KEY)
@@ -183,8 +183,10 @@ describe('genre names', () => {
         ended.push(query)
         return films.map(({ genres, id }) => ({ genres, id }))
       },
+      /** Also until TMDB has the request for the names, because one that ends before that never arrives. */
       untilWaiting: async (searches: number) => {
-        while (logs.filter(({ sink, text }) => sink === 'console' && text.includes('invalid')).length < searches) {
+        const countWaiting = () => logs.filter(({ sink, text }) => sink === 'console' && text.includes('invalid')).length
+        while (countWaiting() < searches || countGenreRequests(tmdb).length === 0) {
           const { promise, resolve } = Promise.withResolvers<undefined>()
           setImmediate(resolve, undefined)
           await promise
@@ -202,7 +204,7 @@ describe('genre names', () => {
       requested.resolve(undefined)
       return neverAnswer(url)
     })
-    const { advance, ended, search, untilWaiting } = createSearches()
+    const { advance, ended, search, untilWaiting } = createSearches(tmdb)
 
     const early = search('early')
     await advance(8_000)
@@ -222,7 +224,7 @@ describe('genre names', () => {
       await answer.promise
       return answerGenres(url)
     })
-    const { advance, search, untilWaiting } = createSearches()
+    const { advance, search, untilWaiting } = createSearches(tmdb)
 
     const early = search('early')
     await untilWaiting(1)
@@ -235,5 +237,40 @@ describe('genre names', () => {
 
     expect(await late).toEqual([{ genres: ['Drama', 'Thriller'], id: '550' }])
     expect(countGenreRequests(tmdb)).toHaveLength(1)
+  })
+
+  it('that never arrive are requested again once no search waits for them', async () => {
+    let isSilent = true
+    const tmdb = startTMDB(() => Response.json(page([FIGHT_CLUB, null])), url => isSilent ? neverAnswer(url) : answerGenres(url))
+    const { advance, search, untilWaiting } = createSearches(tmdb)
+
+    const first = search('first')
+    await untilWaiting(1)
+    await advance(10_000)
+    expect(await first).toEqual([{ genres: [], id: '550' }])
+    isSilent = false
+
+    expect(await search('second')).toEqual([{ genres: ['Drama', 'Thriller'], id: '550' }])
+    expect(countGenreRequests(tmdb)).toHaveLength(2)
+  })
+
+  it('that never arrive are requested again after 20 seconds, even if there was always a search waiting for them', async () => {
+    let isSilent = true
+    const tmdb = startTMDB(() => Response.json(page([FIGHT_CLUB, null])), url => isSilent ? neverAnswer(url) : answerGenres(url))
+    const { advance, search, untilWaiting } = createSearches(tmdb)
+
+    const searches: Promise<unknown>[] = []
+    for (let started = 1; started <= 4; started++) {
+      searches.push(search(`search ${started}`))
+      await untilWaiting(started)
+      await advance(5_000)
+    }
+    // The last search has 5 seconds left, so only the end of the request can end it.
+    for (const films of await Promise.all(searches)) expect(films).toEqual([{ genres: [], id: '550' }])
+    expect(countGenreRequests(tmdb)).toHaveLength(1)
+    isSilent = false
+
+    expect(await search('next')).toEqual([{ genres: ['Drama', 'Thriller'], id: '550' }])
+    expect(countGenreRequests(tmdb)).toHaveLength(2)
   })
 })
