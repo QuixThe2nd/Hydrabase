@@ -1,9 +1,9 @@
 /* eslint-disable max-lines, max-lines-per-function */
-import { afterEach, describe, expect, it, jest } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test'
 
 import type { Album, Artist, MetadataPlugin, Track } from '../types/hydrabase-schemas'
 
-import { closeTestNodes, createRemotePeer, createTestNode, recordLogs, type RemotePeer } from './testing/peerManager'
+import { closeTestNodes, createRemotePeer, createTestNode, recordLogs, type RemotePeer, type TestNode } from './testing/peerManager'
 
 const QUERY = 'song'
 const REJECT_UNSAVABLE = "CREATE TRIGGER reject_row BEFORE INSERT ON tracks WHEN NEW.id = 'unsavable' BEGIN SELECT RAISE(ABORT, 'rejected row'); END"
@@ -315,5 +315,165 @@ describe('peers returning the same result with different details', () => {
     const results = await searchCopies('tracks', [{ artists: other, confidence: 0.2 }, { artists: best, confidence: 0.8 }])
 
     expect(results.map(({ artists }) => artists)).toEqual([best])
+  })
+})
+
+/** A plugin that only finds tracks when told to. */
+const createWaitingPlugin = () => {
+  const { promise, resolve } = Promise.withResolvers<Track[]>()
+  const find = () => promise
+  const plugin: MetadataPlugin = { ...localPlugin, albumTracks: find, searchTracks: find }
+  return { finish: async (found: Track[]) => { resolve(found); await settle() }, plugin }
+}
+
+/** Who saved which track, in the order in which later searches read them. */
+const getSavedNames = ({ sqlite }: Pick<TestNode, 'sqlite'>) => sqlite.query("SELECT address || ' ' || name FROM tracks ORDER BY rowid").values().flat()
+
+describe('searching peers during the own lookup', () => {
+  it('asks all of them before the own lookup has finished', async () => {
+    const own = createWaitingPlugin()
+    const { peers, search } = await searchWaitingPeers(['first', 'second'], { plugins: [own.plugin] })
+
+    expect([...peers.values()].map(getRequests)).toEqual([...peers.values()].map(() => [{ query: QUERY, type: 'tracks' }]))
+
+    for (const [name, peer] of peers) await answerWith(peer, [track(name)])
+    await own.finish([track('local')])
+    expect(getIds(await search)).toEqual(['first', 'second', 'local'])
+  })
+
+  const orders = [['own', 'first', 'second'], ['first', 'own', 'second'], ['first', 'second', 'own']].map(order => ({ order }))
+
+  it.each(orders)('gives the same results, confidences and saved rows when the answers arrive in the order $order', async ({ order }) => {
+    const own = createWaitingPlugin()
+    // Only a copy with the soul ID that this node calculates can match its own.
+    const sent = (id: string, changes: Partial<Track> = {}) => ({ ...track(id), soul_id: `soul_${Bun.hash(`iTunes:${id}`)}`, ...changes })
+    const answers: Record<string, Track[]> = {
+      first: [sent('a'), sent('b', { name: 'Forged' }), sent('first', { confidence: 0.5 })],
+      second: [sent('a'), sent('b'), sent('second')],
+    }
+    const { peers, search, sqlite } = await searchWaitingPeers(['first', 'second'], {
+      // Shows the matches and mismatches of the answer, then those of all saved answers of the peer, then twice the confidence it claimed.
+      formulas: { finalConfidence: 'x * 1000 + z * 10 + y * 2', pluginConfidence: 'x * 10 + y' },
+      plugins: [own.plugin],
+    })
+
+    for (const name of order) await (name === 'own' ? own.finish([track('a'), track('b')]) : answerWith(peers.get(name), answers[name] ?? []))
+
+    expect((await search).map(({ confidence, name }) => ({ confidence, name }))).toEqual([
+      { confidence: 1, name: 'Song a' },
+      { confidence: 12_112, name: 'Forged' },
+      { confidence: 12_111, name: 'Song first' },
+      { confidence: 1, name: 'Song b' },
+      { confidence: 21_202, name: 'Song second' },
+    ])
+    const [first, second] = [...peers.values()].map(({ socket }) => socket.identity.address)
+    expect(getSavedNames({ sqlite })).toEqual([
+      '0x0 Song a', '0x0 Song b',
+      `${first} Song a`, `${first} Forged`, `${first} Song first`,
+      `${second} Song a`, `${second} Song b`, `${second} Song second`,
+    ])
+  })
+
+  // The own lookup of an album's tracks ends with reading the saved ones, including those of peers.
+  it.each(['before', 'after'])('still finds what peers saved earlier, and nothing of a peer that fails, when they answer %s the own lookup finishes', async moment => {
+    const own = createWaitingPlugin()
+    const testNode = createTestNode({ plugins: [own.plugin] })
+    testNode.sqlite.run(REJECT_UNSAVABLE)
+    const [changing, failing] = ['changing', 'failing'].map(name => createRemotePeer(name, () => undefined))
+    if (!changing || !failing) throw new Error('Expected two peers')
+    for (const peer of [changing, failing]) await testNode.connect(peer)
+    const onAlbum = (id: string, name = `Song ${id}`) => ({ ...track(id), album: album.name, name })
+    testNode.repos.album.upsertAllFromPlugin([album])
+    testNode.repos.track.upsertAllFromPeer([onAlbum('changed', 'Old name')], changing.socket.identity.address)
+    const answers = async () => {
+      await answerWith(changing, [onAlbum('changed', 'New name')])
+      await answerWith(failing, [onAlbum('partial'), onAlbum('unsavable')])
+    }
+
+    const search = testNode.node.search('album.tracks', album.soul_id)
+    await settle()
+    if (moment === 'before') await answers()
+    await own.finish([onAlbum('own')])
+    if (moment === 'after') await answers()
+
+    expect((await search).map(({ name }) => name)).toEqual(['New name', 'Song own', 'Old name'])
+    expect(getSavedNames(testNode)).toEqual([
+      `${changing.socket.identity.address} New name`,
+      '0x0 Song own',
+      `${failing.socket.identity.address} Song partial`,
+    ])
+  })
+
+  it('goes on without a peer that cannot be asked and one that leaves', async () => {
+    const own = createWaitingPlugin()
+    const { connect, node } = createTestNode({ plugins: [own.plugin] })
+    const leaving = createRemotePeer('leaving', () => undefined)
+    await connect(createRemotePeer('unreachable', () => { throw new Error('socket is gone') }))
+    await connect(leaving)
+    await connect(createRemotePeer('healthy', () => [track('healthy')]))
+
+    const search = node.search('tracks', QUERY)
+    await settle()
+    leaving.socket.close()
+    await own.finish([track('local')])
+
+    expect(getIds(await search)).toEqual(['healthy', 'local'])
+  })
+
+  it('asks no peers in a search without them', async () => {
+    const { connect, node } = createTestNode({ plugins: [localPlugin] })
+    const peer = createRemotePeer('peer', () => [track('peer')])
+    await connect(peer)
+
+    expect(getIds(await node.search('tracks', QUERY, false))).toEqual(['local'])
+    expect(getRequests(peer)).toEqual([])
+  })
+})
+
+describe('when the own lookup fails', () => {
+  const unhandled: unknown[] = []
+  const recordUnhandled = (reason: unknown) => { unhandled.push(reason) }
+  beforeEach(() => { process.on('unhandledRejection', recordUnhandled) })
+  afterEach(() => {
+    process.off('unhandledRejection', recordUnhandled)
+    unhandled.length = 0
+  })
+
+  const answer = (peer: RemotePeer | undefined) => answerWith(peer, [track('answered')])
+  const leave = async (peer: RemotePeer | undefined) => { peer?.socket.close(); await settle() }
+  // Long enough for an unfinished trace to be reported as well.
+  const wait = async () => { jest.advanceTimersByTime(120_000); await settle() }
+  const cases: { after?: (peer: RemotePeer | undefined) => Promise<void>; before?: (peer: RemotePeer | undefined) => Promise<void>; peers: string[]; title: string }[] = [
+    { before: answer, peers: ['peer'], title: 'a peer that has answered' },
+    { after: answer, peers: ['peer'], title: 'a peer that answers later' },
+    { before: leave, peers: ['peer'], title: 'a peer that has left' },
+    { after: leave, peers: ['peer'], title: 'a peer that leaves later' },
+    { after: wait, peers: ['peer'], title: 'a peer that never answers' },
+    { after: wait, peers: [], title: 'no peers' },
+  ]
+
+  it.each(cases)('fails at once with its error, and neither blames nor saves anything of peers: $title', async ({ after, before, peers: names }) => {
+    jest.useFakeTimers()
+    const own = createWaitingPlugin()
+    const { peers, search, sqlite } = await searchWaitingPeers(names, { plugins: [own.plugin] })
+    const errors: unknown[] = []
+    const failed = search.catch((error: unknown) => { errors.push(error) })
+    const logs = recordLogs()
+    await before?.(peers.get('peer'))
+
+    await own.finish([track('unsavable')])
+    expect(errors).toEqual([expect.objectContaining({ message: expect.stringContaining('rejected row') })])
+
+    await after?.(peers.get('peer'))
+    await failed
+    jest.useRealTimers()
+    // Unhandled rejections are only reported once all promises have settled.
+    const { promise: nextTask, resolve } = Promise.withResolvers<undefined>()
+    setImmediate(resolve, undefined)
+    await nextTask
+    expect(unhandled).toEqual([])
+    // The own lookup leaves its trace open when it fails, which is reported after two minutes whether or not there are peers.
+    expect(logs.filter(({ lv, stack }) => lv !== 'INFO' && !stack?.includes('[META]'))).toEqual([])
+    expect(getSavedNames({ sqlite })).toEqual([])
   })
 })
