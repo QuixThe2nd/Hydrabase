@@ -38,10 +38,11 @@ export class Reconnects extends Map<`${string}:${number}`, number> {
       return
     }
     const delay = Math.min(BASE_DELAY_MS * 2 ** (attempt - 1), MAX_DELAY_MS)
-    const trace = Trace.start(`[PEERS] Reconnecting to ${hostname} (attempt ${attempt}/${MAX_ATTEMPTS}, delay ${delay / 1000}s)`)
     clearTimeout(this.timers.get(hostname))
     this.set(hostname, attempt)
     this.timers.set(hostname, setTimeout(async () => {
+      // Started here, because a trace that is not ended within 120 seconds is reported as stuck: the delay can be longer, and the attempt can be cancelled.
+      const trace = Trace.start(`[PEERS] Reconnecting to ${hostname} (attempt ${attempt}/${MAX_ATTEMPTS}, delay ${delay / 1000}s)`)
       this.timers.delete(hostname)
       let isReconnected = false
       try {

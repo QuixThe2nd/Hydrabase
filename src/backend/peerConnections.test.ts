@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test'
 import type PeerManager from './PeerManager'
 
 import { Trace } from '../utils/trace'
-import { breakSaving, closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type TestNode } from './testing/peerManager'
+import { breakSaving, closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type RemotePeer, type TestNode } from './testing/peerManager'
 import { startPeer, stopAll } from './testing/runNode'
 
 type Hostname = `${string}:${number}`
@@ -282,6 +282,38 @@ describe('reconnecting', () => {
       expect(peerManager.connectedPeers).toHaveLength(0)
     }
     expect(logs.filter(({ m }) => m.includes(error))).toHaveLength(3)
+  })
+
+  it.each<{ how: string; stop: (testNode: TestNode, lost: RemotePeer) => unknown }>([
+    { how: 'the peer connects by itself', stop: ({ connect }, lost) => connect(lost) },
+    { how: 'the peer cache is purged', stop: ({ peerManager }) => peerManager.purgePeerCache() },
+  ])('does not report an attempt that was cancelled as stuck, when $how', async ({ stop }) => {
+    jest.useFakeTimers()
+    const testNode = createTestNode()
+    const lost = createUndialablePeer('lost')
+    await testNode.connect(lost)
+    const logs = recordLogs()
+    lost.socket.close()
+
+    await stop(testNode, lost)
+    await advance(120 * SECOND)
+
+    expect(logs.filter(({ m }) => m.includes('Trace exceeded'))).toEqual([])
+  })
+
+  it('does not report an attempt as stuck while it waits for its turn', async () => {
+    jest.useFakeTimers()
+    const { connect, peerManager } = createTestNode()
+    const lost = createUndialablePeer('lost')
+    await connect(lost)
+    const logs = recordLogs()
+    const add = spyOn(peerManager, 'add')
+
+    lost.socket.close()
+    for (const seconds of [5, 10, 20, 40, 80, 160]) await advance(seconds * SECOND)
+
+    expect(add).toHaveBeenCalledTimes(6)
+    expect(logs.filter(({ m }) => m.includes('Trace exceeded'))).toEqual([])
   })
 
   it('does not happen for the API client', async () => {
