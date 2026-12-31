@@ -69,7 +69,7 @@ export const Sidebar = ({ onSelectPeer, peers, selectedPeerAddress, setTab, stat
 
   return <div className={tab === 'search' ? 'search-sidebar' : undefined} style={{ background: '#010409', borderRight: `1px solid ${BORD}`, display: 'flex', flexDirection: 'column', flexShrink: 0, height: 'calc(100vh - 48px)', position: 'sticky', top: 0, width: 196 }}>
     <div style={{ borderBottom: `1px solid ${BORD}`, padding: '16px 16px 14px' }}>
-      <img src="./logo-white.svg" style={{ marginRight: '4px', width: '16px' }} />
+      <img src="/logo-white.svg" style={{ marginRight: '4px', width: '16px' }} />
       <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: '.06em', marginBottom: 4 }}>HYDRABASE</span>
     </div>
     <div style={{ display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
