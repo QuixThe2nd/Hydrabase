@@ -3,7 +3,7 @@ import { type JSX, useState } from 'react'
 import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
-import { fmtFound } from '../utils'
+import { fmtCount, fmtFound, fmtPercent, webAddress } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
 
 const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
@@ -14,8 +14,8 @@ const isArtist = (_r: SearchResult[keyof SearchResult], type: Request['type']): 
 
 const getSubtitle = (r: SearchResult[keyof SearchResult], type: Request['type']): string => {
   if (isTrack(r, type)) return `${r.artists.join(', ')} · ${r.album}`
-  if (isAlbum(r, type)) return `${r.artists.join(', ')} · ${r.release_date.slice(0, 4)} · ${r.total_tracks} tracks`
-  if (isArtist(r, type)) return `${r.followers} followers · ${r.genres.join(', ')}`
+  if (isAlbum(r, type)) return `${r.artists.join(', ')} · ${r.release_date.slice(0, 4)} · ${fmtCount(r.total_tracks, 'track')}`
+  if (isArtist(r, type)) return `${fmtCount(r.followers, 'follower')} · ${r.genres.join(', ')}`
   return ''
 }
 
@@ -23,12 +23,12 @@ const DetailRow = ({ label, value }: { label: string; value: React.ReactNode }) 
   if (value === undefined || value === null || value === '') return null
   return <div style={{ borderBottom: `1px solid ${BORD}`, display: 'flex', gap: 10, padding: '5px 0' }}>
     <span style={{ color: MUTED, flexShrink: 0, fontSize: 11, minWidth: 120 }}>{label}</span>
-    <span style={{ color: TEXT, fontSize: 12, wordBreak: 'break-all' }}>{value}</span>
+    <span style={{ color: TEXT, fontSize: 12, overflowWrap: 'anywhere' }}>{value}</span>
   </div>
 }
 
 const DetailPanel = ({ onClose, onTogglePlay, playingId, r, type }: { onClose: () => void; onTogglePlay: (id: string, previewUrl: string) => void; playingId: null | string; r: SearchResult[keyof SearchResult]; type: Request['type'] }) => {
-  const link = r.external_urls ? Object.values(r.external_urls)[0] as string : undefined
+  const link = Object.values(r.external_urls ?? {}).map(address => webAddress(address)).find(Boolean)
   const isPlaying = playingId === r.id
   const artStyle = isArtist(r, type) ? { borderRadius: '50%' } : { borderRadius: 6 }
   const previewUrl = isTrack(r, type) ? r.preview_url : undefined
@@ -49,7 +49,7 @@ const DetailPanel = ({ onClose, onTogglePlay, playingId, r, type }: { onClose: (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       <DetailRow label="ID" value={r.id} />
       <DetailRow label="Name" value={r.name} />
-      {Object.entries(r).map(([key, val]) => <DetailRow key={key} label={key} value={val === null || val === undefined ? undefined : Array.isArray(val) ? val.join(', ') : typeof val === 'object' ? JSON.stringify(val) : val} />)}
+      {Object.entries({ ...r, confidence: fmtPercent(r.confidence) }).map(([key, val]) => <DetailRow key={key} label={key} value={val === null || val === undefined ? undefined : Array.isArray(val) ? val.join(', ') : typeof val === 'object' ? JSON.stringify(val) : val} />)}
     </div>
   </div>
 }
@@ -78,7 +78,7 @@ const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { 
     <td key="art" style={{ ...cellBase, padding: '6px 8px 6px 10px', width: 44 }}><img alt="" height={30} src={r.image_url} style={isArtist(r, type) ? { borderRadius: '50%', flexShrink: 0 } : { borderRadius: 3, flexShrink: 0 }} width={30} /></td>,
     <td key="name" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div></td>,
     <td className="music-tech" key="soul_id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.soul_id}</div></td>,
-    <td className="music-tech" key="confidence" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.confidence}</div></td>,
+    <td className="music-tech" key="confidence" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtPercent(r.confidence)}</div></td>,
     <td className="music-tech" key="plugin_id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.plugin_id}</div></td>,
     <td className="music-tech" key="id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.id}</div></td>,
   ]
@@ -114,7 +114,7 @@ const SearchResults = ({ onTogglePlay, playingId, searchElapsed, searchLoading, 
     : 0
   return <>
     <div style={{ color: MUTED, fontSize: 11, marginBottom: 2 }}>
-      {fmtFound(searchResults.length, searchType)} · {searchElapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avgConfidence) }}>{(avgConfidence * 100).toFixed(1)}</span>
+      {fmtFound(searchResults.length, searchType)} · {searchElapsed?.toFixed(0)}ms · avg confidence <span style={{ color: confColor(avgConfidence) }}>{fmtPercent(avgConfidence)}</span>
       {selected && <span> · <button onClick={() => setSelected(null)} style={{ background: 'none', border: 'none', color: MUTED, cursor: 'pointer', fontSize: 11, padding: 0, textDecoration: 'underline' }}>clear selection</button></span>}
     </div>
     <div style={panel({ containerType: 'inline-size' })}>
@@ -197,7 +197,7 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
             <div style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.query}</div>
             <div style={{ color: MUTED, fontSize: 10, marginTop: 2 }}>
               <span style={{ background: '#21262d', border: `1px solid ${BORD}`, borderRadius: 3, padding: '1px 5px' }}>{entry.type}</span>
-              <span style={{ marginLeft: 6 }}>{entry.resultCount} results</span>
+              <span style={{ marginLeft: 6 }}>{fmtCount(entry.resultCount, 'result')}</span>
               <span style={{ marginLeft: 6 }}>· {formatRelativeTime(entry.timestamp)}</span>
             </div>
           </div>

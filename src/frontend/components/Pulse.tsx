@@ -35,7 +35,7 @@ const buildLegendButtonStyle = (active: boolean, color: string): React.CSSProper
 })
 
 const Pulse = ({ canvasRef, focusMode, setFocusMode, windowLabel }: { canvasRef: React.RefObject<HTMLCanvasElement | null>; focusMode: PulseFocusMode; setFocusMode: React.Dispatch<React.SetStateAction<PulseFocusMode>>; windowLabel: string }) => <div style={{ background: BG2, border: `1px solid ${BORD}`, borderRadius: 8, overflow: 'hidden' }}>
-  <div style={{ alignItems: 'center', borderBottom: `1px solid ${BORD}`, display: 'flex', gap: 8, padding: '9px 14px' }}>
+  <div style={{ alignItems: 'center', borderBottom: `1px solid ${BORD}`, display: 'flex', flexWrap: 'wrap', gap: 8, padding: '9px 14px' }}>
     <div style={{ animation: 'pulse-dot 1.4s ease infinite', background: GREEN, borderRadius: '50%', height: 6, width: 6 }} />
     <span style={{ color: TEXT, fontSize: 11, fontWeight: 600, letterSpacing: '.06em', textTransform: 'uppercase' }}>Network Pulse</span>
     <span style={{ color: MUTED, fontSize: 10, marginLeft: 'auto' }}>{windowLabel}</span>
