@@ -148,7 +148,8 @@ export const OverviewTab = ({ bwHistory, onViewMorePeers, peers: knownPeers, sel
   const lifetimeUL = peerConnections.reduce((a, p) => a + (p.connection?.lifetimeUL ?? 0), 0)
 
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-    <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(4, 1fr)' }}>
+    {/* Four columns, or fewer if that leaves less than the 150px that a value such as "1023.9 MB" needs. */}
+    <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, max(150px, (100% - 24px) / 4)), 1fr))' }}>
       <StatCard color={ACCENT2} label="DHT Nodes" sub="bootstrap nodes" value={stats?.dhtNodes.length ?? 0} />
       <StatCard color={ACCENT} label="Connected Peers" sub={`of ${knownNetworkPeers.length} known`} value={peerCount} />
       <StatCard color={confColor(avgConf)} label="Avg Confidence" sub="network-wide" value={peerCount ? `${(avgConf * 100).toFixed(1)}` : 'N/A'} />
