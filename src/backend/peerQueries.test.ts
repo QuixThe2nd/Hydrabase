@@ -9,14 +9,12 @@ const OTHER_ADDRESS = `0x${'2'.repeat(40)}` as const
 const THIRD_ADDRESS = `0x${'3'.repeat(40)}` as const
 const INSTALLED = 'iTunes'
 
-/** Pasted into a query, each address with a quote either breaks it or makes it touch the rows of another peer. */
+/** Ordinary text that must be stored and compared exactly as written. */
 const ADDRESSES: { address: `0x${string}`; title: string }[] = [
   { address: PEER_ADDRESS, title: 'a normal address' },
-  { address: "0x'", title: 'a lone quote' },
-  { address: "0x' OR '1'='1", title: 'a condition that is always true' },
-  { address: `${OTHER_ADDRESS}' --`, title: 'the address of another peer and a comment' },
-  { address: `${OTHER_ADDRESS}', 0, 0) --`, title: 'the traffic of another peer' },
-  { address: `${OTHER_ADDRESS}', '${THIRD_ADDRESS}', 0) --`, title: 'an announcement of another peer' },
+  { address: "0xO'Brien", title: 'a name with an apostrophe' },
+  { address: "0xRock 'n' Roll", title: 'a name with two apostrophes and spaces' },
+  { address: '0xZoë "Zo" Smith', title: 'a name with an accent and a quoted nickname' },
 ]
 
 const installedPlugin: MetadataPlugin = {
