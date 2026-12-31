@@ -5,12 +5,14 @@ import { warn } from '../../../utils/log'
 import { Trace } from '../../../utils/trace'
 import { proveClient } from '../../protocol/HIP1_Identity'
 import { signLoginProof } from '../../protocol/HIP1_Identity/loginProof'
+import { EarlyMessages } from '../EarlyMessages'
 import { fetchPeer } from '../peerFetch'
 
 export default class WebSocketClient implements Socket {
   private static readonly OPEN_TIMEOUT_MS = 30_000
 
   private closeHandlers: (() => void)[] = []
+  private readonly early: EarlyMessages
   private isOpened = false
   private messageHandlers: ((message: string) => void)[] = []
   private retryQueue: (() => void)[] = []
@@ -27,6 +29,7 @@ export default class WebSocketClient implements Socket {
     private readonly onFail: (error: Error) => void
   ) {
     this.trace = trace
+    this.early = new EarlyMessages(this.close)
     this._connect()
   }
 
@@ -44,6 +47,7 @@ export default class WebSocketClient implements Socket {
   })
 
   public readonly close = () => {
+    this.early.drop()
     this.retryQueue = []
     this.socket.close()
   }
@@ -54,6 +58,7 @@ export default class WebSocketClient implements Socket {
 
   public onMessage(handler: (message: string) => void) {
     this.messageHandlers.push(handler)
+    for (const message of this.early.take()) handler(message)
   }
 
   send(data: string) {
@@ -95,6 +100,7 @@ export default class WebSocketClient implements Socket {
       this.trace.step(`Connection closed: ${reason}${codeInfo}`)
       this.trace.fail(`${reason}${codeInfo}`)
       this.isOpened = false
+      this.early.drop()
       if (ev.code !== 1000) this.onFail(new Error(`${reason}${codeInfo}`))
       for (const handler of this.closeHandlers) handler()
     })
@@ -112,7 +118,7 @@ export default class WebSocketClient implements Socket {
       this.onFail(new Error(errorMsg || 'WebSocket connection failed'))
     })
     this.socket.addEventListener('message', message => {
-      if (this.messageHandlers.length === 0) warn('DEVWARN:', `[RPC] Couldn't find message handler ${this.identity.hostname}`)
+      if (this.messageHandlers.length === 0) this.early.hold(message.data)
       this.messageHandlers.forEach(handler => {
         handler(message.data)
       })
