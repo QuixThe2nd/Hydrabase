@@ -10,6 +10,7 @@ import type PeerManager from '../PeerManager'
 
 import { Trace } from '../../utils/trace'
 import { Account, generatePrivateKey } from '../crypto/Account'
+import { Signature } from '../crypto/Signature'
 import { proveClient, proveServer, verifyClient } from '../protocol/HIP1_Identity'
 import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
 import { closeTestNodes, createTestNode } from '../testing/peerManager'
@@ -141,6 +142,16 @@ describe.each([...NO_KEY, { apiKey: API_KEY, configured: 'set' }])('a peer that 
     const node = serve(apiKey)
 
     expect(await logIn(node, { ...signLogin(node).headers, ...claim })).toEqual({ isApiClient: false, message, status })
+    expect(node.peerManager.connectedPeers).toHaveLength(0)
+  })
+
+  it.each([
+    { toSignature: () => 'malformed', what: 'is no signature at all' },
+    { toSignature: (message: string) => new Signature({ message, recid: 0, signature: new Uint8Array(64) }).toString(), what: 'nobody can have made' },
+  ])('is refused if it has a signature that $what', async ({ toSignature }) => {
+    const node = serve(apiKey)
+
+    expect(await logIn(node, { ...signLogin(node).headers, 'x-signature': toSignature(`I am connecting to ${node.hostname}`) })).toEqual({ isApiClient: false, message: 'Malformed signature', status: 400 })
     expect(node.peerManager.connectedPeers).toHaveLength(0)
   })
 })

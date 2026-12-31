@@ -141,7 +141,8 @@ export const handleConnection = async (
   }
   const peer = await Promise.race([
     // The server knows its port even if the config leaves the choice to the system.
-    verifyClient({ ...node, port: server.port ?? node.port }, `${ip.address}:${ip.port}`, auth, apiKey, trace, preferTransport, account, identity, ip, peerManager.askFor(ip.address)),
+    // It throws if the signature is malformed.
+    verifyClient({ ...node, port: server.port ?? node.port }, `${ip.address}:${ip.port}`, auth, apiKey, trace, preferTransport, account, identity, ip, peerManager.askFor(ip.address)).catch((): [number, string] => [400, 'Malformed signature']),
     new Promise<[number, string]>(resolve => { setTimeout(() => { resolve([408, `Verification timed out after ${VERIFY_TIMEOUT_MS / 1000}s`]) }, VERIFY_TIMEOUT_MS) })
   ])
   if (Array.isArray(peer)) {
