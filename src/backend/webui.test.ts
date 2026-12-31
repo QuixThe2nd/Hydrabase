@@ -3,6 +3,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { Account, generatePrivateKey } from './crypto/Account'
+import { startServer } from './networking/http'
+import { closeTestNodes, createTestNode } from './testing/peerManager'
+
 const BUILD_COMMAND = ['src/backend/build-webui.ts']
 /** What the node does when it starts. */
 const NODE_STARTUP = ['-e', 'import { buildWebUI } from "./src/backend/webui"; await buildWebUI()']
@@ -63,4 +67,19 @@ describe('the web UI bundle', () => {
     expect(found(build(SUPERVISED_STARTUP, nodeEnv))).toEqual([])
     expect(readFileSync(join(directory, 'backend-env.json'), 'utf8')).toBe(JSON.stringify(nodeEnv ?? null))
   })
+})
+
+it('serves the TMDB logo as an image, exactly as TMDB publishes it', async () => {
+  const { peerManager } = createTestNode()
+  const server = startServer(new Account(generatePrivateKey()), peerManager, { ...peerManager.nodeConfig, port: 0 }, '')
+  try {
+    const response = await fetch(`http://127.0.0.1:${Number(server.port)}/tmdb-logo.svg`)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toStartWith('image/svg+xml')
+    // TMDB forbids altering its logo. This hash is also part of the name of the file on its website.
+    expect(new Bun.CryptoHasher('sha256').update(await response.arrayBuffer()).digest('hex')).toBe('8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c')
+  } finally {
+    await server.stop(true)
+    await closeTestNodes()
+  }
 })

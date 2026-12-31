@@ -27,6 +27,8 @@ export interface TestDashboard {
   /** Clicks the first clickable element whose text includes `text`. */
   click: (text: string) => Promise<void>
   close: (code?: number) => Promise<void>
+  /** Props of the first matching rendered HTML element, or undefined if absent. */
+  element: (tag: string, matches?: (props: Json) => boolean) => Json | undefined
   /** Simulates Back/Forward: the browser changes the URL, then fires the event. */
   goTo: (url: string, event?: 'hashchange' | 'popstate') => Promise<void>
   /** Whether `App` is currently rendering the named component. */
@@ -324,6 +326,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       socket().close()
       socket().onclose?.({ code })
     }),
+    element: (tag, matches) => find(({ memoizedProps, type }) => type === tag && (!matches || matches(memoizedProps as Json)))?.memoizedProps as Json | undefined,
     goTo: (url: string, event: 'hashchange' | 'popstate' = 'popstate') => run(() => {
       browser.location = new URL(url, browser.location)
       browser.listeners.get(event)?.()

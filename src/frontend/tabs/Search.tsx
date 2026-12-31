@@ -3,6 +3,9 @@ import { type JSX, useState } from 'react'
 import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
+import { FilmNotice, FilmResults } from './FilmResults'
+
+const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
 
 const isTrack  = (_r: SearchResult[keyof SearchResult], type: Request['type']): _r is Track  => type === 'tracks' || type === 'artist.tracks' || type === 'album.tracks'
 const isAlbum  = (_r: SearchResult[keyof SearchResult], type: Request['type']): _r is Album  => type === 'albums' || type === 'artist.albums'
@@ -102,6 +105,7 @@ const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { 
 
 const SearchResults = ({ onTogglePlay, playingId, searchElapsed, searchLoading, searchResults, searchType, selected, setSelected }: SearchResultsProps & { selected: null | SearchResult[keyof SearchResult], setSelected: React.Dispatch<React.SetStateAction<null | SearchResult[keyof SearchResult]>> }): JSX.Element | undefined => {
   if (searchResults === null || searchLoading) return undefined
+  if (isFilmType(searchType)) return <FilmResults elapsed={searchElapsed} films={searchResults as SearchResult[typeof searchType][]} type={searchType} />
   if (searchResults.length === 0) return <div style={{ color: MUTED, padding: '20px 14px' }}>No results found</div>
   const columns = getColumns(searchType)
   const avgConfidence = searchResults.length > 0 
@@ -142,10 +146,11 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
     setShowHistory(false)
     onSearch()
   }
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-    <div style={{ alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-      <span style={{ color: MUTED, fontSize: 11 }}>Type:</span>
-      {(['tracks', 'albums', 'artists', 'artist.tracks', 'artist.albums', 'album.tracks'] as const).map(t => <button className={`fbtn${searchType === t ? ' on' : ''}`} key={t} onClick={() => {
+  const film = isFilmType(searchType)
+  return <div className={film ? 'film-search' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div aria-label="Search type" role="group" style={{ alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <span style={{ color: film ? TEXT : MUTED, fontSize: 11 }}>Type:</span>
+      {(['tracks', 'albums', 'artists', 'artist.tracks', 'artist.albums', 'album.tracks', 'movies', 'shows'] as const).map(t => <button aria-pressed={searchType === t} className={`fbtn${searchType === t ? ' on' : ''}`} key={t} onClick={() => {
         setSelected(null)
         setSearchType(t)
         setSearchResults(null)
@@ -153,7 +158,7 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
     </div>
     <div style={{ position: 'relative' }}>
       <div style={{ alignItems: 'center', display: 'flex', gap: 8 }}>
-        <input onBlur={() => setTimeout(() => setShowHistory(false), 200)} onChange={(e) => setSearchQuery(e.target.value)} onFocus={() => setShowHistory(true)} onKeyDown={(e) => e.key === 'Enter' ? handleSearch() : e.key === 'Escape' && setShowHistory(false)} placeholder="Enter search query…" style={{ background: SURF, border: `1px solid ${BORD}`, borderRadius: 4, color: TEXT, flex: 1, fontFamily: 'inherit', fontSize: 13, padding: '6px 10px' }} type="text" value={searchQuery} />
+        <input aria-label={`Search ${searchType}`} onBlur={() => setTimeout(() => setShowHistory(false), 200)} onChange={(e) => setSearchQuery(e.target.value)} onFocus={() => setShowHistory(true)} onKeyDown={(e) => e.key === 'Enter' ? handleSearch() : e.key === 'Escape' && setShowHistory(false)} placeholder={film ? 'Enter a title…' : 'Enter search query…'} style={{ background: SURF, border: `1px solid ${BORD}`, borderRadius: 4, color: TEXT, flex: 1, fontFamily: 'inherit', fontSize: 13, minWidth: film ? 0 : undefined, padding: '6px 10px' }} type="text" value={searchQuery} />
         <button className="fbtn" disabled={searchLoading} onClick={handleSearch} style={searchLoading ? { cursor: 'default', opacity: 0.5 } : {}}>SEARCH →</button>
       </div>
       {showHistory && searchHistory.length > 0 && <div style={{ ...panel(), left: 0, marginTop: 4, maxHeight: 300, overflowY: 'auto', position: 'absolute', right: 0, top: '100%', zIndex: 10 }}>
@@ -173,6 +178,7 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
         </div>}
       </div>}
     </div>
+    {film && <FilmNotice status={searchLoading ? `Searching ${searchType}…` : searchError ?? (searchResults && `${searchResults.length} results found`)} />}
     {searchLoading && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {[1, 2, 3, 4, 5].map((i) => <div key={i} style={{ ...panel(), animation: 'blink 1.2s infinite', height: 44 }} />)}
     </div>}
