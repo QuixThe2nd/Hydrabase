@@ -340,8 +340,10 @@ export class Peer {
     })
   }
 
-  public async search<T extends Request['type']>(type: T, query: string, trace: Trace): Promise<Response<T>> {
+  /** Saves the answer only once `ownLookup` has finished, because that may read what peers saved. If it fails, nothing is saved. */
+  public async search<T extends Request['type']>(type: T, query: string, trace: Trace, ownLookup?: Promise<unknown>): Promise<Response<T>> {
     const response = await this.HIP2_Conn_Message.send.request({ query, type }, trace)
+    await ownLookup
     if (type === 'tracks' || type === 'artist.tracks' || type === 'album.tracks') this.repos.track.upsertAllFromPeer(response as Track[], this.socket.identity.address)
     else if (type === 'albums' || type === 'artist.albums') this.repos.album.upsertAllFromPeer(response as Album[], this.socket.identity.address)
     else if (type === 'artists') this.repos.artist.upsertAllFromPeer(response as Artist[], this.socket.identity.address)

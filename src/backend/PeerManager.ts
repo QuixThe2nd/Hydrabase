@@ -21,7 +21,7 @@ import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
 import { PeerMessages } from './PeerMessages'
-import { searchPeers } from './peerSearch'
+import { type OwnAnswers, searchPeers } from './peerSearch'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { type Stranger, StrangerDials } from './StrangerDials'
@@ -261,8 +261,8 @@ export default class PeerManager {
     this.reconnectAttempts.clear()
   }
 
-  public requestAll<T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, confirmedHashes: Set<bigint>, installedPlugins: Set<string>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> {
-    return searchPeers(this.peers, formulas, request, confirmedHashes, installedPlugins, trace)
+  public requestAll<T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> {
+    return searchPeers(this.peers, formulas, request, ownAnswers, trace)
   }
 
   public sendRefreshUi(trace: Trace): number {

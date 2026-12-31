@@ -54,16 +54,26 @@ export class Node {
   ) {}
 
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
-    const results = await this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
-    if (!searchPeers || !this.peers) return results
-    const keyedResults = results.map(result => [getResultKey(result), result] as const)
-    // Cached peer answers are included in results, but only first-hand ones may confirm what a peer says
-    const firstHandResults = keyedResults.filter(([, { address }]) => address === '0x0')
-    const hashes = new Set(firstHandResults.map(([hash]) => hash))
-    const plugins = new Set(firstHandResults.map(([, { plugin_id }]) => plugin_id))
+    // Reads the saved results before any peer is asked
+    const ownLookup = this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
+    if (!searchPeers || !this.peers) return ownLookup
+    const ownAnswers = ownLookup.then(results => {
+      const keyedResults = results.map(result => [getResultKey(result), result] as const)
+      // Cached peer answers are included in results, but only first-hand ones may confirm what a peer says
+      const firstHandResults = keyedResults.filter(([, { address }]) => address === '0x0')
+      return {
+        confirmedHashes: new Set(firstHandResults.map(([hash]) => hash)),
+        installedPlugins: new Set(firstHandResults.map(([, { plugin_id }]) => plugin_id)),
+        keyedResults,
+      }
+    })
 
     const trace = Trace.start(`Searching for ${type}`)
-    const peerResults = await this.peers.requestAll(this.formulas, { query, type }, hashes, plugins, trace)
+    // Fails as soon as the own lookup does, without waiting for the peers
+    const [{ keyedResults }, peerResults] = await Promise.all([ownAnswers, this.peers.requestAll(this.formulas, { query, type }, ownAnswers, trace)]).catch((err: unknown) => {
+      trace.softFail('Own lookup failed')
+      throw err
+    })
     const noPeerResults = peerResults.size === 0
 
     // Inject local results, without replacing a freshly scored answer by an older cached copy of it
