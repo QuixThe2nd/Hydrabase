@@ -71,7 +71,7 @@ export class Node {
     const hashes = new Set(firstHandResults.map(([hash]) => hash))
     const plugins = new Set(firstHandResults.map(([, { plugin_id }]) => plugin_id))
 
-    const trace = Trace.start(`Searching for ${type}: ${query}`)
+    const trace = Trace.start(`Searching for ${type}`)
     const peerResults = await this.peers.requestAll(this.formulas, { query, type }, hashes, plugins, trace)
     const noPeerResults = peerResults.size === 0
 

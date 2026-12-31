@@ -2,6 +2,9 @@ import type { MetadataPlugin } from '../../types/hydrabase-schemas'
 
 import { error } from '../../utils/log'
 
+/** Bun adds the URL of a request that failed to its error, and what was searched for is part of that. */
+const redactUrl = (e: unknown): unknown => e instanceof Error && 'path' in e ? Object.assign(e, { path: '[Filtered]' }) : e
+
 export class SafeMetadataPlugin implements MetadataPlugin {
   get id() {
     return this.plugin.id
@@ -37,7 +40,7 @@ export class SafeMetadataPlugin implements MetadataPlugin {
     try {
       return await this.plugin.searchAlbums(query)
     } catch (e) {
-      error('ERROR:', `[${this.id}] searchAlbums() failed`, {e})
+      error('ERROR:', `[${this.id}] searchAlbums() failed`, { e: redactUrl(e) })
       return []
     }
   }
@@ -45,7 +48,7 @@ export class SafeMetadataPlugin implements MetadataPlugin {
     try {
       return await this.plugin.searchArtists(query)
     } catch (e) {
-      error('ERROR:', `[${this.id}] searchArtists() failed`, {e})
+      error('ERROR:', `[${this.id}] searchArtists() failed`, { e: redactUrl(e) })
       return []
     }
   }
@@ -53,7 +56,7 @@ export class SafeMetadataPlugin implements MetadataPlugin {
     try {
       return await this.plugin.searchTracks(query)
     } catch (e) {
-      error('ERROR:', `[${this.id}] searchTracks() failed`, {e})
+      error('ERROR:', `[${this.id}] searchTracks() failed`, { e: redactUrl(e) })
       return []
     }
   }
