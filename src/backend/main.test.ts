@@ -447,7 +447,7 @@ describe('HIP1 handshake edge cases', () => {
     const result = await verifyClient(config1, '', { apiKey: 'wrong-key' }, 'correct-key', trace)
     expect(result).toBeArray()
     const [code] = result as [number, string]
-    expect(code).toBe(500)
+    expect(code).toBe(401)
   })
 
   it('verifyServer rejects mismatched hostname', async () => {

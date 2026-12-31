@@ -24,7 +24,7 @@ interface Envelope {
 }
 type Host = `127.0.0.1:${number}`
 
-type Kind = 'event' | 'log' | 'session' | 'transaction'
+type Kind = 'client_report' | 'event' | 'log' | 'session' | 'transaction'
 
 /** Text that no report contains by chance. Sentry lower-cases some names and replaces their dashes, so it has neither. */
 const createMarker = (name: string) => `${name}${crypto.randomUUID().replaceAll('-', '')}`
@@ -125,8 +125,8 @@ const signLogin = (host: Host) => {
 }
 
 /**
- * Sends the header names exactly as written, and returns the status once Sentry has everything about the request. That
- * never happens for a status from 401 to 404, because Sentry drops those transactions.
+ * Sends the header names exactly as written, and returns the status once Sentry has everything about the request. Sentry
+ * drops the transactions of a status from 401 to 404 and only counts them in a client report.
  */
 const request = async (host: Host, path: string, headers: Record<string, string>) => {
   const { promise, reject, resolve } = Promise.withResolvers<number>()
@@ -137,8 +137,11 @@ const request = async (host: Host, path: string, headers: Record<string, string>
   cleanups.push(() => { socket.destroy() })
   const status = await promise
   // The answer to an upgrade is sent before the handler returns, and only then is there a transaction.
-  while (!envelopes.some(({ kind, payload }) => kind === 'transaction' && String(payload['transaction']).endsWith(path))) await nextEnvelope.promise
+  const isRecorded = () => (status >= 401 && status <= 404) || envelopes.some(({ kind, payload }) => kind === 'transaction' && String(payload['transaction']).endsWith(path))
+  while (!isRecorded()) await nextEnvelope.promise
   Sentry.endSession()
+  await Sentry.flush()
+  // What Sentry drops during a flush may only be counted in the next one.
   await Sentry.flush()
   return status
 }
@@ -151,8 +154,8 @@ describe('Sentry reports', () => {
     { description: 'right key in Sec-WebSocket-Protocol', headers: { ...HANDSHAKE, 'Sec-WebSocket-Protocol': `x-api-key-${RIGHT_KEY}` }, key: RIGHT_KEY, kinds: ['log', 'session', 'transaction'], status: 101 },
     { description: 'right key in x-api-key, failed upgrade', headers: { ...INCOMPLETE_HANDSHAKE, 'x-api-key': RIGHT_KEY }, key: RIGHT_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
     { description: 'right key in sec-websocket-protocol, failed upgrade', headers: { ...INCOMPLETE_HANDSHAKE, 'sec-websocket-protocol': `x-api-key-${RIGHT_KEY}` }, key: RIGHT_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
-    { description: 'wrong key in X-API-KEY', headers: { ...HANDSHAKE, 'X-API-KEY': WRONG_KEY }, key: WRONG_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
-    { description: 'wrong key in sEC-wEBSOCKET-pROTOCOL', headers: { ...HANDSHAKE, 'sEC-wEBSOCKET-pROTOCOL': `x-api-key-${WRONG_KEY}` }, key: WRONG_KEY, kinds: ['event', 'log', 'session', 'transaction'], status: 500 },
+    { description: 'wrong key in X-API-KEY', headers: { ...HANDSHAKE, 'X-API-KEY': WRONG_KEY }, key: WRONG_KEY, kinds: ['client_report', 'event', 'log', 'session'], status: 401 },
+    { description: 'wrong key in sEC-wEBSOCKET-pROTOCOL', headers: { ...HANDSHAKE, 'sEC-wEBSOCKET-pROTOCOL': `x-api-key-${WRONG_KEY}` }, key: WRONG_KEY, kinds: ['client_report', 'event', 'log', 'session'], status: 401 },
   ])('do not contain the API key of a WebSocket request: $description', async ({ headers, key, kinds, status }) => {
     expect(await request(startNode(), '/ws', { ...headers, 'X-Harmless': HARMLESS })).toBe(status)
 
@@ -228,7 +231,7 @@ describe('Sentry reports', () => {
   ])('do not contain credentials that the node has no use for: $description', async ({ header, prefix }) => {
     const credential = createMarker('credential')
 
-    expect(await request(startNode(), '/ws', { ...HANDSHAKE, [header]: `${prefix}${credential}`, 'X-Api-Key': WRONG_KEY, 'X-Harmless': HARMLESS })).toBe(500)
+    expect(await request(startNode(), '/ws', { ...INCOMPLETE_HANDSHAKE, [header]: `${prefix}${credential}`, 'X-Api-Key': RIGHT_KEY, 'X-Harmless': HARMLESS })).toBe(500)
 
     expect(getKinds(HARMLESS)).toEqual(['event', 'transaction'])
     expect(getKinds(credential)).toEqual([])
@@ -283,6 +286,7 @@ describe('Sentry reports', () => {
     const about = { ...origin, request: { headers: { host, 'x-harmless': HARMLESS, 'x-username': 'PeerOne' }, method: 'GET', url: `http://${host}/ws` } }
     const spanData = { 'http.request.header.x_harmless': HARMLESS, 'http.request.header.x_username': 'PeerOne' }
     const expected = {
+      client_report: {},
       event: { ...about, tags: { app: 'hydrabase', branch: BRANCH, runtime: 'bun' } },
       log: { items: expect.arrayContaining([expect.objectContaining({ attributes: expect.objectContaining({ 'sentry.environment': { type: 'string', value: 'test' } }) })]) },
       session: { attrs: origin },
