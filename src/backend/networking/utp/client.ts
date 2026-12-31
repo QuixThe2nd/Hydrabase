@@ -5,6 +5,7 @@ import type { Identity, Socket } from '../../../types/hydrabase'
 import { Trace } from '../../../utils/trace'
 import { recoverProofSigner } from '../../protocol/HIP1_Identity/loginProof'
 import { type Ask, authenticateServerHTTP } from '../http'
+import { splitHostname } from '../utils'
 import { resetConnection } from './reset'
 
 interface Greeting {
@@ -86,8 +87,8 @@ export class UTPClient implements Socket {
   }
   static readonly connectToAuthenticatedPeer = (identity: Identity, utpSocket: UTPSocket, greeting: { hello: `${string}:${number}`; proof: string }, trace: Trace): Promise<UTPClient> => new Promise<UTPClient>((res, rej) => {
     trace.step(`[UTP] Establishing outbound connection to ${identity.hostname}`)
-    const [host, portStr] = identity.hostname.split(':') as [string, `${number}`]
-    const conn = utpSocket.connect(Number(portStr), host)
+    const { host, port } = splitHostname(identity.hostname)
+    const conn = utpSocket.connect(port, host)
     let settled = false
     const connectTimeout = setTimeout(() => {
       if (settled) return
