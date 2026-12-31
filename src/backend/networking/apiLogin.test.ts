@@ -13,7 +13,7 @@ import { Account, generatePrivateKey } from '../crypto/Account'
 import { Signature } from '../crypto/Signature'
 import { proveClient, proveServer, verifyClient } from '../protocol/HIP1_Identity'
 import { signLoginProof } from '../protocol/HIP1_Identity/loginProof'
-import { closeTestNodes, createTestNode } from '../testing/peerManager'
+import { closeTestNodes, createApiClient, createTestNode } from '../testing/peerManager'
 import { authenticatedPeers } from './authenticatedPeers'
 import { startServer } from './http'
 import { UTPClient } from './utp/client'
@@ -153,6 +153,22 @@ describe.each([...NO_KEY, { apiKey: API_KEY, configured: 'set' }])('a peer that 
 
     expect(await logIn(node, { ...signLogin(node).headers, 'x-signature': toSignature(`I am connecting to ${node.hostname}`) })).toEqual({ isApiClient: false, message: 'Malformed signature', status: 400 })
     expect(node.peerManager.connectedPeers).toHaveLength(0)
+  })
+
+  it('is not told whether the API client is connected if it claims its address', async () => {
+    const node = serve(apiKey)
+    await node.peerManager.add(createApiClient().socket, quietTrace())
+
+    expect(await shakeHands(node.config.port, { ...signLogin(node).headers, 'x-address': API_ADDRESS })).toEqual({ message: 'Failed to authenticate address', status: 403 })
+  })
+
+  it('is told that it is connected already if it logs in again', async () => {
+    const node = serve(apiKey)
+    const { headers, peer } = signLogin(node)
+    await logIn(node, headers)
+
+    expect(await logIn(node, proveClient(peer.account, peer.config, node.hostname, quietTrace(), [], true))).toEqual({ isApiClient: false, message: 'Already connected', status: 409 })
+    expect(node.peerManager.connectedPeers).toHaveLength(1)
   })
 })
 

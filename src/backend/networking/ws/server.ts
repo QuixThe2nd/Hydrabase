@@ -135,10 +135,6 @@ export const handleConnection = async (
     return { res: [400, 'Missing required handshake headers'] }
   }
   trace.step('Parsing auth headers')
-  if (peerManager && !isApiKeyAuth && auth.address && peerManager.has(auth.address)) {
-    trace.fail('Already connected')
-    return { address: auth.address, hostname: auth.hostname, res: [409, 'Already connected'] }
-  }
   const peer = await Promise.race([
     // The server knows its port even if the config leaves the choice to the system.
     // It throws if the signature is malformed.
@@ -153,6 +149,11 @@ export const handleConnection = async (
     return { hostname: auth.hostname, res: peer }
   }
   const { address, bio, hostname, plugins: verifiedPlugins, userAgent, username } = peer
+  // Only somebody that has proven who it is may learn whether that address is connected.
+  if (!isApiKeyAuth && peerManager.has(address)) {
+    trace.fail('Already connected')
+    return { address, hostname, res: [409, 'Already connected'] }
+  }
   const telemetryBase = {
     extras: {
       sentry_session_id: `ws-${trace.traceId}`,
