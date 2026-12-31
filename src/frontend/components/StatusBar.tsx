@@ -13,7 +13,7 @@ interface Props {
   wsState: WsState
 }
 
-const Sep = () => <span style={{ color: BORD, userSelect: 'none' }}>│</span>
+const Sep = () => <span className="status-sep" style={{ color: BORD, userSelect: 'none' }}>│</span>
 
 const Item = ({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) => <span style={{ alignItems: 'center', display: 'flex', gap: 5 }}>
   <span style={{ color: MUTED, fontSize: 10, letterSpacing: '.06em', textTransform: 'uppercase' }}>{label}</span>
@@ -31,7 +31,7 @@ export const StatusBar = ({ dhtNodes, peers, uptime, wsState }: Props) => {
   const hasConnectedNonApiPeer = peers.some((p) => p.connection !== undefined && p.address !== '0x0')
   const connectability = hasGithubNode ? 'Connectable' : hasConnectedNonApiPeer ? 'Limited Connectivity' : 'Not Connectable'
   const connectabilityColor = hasGithubNode ? '#3fb950' : hasConnectedNonApiPeer ? '#d29922' : '#f85149'
-  return <div style={{ alignItems: 'center', background: '#010409', borderTop: `1px solid ${BORD}`, bottom: 0, display: 'flex', gap: 12, height: 28, left: 0, padding: '0 14px', position: 'fixed', right: 0, zIndex: 48 }}>
+  return <div style={{ alignItems: 'center', background: '#010409', borderTop: `1px solid ${BORD}`, display: 'flex', flexWrap: 'wrap', gap: '4px 12px', minHeight: 28, padding: '4px 14px' }}>
     <SocketStatus state={wsState} />
     <Sep />
     <Item label="" value={connectability} valueColor={connectabilityColor} />

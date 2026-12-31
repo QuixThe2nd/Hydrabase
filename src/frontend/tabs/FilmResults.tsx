@@ -103,7 +103,7 @@ const filmStyles = `
   .film-search .fbtn { font-size: 12px; min-height: 28px; }
   .film-search .fbtn:not(.on) { color: ${TEXT}; }
   .film-search .fbtn.on { font-weight: 700; border-color: ${ACCENT}; }
-  .film-search :is(button, input, a) { scroll-margin-block-end: 64px; }
+  .film-search :is(button, input, a) { scroll-margin-block-end: calc(64px + var(--status-wrap)); }
   .film-search :focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
   .film-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 12px; line-height: 1.5; text-align: start; }
   .film-table th { text-align: start; color: ${secondary}; text-transform: uppercase; font-size: 10px; letter-spacing: .06em; padding: 8px; }

@@ -36,6 +36,9 @@ export const confColor = (c: number):  string => c > 0.8 ? GREEN : c > 0.5 ? YEL
 export const GLOBAL_STYLES = `
   @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap');
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  /* The space that the page leaves for a second line of the status bar, which can need one below 900px. */
+  :root { --status-wrap: 0px; }
+  @media (max-width: 900px) { :root { --status-wrap: 20px; } .status-sep { display: none; } }
   ::-webkit-scrollbar { width: 4px; height: 4px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: #1a2535; border-radius: 2px; }
