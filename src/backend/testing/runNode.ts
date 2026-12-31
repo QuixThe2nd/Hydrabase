@@ -7,7 +7,6 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { z } from 'zod'
 
 import type { Config, RuntimeConfigPatch } from '../../types/hydrabase'
 import type { Request } from '../../types/hydrabase-schemas'
@@ -19,6 +18,7 @@ import { SettingsRepository } from '../db/repositories/SettingsRepository'
 import { WsServerRepository } from '../db/repositories/WsServerRepository'
 import { schema } from '../db/schema'
 import { proveServer } from '../protocol/HIP1_Identity'
+import { API_KEY, getConnections, requestConnection, search } from './dashboardApi'
 import { Inbox } from './inbox'
 
 type Hostname = `${string}:${number}`
@@ -28,11 +28,6 @@ const WAIT_TIMEOUT_MS = 30_000
 /** Docker kills a container this long after asking it to stop. */
 const STOP_GRACE_MS = 10_000
 const EVENT_PREFIX = 'EVENT '
-const API_KEY = 'test'
-
-const ConnectionSchema = z.object({ hostname: z.string(), type: z.string() })
-const PeerStatsSchema = z.object({ stats_peers: z.array(z.object({ connection: ConnectionSchema.optional() })) })
-const SearchAnswerSchema = z.object({ response: z.array(z.unknown()) })
 
 const cleanups: (() => Promise<void> | void)[] = []
 
@@ -84,39 +79,6 @@ const parseEvents = (stdout: string): string[] => {
     if (unfinished.length === 0) events.push('ready')
   }
   return events
-}
-
-const connectToApi = (port: number) => {
-  // Bun accepts headers here, which the DOM type of WebSocket leaves out.
-  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-  return new BunWebSocket(`ws://127.0.0.1:${port}`, { headers: { 'x-api-key': API_KEY } })
-}
-
-/** Asks a node's dashboard API something, if there is a `request` to send, and waits for the first message that `read` finds the answer in. */
-const askApi = async <T>(port: number, read: (message: unknown) => T | undefined, request?: Record<string, unknown>) => {
-  const { promise, reject, resolve } = Promise.withResolvers<T>()
-  const socket = connectToApi(port)
-  if (request) socket.addEventListener('open', () => socket.send(JSON.stringify(request)))
-  socket.addEventListener('message', ({ data }) => {
-    const answer = read(JSON.parse(String(data)))
-    if (answer !== undefined) resolve(answer)
-  })
-  socket.addEventListener('close', () => reject(new Error('The node closed the dashboard connection')))
-  try {
-    return await promise
-  } finally {
-    socket.close()
-  }
-}
-
-/** Asks a node's dashboard API who it is connected to. */
-const getConnections = (port: number) => askApi(port, message => PeerStatsSchema.safeParse(message).data?.stats_peers.flatMap(({ connection }) => connection ? [connection] : []))
-
-/** Asks a node's dashboard API to connect to this peer. */
-const requestConnection = (port: number, hostname: Hostname) => {
-  const socket = connectToApi(port)
-  socket.addEventListener('open', () => socket.send(JSON.stringify({ connect_peer: { hostname }, nonce: 1 })))
-  cleanups.push(() => socket.close())
 }
 
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
@@ -216,7 +178,7 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {},
     },
     reports: (event: string) => waitUntil(`event "${event}"`, () => events().includes(event)),
     /** Searches as an API client would. */
-    search: (type: Request['type'], query: string) => askApi(port, message => SearchAnswerSchema.safeParse(message).data?.response, { nonce: 1, request: { query, type } }),
+    search: (type: Request['type'], query: string) => search(port, type, query),
     stderr: () => stderr,
     terminate: async () => {
       child.kill('SIGTERM')
@@ -288,7 +250,8 @@ export const startPeer = ({ account = new Account(generatePrivateKey()), early =
 /** Waits until the node has sent the requests that it decided on before. By then it has connected to a peer that it dials now. */
 export const settle = async ({ port }: { port: number }) => {
   const peer = startPeer()
-  requestConnection(port, peer.hostname)
+  const socket = requestConnection(port, peer.hostname)
+  cleanups.push(() => socket.close())
   await peer.connected
 }
 
