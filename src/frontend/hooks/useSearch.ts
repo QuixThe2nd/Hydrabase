@@ -18,9 +18,13 @@ const usePreviewPlayer = () => {
     if (playingId === id) { setPlayingId(null); return }
     const audio = new Audio(previewUrl)
     audioRef.current = audio
-    audio.play()
     setPlayingId(id)
-    audio.onended = () => setPlayingId(null)
+    // An older preview can still fail after this one has started.
+    const onStopped = () => { if (audioRef.current === audio) setPlayingId(null) }
+    audio.onended = onStopped
+    // `play` rejects if the preview does not start, also because it was paused. A later failure only fires the event.
+    audio.onerror = onStopped
+    audio.play().catch(onStopped)
   }
   return { onTogglePlay, playingId }
 }

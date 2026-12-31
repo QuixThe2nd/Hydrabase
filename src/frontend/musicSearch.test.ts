@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { afterAll, afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 
 import type { Album, Artist, Track } from '../types/hydrabase-schemas'
 
@@ -11,13 +11,13 @@ const album: Album = { ...common, album_type: 'album', artists: ['Daft Punk'], n
 const artist: Artist = { ...common, followers: 10, genres: ['house'], name: 'Daft Punk', popularity: 1 }
 
 let app: TestDashboard
-/** Searches with `result` as the answer and opens its details. */
-const openDetails = async (path: string, result: Album | Artist | Track) => {
+/** Searches with `result` as the first answer and opens its details. */
+const openDetails = async (path: string, result: Album | Artist | Track, ...others: Track[]) => {
   app = await mountDashboard(path)
   await app.open()
   await app.run(() => app.props('SearchTab').setSearchQuery('daft'))
   await app.click('SEARCH →')
-  await app.receive({ nonce: app.socket().sent.at(-1)?.['nonce'], response: [result] })
+  await app.receive({ nonce: app.socket().sent.at(-1)?.['nonce'], response: [result, ...others] })
   await app.click(result.name)
   expect(app.text()).toContain('✕ Close')
 }
@@ -57,6 +57,55 @@ describe('the link of a music result', () => {
     const external_urls = { a: `${scheme}:a`, b: 'http://music.test/b', c: 'https://music.test/c' }
     await openDetails('/search/tracks', { ...track, external_urls })
     expect(await clickOpen()).toEqual([['http://music.test/b', '_blank', 'noopener,noreferrer']])
+  })
+})
+
+describe('the preview of a track', () => {
+  const first = { ...track, preview_url: 'https://music.test/first.mp3' }
+  const second = { ...track, id: 'id-2', name: 'Aerodynamic', preview_url: 'https://music.test/second.mp3', soul_id: 'soul-2' }
+  /** What the button in the details says, then those of the two results. */
+  const buttons = (): null | string[] => app.text().match(/⏸ Pause|▶ Preview|⏸|▶/gu)
+  const STOPPED = ['▶ Preview', '▶', '▶']
+  const audio = (index: number) => {
+    const created = app.browser.audio[index]
+    if (!created) throw new Error(`Preview ${index} was not started`)
+    return created
+  }
+
+  beforeEach(async () => {
+    await openDetails('/search/tracks', first, second)
+    expect(buttons()).toEqual(STOPPED)
+    await app.click('Preview')
+    expect(buttons()).toEqual(['⏸ Pause', '⏸', '▶'])
+  })
+
+  it.each<[string, () => void]>([
+    ['cannot be loaded', () => { audio(0).reject('NotSupportedError'); audio(0).onerror?.() }],
+    ['is not allowed to play', () => { audio(0).reject('NotAllowedError') }],
+    ['breaks off while it plays', () => { audio(0).load(); audio(0).onerror?.() }],
+  ])('can be started again after it %s', async (_name, fail) => {
+    await app.run(fail)
+    expect(buttons()).toEqual(STOPPED)
+    await app.click('Preview')
+    expect(buttons()).toEqual(['⏸ Pause', '⏸', '▶'])
+    expect(audio(1).playing).toBe(true)
+  })
+
+  it('can be stopped while it is loading', async () => {
+    await app.click('Pause')
+    expect(audio(0).playing).toBe(false)
+    expect(buttons()).toEqual(STOPPED)
+  })
+
+  it.each([['another one', second.name, ['⏸ Pause', '▶', '⏸']], ['the same one', first.name, ['⏸ Pause', '⏸', '▶']]])('keeps playing %s when an earlier one fails late', async (_name, next, playing) => {
+    if (next === first.name) await app.click('Pause')
+    else await app.click(next)
+    await app.click('Preview')
+    expect(audio(0).playing).toBe(false)
+    expect(buttons()).toEqual(playing)
+    await app.run(() => audio(0).onerror?.())
+    expect(buttons()).toEqual(playing)
+    expect(audio(1).playing).toBe(true)
   })
 })
 

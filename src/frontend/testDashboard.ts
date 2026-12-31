@@ -50,11 +50,16 @@ export interface TestDashboard {
   url: () => string
 }
 
+/** As in a browser, `play` settles once the audio has loaded, failed or been paused. */
 interface FakeAudio {
+  load: () => void
   onended?: () => void
+  onerror?: () => void
   pause: () => void
-  play: () => void
+  play: () => Promise<void>
   playing: boolean
+  /** Fails the pending `play`, if any, with an error of this name. */
+  reject: (name: string) => void
   readonly url: string
 }
 
@@ -181,6 +186,25 @@ class FakeSocket {
   }
 }
 
+const createAudio = (url: string): FakeAudio => {
+  const { promise, reject, resolve } = Promise.withResolvers<undefined>()
+  const audio: FakeAudio = {
+    load: () => resolve(undefined),
+    pause: () => audio.reject('AbortError'),
+    play: () => {
+      audio.playing = true
+      return promise
+    },
+    playing: false,
+    reject: (name) => {
+      audio.playing = false
+      reject(new DOMException('The preview did not play', name))
+    },
+    url,
+  }
+  return audio
+}
+
 /** An HTML element that has a click handler. Those have a string for their type. */
 const isClickable = (fiber: Fiber): fiber is Fiber & { memoizedProps: { onClick: (event: Json) => void }; stateNode: FakeNode } =>
   typeof fiber.type === 'string' && typeof fiber.memoizedProps === 'object' && fiber.memoizedProps !== null && 'onClick' in fiber.memoizedProps
@@ -254,7 +278,7 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
     __CDN_URL__: 'https://cdn.jsdelivr.net/npm/@iplookup/country/',
     Audio: new Proxy(Object, {
       construct: (_target, [url]: [string]) => {
-        const audio: FakeAudio = { pause: () => { audio.playing = false }, play: () => { audio.playing = true }, playing: false, url }
+        const audio = createAudio(url)
         browser.audio.push(audio)
         return audio
       },

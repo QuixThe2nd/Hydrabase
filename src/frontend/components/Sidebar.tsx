@@ -78,8 +78,8 @@ export const Sidebar = ({ onSelectPeer, peers, selectedPeerAddress, setTab, stat
     </div>
     <div style={{ borderTop: `1px solid ${BORD}`, padding: '12px 16px' }}>
       {([
-        ['↑ UL', fmtBytes(totalTx), '#f0883e'],
-        ['↓ DL', fmtBytes(totalRx), ACCENT],
+        ['↑ UL', fmtBytes(totalTx), ACCENT],
+        ['↓ DL', fmtBytes(totalRx), '#f0883e'],
         ['uptime', fmtClock(uptime), MUTED],
       ] as [string, string, string][]).map(([l, v, c]) => (
         <div key={l} style={{ alignItems: 'center', display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
