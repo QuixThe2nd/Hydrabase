@@ -1,6 +1,6 @@
 /* eslint-disable max-lines-per-function */
 import * as Sentry from '@sentry/bun'
-import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test'
 import net from 'node:net'
 import * as os from 'node:os'
 
@@ -39,8 +39,9 @@ const NODE: Config['node'] = { connectMessage: '', hostname: '127.0.0.1', ip: '1
 
 const { serve } = Bun
 const realOs = { ...os }
-// Bun's os.cpus() throws on a machine with an offline CPU, and Sentry then drops every error and transaction.
-await mock.module('node:os', () => ({ ...realOs, cpus: () => [] }))
+const noCpus: typeof os.cpus = () => []
+let cpus = noCpus
+await mock.module('node:os', () => ({ ...realOs, cpus: () => cpus() }))
 
 const cleanups: (() => Promise<void> | void)[] = []
 let envelopes: Envelope[] = []
@@ -272,5 +273,24 @@ describe('Sentry reports', () => {
       transaction: { ...about, contexts: { trace: { data: spanData } } },
     }
     for (const { kind, payload } of envelopes) expect(payload).toMatchObject(expected[kind])
+  })
+})
+
+describe('on a machine with an offline CPU', () => {
+  // Bun throws once a field of an entry of os.cpus() is read there, and Sentry then drops every error and transaction.
+  beforeAll(() => { cpus = () => [{ get model(): string { throw new Error('Failed to get CPU information') } } as os.CpuInfo] })
+
+  afterAll(() => { cpus = noCpus })
+
+  it('sends reports with the rest of the device information', async () => {
+    const message = createMarker('failure')
+
+    Sentry.captureException(new Error(message))
+    Sentry.startSpan({ name: message }, () => undefined)
+    await Sentry.flush()
+
+    expect(getKinds(message)).toEqual(['event', 'transaction'])
+    const [event] = envelopes.filter(({ kind }) => kind === 'event')
+    expect(event?.payload).toMatchObject({ contexts: { device: { arch: os.arch(), memory_size: os.totalmem() } } })
   })
 })
