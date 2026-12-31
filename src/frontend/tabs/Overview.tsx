@@ -21,6 +21,26 @@ const StatusDotPulse = ({ status }: { status: boolean }) => <div style={{ animat
 
 const CONF_BAR_W = 38
 
+/** For narrow boxes, where the columns do not fit: the values of a peer go below its name, each with its label. Has to override inline styles. */
+const peerListStyles = `
+  .peer-overview-more { display: none; }
+  @container (max-width: 760px) {
+    .peer-overview-head { display: none !important; }
+    .peer-overview-row { align-items: start !important; gap: 6px 20px !important; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)) !important; padding: 10px; }
+    .peer-overview-row > * { padding: 0 !important; }
+    .peer-overview-row > :first-child { grid-area: 1 / 1; }
+    .peer-overview-row > :nth-child(2) { grid-area: 1 / 1 / auto / -1; margin-left: 32px; }
+    .peer-overview-row > :nth-child(2) * { overflow-wrap: anywhere; white-space: normal !important; }
+    .peer-overview-row > :nth-child(2) > :last-child { color: ${MUTED} !important; }
+    .peer-overview-row > [data-label] { column-gap: 8px; display: grid !important; grid-template-columns: 1fr auto; }
+    .peer-overview-row > [data-label]::before { color: ${MUTED}; content: attr(data-label); font-size: 9px; text-transform: uppercase; }
+    .peer-overview-row > [data-label] > * { grid-column: 2; justify-self: end; }
+    .peer-overview-row > [data-label=Plugins] { display: flex !important; grid-column: 1 / -1; }
+    .peer-overview-more { display: inline; }
+    .peer-overview-count { display: none; }
+  }
+`
+
 const formatBytes = (bytes: number): string => {
   if (bytes === 0) return '0 B'
   const k = 1024
@@ -83,21 +103,21 @@ const PeerRow = ({ isSelected, onSelect, peer }: { isSelected: boolean; onSelect
         <span title={peerUserAgent}>{peerUserAgent}</span>
       </div>}
     </div>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, padding: '8px 6px' }}>
-      {plugins.slice(0, 2).map(pl => <span key={pl} style={{ background: 'rgba(0,200,255,.08)', border: '1px solid rgba(0,200,255,.18)', borderRadius: 3, color: ACCENT, fontSize: 8, letterSpacing: '.03em', padding: '1px 5px' }}>{pl}</span>)}
-      {plugins.length > 2 && <span style={{ background: 'rgba(0,200,255,.08)', border: '1px solid rgba(0,200,255,.18)', borderRadius: 3, color: MUTED, fontSize: 8, padding: '1px 5px' }}>+{plugins.length - 2}</span>}
+    <div data-label="Plugins" style={{ display: 'flex', flexWrap: 'wrap', gap: 3, padding: '8px 6px' }}>
+      {plugins.map((pl, index) => <span className={index < 2 ? undefined : 'peer-overview-more'} key={pl} style={{ background: 'rgba(0,200,255,.08)', border: '1px solid rgba(0,200,255,.18)', borderRadius: 3, color: ACCENT, fontSize: 8, letterSpacing: '.03em', padding: '1px 5px' }}>{pl}</span>)}
+      {plugins.length > 2 && <span className="peer-overview-count" style={{ background: 'rgba(0,200,255,.08)', border: '1px solid rgba(0,200,255,.18)', borderRadius: 3, color: MUTED, fontSize: 8, padding: '1px 5px' }}>+{plugins.length - 2}</span>}
       {plugins.length === 0 && <span style={{ background: 'rgba(0,200,255,.08)', border: '1px solid rgba(0,200,255,.18)', borderRadius: 3, color: MUTED, fontSize: 8, letterSpacing: '.03em', padding: '1px 5px' }}>unknown</span>}
     </div>
-    <div style={{ padding: '8px 6px' }}><ConnectionTypeLabel type={peer.connection?.type} /></div>
-    <div style={{ padding: '8px 6px' }}><span style={{ color: peer.connection ? peerUptimeColor : MUTED, fontSize: 10, fontWeight: 600 }}>{peer.connection ? fmtUptime(peerUptime) : '—'}</span></div>
-    <div style={{ padding: '8px 6px' }}><span style={{ color: peer.connection !== undefined && peer.connection?.latency ? (peer.connection?.latency < 100 ? GREEN : peer.connection?.latency < 250 ? YELLOW : ORANGE) : MUTED, fontSize: 10, fontWeight: 600 }}>{peer.connection !== undefined && peer.connection?.latency ? `${Math.round(peer.connection?.latency)}ms` : '—'}</span></div>
-    <div style={{ padding: '8px 6px' }}><span style={{ color: '#a5d6ff', fontSize: 10, fontWeight: 600 }}>{fmtTimeAgo(peer.connection?.lastPongedPingSentAt)}</span></div>
-    <div style={{ padding: '8px 6px' }}><span style={{ color: peer.connection !== undefined && peer.connection?.lookupTime ? (peer.connection?.lookupTime < 100 ? GREEN : peer.connection?.lookupTime < 250 ? YELLOW : ORANGE) : MUTED, fontSize: 10, fontWeight: 600 }}>{peer.connection !== undefined && peer.connection?.lookupTime ? `${Math.round(peer.connection?.lookupTime)}ms` : '—'}</span></div>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 6px' }}>
+    <div data-label="Type" style={{ padding: '8px 6px' }}><ConnectionTypeLabel type={peer.connection?.type} /></div>
+    <div data-label="Uptime" style={{ padding: '8px 6px' }}><span style={{ color: peer.connection ? peerUptimeColor : MUTED, fontSize: 10, fontWeight: 600 }}>{peer.connection ? fmtUptime(peerUptime) : '—'}</span></div>
+    <div data-label="Latency" style={{ padding: '8px 6px' }}><span style={{ color: peer.connection !== undefined && peer.connection?.latency ? (peer.connection?.latency < 100 ? GREEN : peer.connection?.latency < 250 ? YELLOW : ORANGE) : MUTED, fontSize: 10, fontWeight: 600 }}>{peer.connection !== undefined && peer.connection?.latency ? `${Math.round(peer.connection?.latency)}ms` : '—'}</span></div>
+    <div data-label="Last Ponged Ping" style={{ padding: '8px 6px' }}><span style={{ color: '#a5d6ff', fontSize: 10, fontWeight: 600 }}>{fmtTimeAgo(peer.connection?.lastPongedPingSentAt)}</span></div>
+    <div data-label="Lookup Time" style={{ padding: '8px 6px' }}><span style={{ color: peer.connection !== undefined && peer.connection?.lookupTime ? (peer.connection?.lookupTime < 100 ? GREEN : peer.connection?.lookupTime < 250 ? YELLOW : ORANGE) : MUTED, fontSize: 10, fontWeight: 600 }}>{peer.connection !== undefined && peer.connection?.lookupTime ? `${Math.round(peer.connection?.lookupTime)}ms` : '—'}</span></div>
+    <div data-label="UL / DL" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 6px' }}>
       <span style={{ color: ACCENT, fontSize: 10, fontWeight: 600 }}>{formatBytes(peer.connection?.totalUL ?? 0)}</span>
       <span style={{ color: ORANGE, fontSize: 10, fontWeight: 600 }}>{formatBytes(peer.connection?.totalDL ?? 0)}</span>
     </div>
-    <div style={{ padding: '8px 8px 8px 4px' }}>
+    <div data-label="Conf" style={{ padding: '8px 8px 8px 4px' }}>
       <div style={{ alignItems: 'center', display: 'flex', flexDirection: 'column', gap: 3 }}>
         <ConfidenceCell confidence={confidence} peerAddress={peer.address} />
       </div>
@@ -105,8 +125,9 @@ const PeerRow = ({ isSelected, onSelect, peer }: { isSelected: boolean; onSelect
   </div>
 }
 
-const PeerList = ({ onViewMorePeers, peers, sel, setSel }: { onViewMorePeers: () => void; peers: PeerWithCountry[]; sel: ApiPeer | null; setSel: (p: null | PeerWithCountry) => void }) => <div style={{ background: BG2, border: `1px solid ${BORD}`, borderRadius: 8, overflow: 'hidden' }}>
-  <div style={{ alignItems: 'center', borderBottom: `1px solid ${BORD}`, color: MUTED, display: 'grid', fontSize: 9, fontWeight: 700, gap: 0, gridTemplateColumns: '36px 1fr 100px 70px 72px 92px 60px 60px 80px 50px', letterSpacing: '.08em', padding: '6px 0', textTransform: 'uppercase' }}>
+const PeerList = ({ onViewMorePeers, peers, sel, setSel }: { onViewMorePeers: () => void; peers: PeerWithCountry[]; sel: ApiPeer | null; setSel: (p: null | PeerWithCountry) => void }) => <div style={{ background: BG2, border: `1px solid ${BORD}`, borderRadius: 8, containerType: 'inline-size', overflow: 'hidden' }}>
+  <style>{peerListStyles}</style>
+  <div className="peer-overview-head" style={{ alignItems: 'center', borderBottom: `1px solid ${BORD}`, color: MUTED, display: 'grid', fontSize: 9, fontWeight: 700, gap: 0, gridTemplateColumns: '36px 1fr 100px 70px 72px 92px 60px 60px 80px 50px', letterSpacing: '.08em', padding: '6px 0', textTransform: 'uppercase' }}>
     <div />
     <div style={{ padding: '0 10px' }}>Peer</div>
     <div style={{ padding: '0 6px' }}>Plugins</div>
