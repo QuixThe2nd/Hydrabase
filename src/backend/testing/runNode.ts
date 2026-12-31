@@ -258,7 +258,8 @@ export const startPeer = ({ account = new Account(generatePrivateKey()), early =
   cleanups.push(async () => {
     // Bun 1.3 waits for open requests even when told to close them, so answer a held one first.
     held.resolve(undefined)
-    await server.stop(true)
+    // It also waits forever once this side has closed the connection, so that is enough.
+    await Promise.race([server.stop(true), disconnected.promise])
   })
   return { account, address: account.address, answer: () => held.resolve(undefined), arrived: arrived.promise, connected: connected.promise, dialed: dialed.promise, disconnect: () => socket?.close(), disconnected: disconnected.promise, hostname: `127.0.0.1:${server.port}` as Hostname, inbox, login: login.promise, node: createPeerConfig('127.0.0.1', Number(server.port)), send: (message: string) => socket?.send(message) }
 }
