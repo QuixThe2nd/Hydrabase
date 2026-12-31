@@ -4,6 +4,7 @@ import type { Config } from '../types/hydrabase'
 import type { Request, Response } from '../types/hydrabase-schemas'
 import type { Peer } from './Peer'
 
+import { isFilmSearch } from '../types/hydrabase-schemas'
 import { error, type HydrabaseGlobal } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { Account, getPrivateKey } from './crypto/Account'
@@ -14,6 +15,7 @@ import { joinNetwork } from './joinNetwork'
 import MetadataManager from './metadata'
 import ITunes from './metadata/plugins/iTunes'
 import Spotify from './metadata/plugins/Spotify'
+import { createTMDB } from './metadata/plugins/TMDB'
 import { authenticatedPeers } from './networking/authenticatedPeers'
 import { DHT_Node } from './networking/dht'
 import { startServer } from './networking/http'
@@ -26,7 +28,7 @@ import { StatsReporter } from './StatsReporter'
 import { initTelemetry } from './telemetry'
 import { buildWebUI } from './webui'
 
-const {SPOTIFY_CLIENT_ID,SPOTIFY_CLIENT_SECRET} = process.env
+const {SPOTIFY_CLIENT_ID,SPOTIFY_CLIENT_SECRET,TMDB_API_KEY} = process.env
 
 const runPeerWarmupSearches = async (peer: Peer): Promise<void> => {
   const warmupTrace = Trace.start(`[WARMUP] Running peer warmup searches for ${peer.username} ${peer.address} ${peer.hostname}`)
@@ -57,7 +59,7 @@ export class Node {
   public readonly search = async <T extends Request['type']>(type: T, query: string, searchPeers = true): Promise<Response<T>> => {
     // Reads the saved results before any peer is asked
     const ownLookup = this.metadataManager.handleRequest({ query, type }, this.getPeerConfidence)
-    if (!searchPeers || !this.peers) return ownLookup
+    if (!searchPeers || !this.peers || isFilmSearch(type)) return ownLookup
     const ownAnswers = ownLookup.then(results => {
       const keyedResults = results.map(result => [getResultKey(result), result] as const)
       // Cached peer answers are included in results, but only first-hand ones may confirm what a peer says
@@ -116,7 +118,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   // Read before any peer can connect: each new connection changes the stored list.
   const cachedPeers = repos.wsServer.getAll()
   trace.step('5/14 Starting metadata manager')
-  const metadataManager = new MetadataManager([new ITunes(), ... SPOTIFY_CLIENT_ID && SPOTIFY_CLIENT_SECRET ? [new Spotify({ clientId: SPOTIFY_CLIENT_ID, clientSecret: SPOTIFY_CLIENT_SECRET })] : []], repos, CONFIG.soulIdCutoff)
+  const metadataManager = new MetadataManager([new ITunes(), ... SPOTIFY_CLIENT_ID && SPOTIFY_CLIENT_SECRET ? [new Spotify({ clientId: SPOTIFY_CLIENT_ID, clientSecret: SPOTIFY_CLIENT_SECRET })] : [], ...createTMDB(TMDB_API_KEY)], repos, CONFIG.soulIdCutoff)
   trace.step('6/14 Preparing node')
   trace.step('7/14 Starting node')
   const node = new Node(metadataManager, CONFIG.formulas)

@@ -53,6 +53,22 @@ export class SafeMetadataPlugin implements MetadataPlugin {
       return []
     }
   }
+  public readonly searchMovies = async (query: string) => {
+    try {
+      return await this.plugin.searchMovies?.(query) ?? []
+    } catch (e) {
+      error('ERROR:', `[${this.id}] searchMovies() failed`, { e: redactUrl(e) })
+      return []
+    }
+  }
+  public readonly searchShows = async (query: string) => {
+    try {
+      return await this.plugin.searchShows?.(query) ?? []
+    } catch (e) {
+      error('ERROR:', `[${this.id}] searchShows() failed`, { e: redactUrl(e) })
+      return []
+    }
+  }
   public readonly searchTracks = async (query: string) => {
     try {
       return await this.plugin.searchTracks?.(query) ?? []

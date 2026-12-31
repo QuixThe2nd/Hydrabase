@@ -1,11 +1,11 @@
-import type { Album, Artist, MetadataPlugin, Request, Response, Track } from '../../types/hydrabase-schemas'
+import type { Album, Artist, MetadataPlugin, Movie, Request, Response, Show, Track } from '../../types/hydrabase-schemas'
 import type { Repositories } from '../db'
 
 import { warn } from '../../utils/log'
 import { Trace } from '../../utils/trace'
 import { SafeMetadataPlugin } from './SafeMetadataPlugin'
 
-type PluginResult = Pick<Album | Artist | Track, 'confidence' | 'id' | 'plugin_id'>
+type PluginResult = Pick<Album | Artist | Movie | Show | Track, 'confidence' | 'id' | 'plugin_id'>
 
 const computeConfidence = (artistConfidences: number[], peerConfidences: number[], k = 1.0): null | number => {
   if (peerConfidences.length === 0) return null
@@ -97,6 +97,8 @@ export default class MetadataManager {
     else if (request.type === 'artist.albums') results.push(...await this.artistAlbums(request.query, getPeerConfidence) as Response<T>)
     else if (request.type === 'artist.tracks') results.push(...await this.artistTracks(request.query, getPeerConfidence) as Response<T>)
     else if (request.type === 'album.tracks') results.push(...await this.albumTracks(request.query, getPeerConfidence) as Response<T>)
+    else if (request.type === 'movies') results.push(...await this.searchMovies(request.query) as Response<T>)
+    else if (request.type === 'shows') results.push(...await this.searchShows(request.query) as Response<T>)
     else warn('DEVWARN:', `[HIP2] Invalid request ${request.type}`)
     trace.step(`[META] Received ${results.length} results`)
     trace.success()
@@ -114,6 +116,20 @@ export default class MetadataManager {
     const cached = this.db.artist.searchByName(query)
     const results = this.toOwnResults(await Promise.all(this.plugins.map(plugin => plugin.searchArtists(query))))
     this.db.artist.upsertAllFromPlugin(results)
+    return MetadataManager.merge(results, cached)
+  }
+
+  async searchMovies(query: string): Promise<Response<'movies'>> {
+    const cached = this.db.movie.searchByName(query)
+    const results = this.toOwnResults(await Promise.all(this.plugins.map(plugin => plugin.searchMovies(query))), 'movies:')
+    this.db.movie.upsertAllFromPlugin(results)
+    return MetadataManager.merge(results, cached)
+  }
+
+  async searchShows(query: string): Promise<Response<'shows'>> {
+    const cached = this.db.show.searchByName(query)
+    const results = this.toOwnResults(await Promise.all(this.plugins.map(plugin => plugin.searchShows(query))), 'shows:')
+    this.db.show.upsertAllFromPlugin(results)
     return MetadataManager.merge(results, cached)
   }
 
@@ -153,11 +169,12 @@ export default class MetadataManager {
     })
   }
 
-  private toOwnResults<T extends PluginResult>(batches: T[][]) {
+  /** TMDB numbers films and TV shows separately, so an ID needs `idPrefix` to give them different soul IDs. */
+  private toOwnResults<T extends PluginResult>(batches: T[][], idPrefix: '' | 'movies:' | 'shows:' = '') {
     return batches.flat().map(result => ({
       ...result,
       address: '0x0' as const,
-      soul_id: `soul_${Bun.hash(`${result.plugin_id}:${result.id}`.slice(0, this.soulIdCutoff))}`,
+      soul_id: `soul_${Bun.hash(`${result.plugin_id}:${idPrefix}${result.id}`.slice(0, this.soulIdCutoff))}`,
     }))
   }
 }

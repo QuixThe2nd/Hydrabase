@@ -28,7 +28,7 @@ Hydrabase creates a shared knowledge base that doesn't need finality. Without fi
 
 ## Install
 
-All config is listed in the docker compose file. Hydrabase works out of the box with 0 config. Though consider setting a username and enabling Spotify.
+All config is listed in the docker compose file. Hydrabase works out of the box with 0 config. Though consider setting a username and enabling Spotify, and TMDB if you want films and TV shows.
 
 ### Opt 1: Docker
 
@@ -99,7 +99,7 @@ Once connected to a node, you can trigger searches by sending a message structur
 ```jsonc
 {
   "request": {
-    "type": "artists", // "artists" | "tracks" | "albums"
+    "type": "artists", // "artists" | "tracks" | "albums" | "movies" | "shows"
     "query": "black eyed peas"
   },
   "nonce": 0
@@ -133,6 +133,8 @@ Nonces are optional but recommended, they can be any number, but should be uniqu
 ```
 
 An empty `response: []` means no results. There is no separate search error reply. The web UI reports an unavailable WebSocket when it cannot send a search, and times out a sent search after 30 seconds without a matching reply.
+
+Searches for `movies` and `shows` need a node with a TMDB key (see [Films and TV Shows](#films-and-tv-shows)). Without one, they only find results that the node saved earlier.
 
 ### 3. Lookups
 
@@ -168,7 +170,17 @@ Each time 2 Hydrabase nodes create a connection, they announce each other to all
 
 ### Local Metadata Lookups
 
-Hydrabase nodes can run plugins. For now, only iTunes & Spotify plugins exist. These plugins expose search functions which are used to search external metadata providers directly for music.
+Hydrabase nodes can run plugins. For now, only iTunes, Spotify & TMDB plugins exist. These plugins expose search functions which are used to search external metadata providers directly, iTunes & Spotify for music and TMDB for films and TV shows.
+
+#### Films and TV Shows
+
+Set `TMDB_API_KEY` to search [TMDB](https://www.themoviedb.org) for films and TV shows. It takes either of the two credentials in the [API settings](https://www.themoviedb.org/settings/api) of a TMDB account: the API key (v3) or the API Read Access Token (v4).
+
+- A search returns at most the first 3 pages of TMDB's results, which is 60 films or TV shows, plus matching ones that the node saved earlier.
+- TMDB forbids keeping its data for more than 6 months, so nodes delete saved films and TV shows 180 days after they were last fetched.
+- Films and TV shows are not exchanged with peers yet. A peer that asks for them gets an empty response.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ### Remote Metadata Lookups
 

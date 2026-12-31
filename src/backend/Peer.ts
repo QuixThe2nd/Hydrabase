@@ -7,7 +7,7 @@ import type { Album, Artist, MessageEnvelope, MetadataPlugin, Request, Response,
 import type { Repositories } from './db'
 import type PeerManager from './PeerManager'
 
-import { SearchResultSchemas } from '../types/hydrabase-schemas'
+import { isFilmSearch, SearchResultSchemas } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { authenticatedPeers } from './networking/authenticatedPeers'
@@ -149,7 +149,7 @@ export class Peer {
 
     request: async <T extends Request['type']>(request: Request & { type: T }, nonce: number, trace: Trace) => {
       const isApiClient = this.address === '0x0'
-      const results = await this.searchNode(request.type, request.query, isApiClient)
+      const results = !isApiClient && isFilmSearch(request.type) ? [] : await this.searchNode(request.type, request.query, isApiClient)
       const answer = isApiClient ? results : results.filter(result => SearchResultSchemas[request.type].safeParse(result).success)
       if (answer.length < results.length) trace.step(`[HIP2] Left out ${results.length - answer.length} of ${results.length} results that peers would reject`)
       this.HIP2_Conn_Message.send.response(answer, nonce, trace)

@@ -82,14 +82,20 @@ export interface MetadataPlugin {
   id: string
   searchAlbums?: (query: string) => Promise<Omit<Album, 'address' | 'soul_id'>[]>
   searchArtists?: (query: string) => Promise<Omit<Artist, 'address' | 'soul_id'>[]>
+  searchMovies?: (query: string) => Promise<Omit<Movie, 'address' | 'soul_id'>[]>
+  searchShows?: (query: string) => Promise<Omit<Show, 'address' | 'soul_id'>[]>
   searchTracks?: (query: string) => Promise<Omit<Track, 'address' | 'soul_id'>[]>
 }
 
 
 export const RequestSchema = z.object({
   query: z.string(),
-  type: z.union([z.literal('tracks'), z.literal('artists'), z.literal('albums'), z.literal('artist.albums'), z.literal('artist.tracks'), z.literal('album.tracks')])
+  type: z.union([z.literal('tracks'), z.literal('artists'), z.literal('albums'), z.literal('artist.albums'), z.literal('artist.tracks'), z.literal('album.tracks'), z.literal('movies'), z.literal('shows')])
 })
+
+/** Films and TV shows are not exchanged with peers yet, because those up to 0.1.11 never answer a type they do not know. That is also why ResponseSchema, which checks answers of peers, leaves them out. */
+export const isFilmSearch = (type: Request['type']): boolean => type === 'movies' || type === 'shows'
+
 export const ResponseSchema = z.union([z.array(TrackSearchResultSchema), z.array(ArtistSearchResultSchema), z.array(AlbumSearchResultSchema)])
 
 /** What peers require of each row, by the type of search. They reject a whole response over one invalid row. */
@@ -99,6 +105,8 @@ export const SearchResultSchemas: { [T in Request['type']]: z.ZodType<SearchResu
   'artist.albums': AlbumSearchResultSchema,
   'artist.tracks': TrackSearchResultSchema,
   artists: ArtistSearchResultSchema,
+  movies: MovieSearchResultSchema,
+  shows: ShowSearchResultSchema,
   tracks: TrackSearchResultSchema,
 }
 
@@ -152,6 +160,8 @@ export interface SearchResult {
   'artist.albums': Album
   'artist.tracks': Track
   artists: Artist
+  movies: Movie
+  shows: Show
   tracks: Track
 }
 

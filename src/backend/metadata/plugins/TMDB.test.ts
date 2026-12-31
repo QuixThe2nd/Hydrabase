@@ -1,0 +1,167 @@
+/* eslint-disable max-lines-per-function */
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test'
+
+import { type Answer, answerGenres, BREAKING_BAD, type FakeTMDB, FIGHT_CLUB, page, startTMDB, stopTMDB } from '../../testing/fakeTMDB'
+import { captureLogs, closeTestNodes } from '../../testing/peerManager'
+import TMDB from './TMDB'
+
+const V3_KEY = '0123456789abcdef0123456789abcdef'
+const DAY_MS = 86_400_000
+
+afterEach(async () => {
+  setSystemTime()
+  await stopTMDB()
+  await closeTestNodes()
+})
+
+describe('results', () => {
+  it('describe a film with everything TMDB says about it', async () => {
+    startTMDB(() => Response.json(page([FIGHT_CLUB])))
+
+    expect(await new TMDB(V3_KEY).searchMovies('fight club')).toEqual([{
+      confidence: 1,
+      external_urls: { tmdb: 'https://www.themoviedb.org/movie/550' },
+      genres: ['Drama', 'Thriller'],
+      id: '550',
+      image_url: 'https://image.tmdb.org/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg',
+      name: 'Fight Club',
+      original_language: 'en',
+      original_name: 'Fight Club (original)',
+      overview: 'An insomniac and a soap salesman.',
+      plugin_id: 'TMDB',
+      popularity: 73.433,
+      release_date: '1999-10-15',
+      vote_average: 8.433,
+      vote_count: 26_279,
+    }])
+  })
+
+  it('describe a TV show with everything TMDB says about it', async () => {
+    startTMDB(() => Response.json(page([BREAKING_BAD])))
+
+    expect(await new TMDB(V3_KEY).searchShows('breaking bad')).toEqual([{
+      confidence: 1,
+      external_urls: { tmdb: 'https://www.themoviedb.org/tv/1396' },
+      first_air_date: '2008-01-20',
+      genres: ['Drama', 'Crime'],
+      id: '1396',
+      image_url: 'https://image.tmdb.org/t/p/w500/ggFHVNu6YYI5L9pCfOacjizRGt.jpg',
+      name: 'Breaking Bad',
+      original_language: 'en',
+      original_name: 'Breaking Bad (original)',
+      overview: 'A chemistry teacher in New Mexico.',
+      plugin_id: 'TMDB',
+      popularity: 298.884,
+      vote_average: 8.879,
+      vote_count: 11_536,
+    }])
+  })
+
+  it.each([
+    { how: 'null', missing: null },
+    { how: 'empty', missing: '' },
+    { how: 'left out', missing: undefined },
+  ])('may lack a poster, date and overview, which are $how', async ({ missing }) => {
+    const gaps = { first_air_date: missing, overview: missing, poster_path: missing, release_date: missing }
+    startTMDB(({ pathname }) => Response.json(page([{ ...pathname.endsWith('/movie') ? FIGHT_CLUB : BREAKING_BAD, ...gaps }])))
+    const plugin = new TMDB(V3_KEY)
+
+    expect(await plugin.searchMovies('x')).toEqual([expect.objectContaining({ image_url: '', name: 'Fight Club', overview: '', release_date: '' })])
+    expect(await plugin.searchShows('x')).toEqual([expect.objectContaining({ first_air_date: '', image_url: '', name: 'Breaking Bad', overview: '' })])
+  })
+
+  it('leave out only the ones that are invalid, and say how many', async () => {
+    startTMDB(() => Response.json(page([null, FIGHT_CLUB, { ...FIGHT_CLUB, id: 'text' }, { ...FIGHT_CLUB, id: 2, title: null }, { ...FIGHT_CLUB, id: 3 }])))
+    const logs = captureLogs()
+
+    const films = await new TMDB(V3_KEY).searchMovies('x')
+
+    expect(films.map(({ id }) => id)).toEqual(['550', '3'])
+    expect(logs.find(({ sink, text }) => sink === 'console' && text.includes('3 invalid'))).toBeDefined()
+  })
+
+  it('leave out genres that TMDB has no name for', async () => {
+    startTMDB(() => Response.json(page([{ ...FIGHT_CLUB, genre_ids: [53, 999] }])))
+
+    expect(await new TMDB(V3_KEY).searchMovies('x')).toEqual([expect.objectContaining({ genres: ['Thriller'] })])
+  })
+})
+
+describe('pages', () => {
+  const answerPages = (totalPages: number): Answer => ({ searchParams }) => {
+    const number = Number(searchParams.get('page'))
+    return Response.json(page([{ ...FIGHT_CLUB, id: number }, { ...FIGHT_CLUB, id: 100 + number }], number, totalPages))
+  }
+
+  it.each([
+    { pages: [1], totalPages: 1 },
+    { pages: [1, 2], totalPages: 2 },
+    { pages: [1, 2, 3], totalPages: 3 },
+    { pages: [1, 2, 3], totalPages: 500 },
+  ])('are requested up to the third: $totalPages', async ({ pages, totalPages }) => {
+    const { requests } = startTMDB(answerPages(totalPages))
+
+    const films = await new TMDB(V3_KEY).searchMovies('fight & club')
+
+    expect(films.map(({ id }) => id)).toEqual(pages.flatMap(number => [String(number), String(100 + number)]))
+    expect(requests.filter(({ path }) => path === '/3/search/movie').map(({ query }) => query)).toEqual(pages.map(number => ({ page: String(number), query: 'fight & club' })))
+  })
+
+  it('may repeat a result, which is returned once', async () => {
+    startTMDB(({ searchParams }) => Response.json(page([FIGHT_CLUB, { ...FIGHT_CLUB, id: Number(searchParams.get('page')) }], 1, 2)))
+
+    expect((await new TMDB(V3_KEY).searchMovies('x')).map(({ id }) => id)).toEqual(['550', '1', '2'])
+  })
+
+  it('that arrived are kept if a later one fails', async () => {
+    startTMDB(url => url.searchParams.get('page') === '2' ? new Response('down', { status: 503 }) : answerPages(3)(url))
+    const logs = captureLogs()
+
+    expect((await new TMDB(V3_KEY).searchMovies('x')).map(({ id }) => id)).toEqual(['1', '101'])
+    expect(logs.find(({ sink, text }) => sink === 'console' && text.includes('503'))).toBeDefined()
+  })
+})
+
+describe('genre names', () => {
+  const countGenreRequests = ({ requests }: FakeTMDB) => requests.filter(({ path }) => path.startsWith('/3/genre/')).map(({ path }) => path)
+
+  it('are requested once for films and once for TV shows', async () => {
+    const tmdb = startTMDB(({ pathname }) => Response.json(page([pathname.endsWith('/movie') ? FIGHT_CLUB : BREAKING_BAD])))
+    const plugin = new TMDB(V3_KEY)
+
+    await Promise.all([plugin.searchMovies('a'), plugin.searchMovies('b')])
+    await plugin.searchMovies('c')
+    await plugin.searchShows('d')
+    await plugin.searchShows('e')
+
+    expect(countGenreRequests(tmdb)).toEqual(['/3/genre/movie/list', '/3/genre/tv/list'])
+  })
+
+  it('are requested again after a day, because saved results keep them for another 180 days', async () => {
+    const tmdb = startTMDB(() => Response.json(page([FIGHT_CLUB])))
+    const plugin = new TMDB(V3_KEY)
+    const start = Date.now()
+
+    await plugin.searchMovies('a')
+    setSystemTime(start + DAY_MS - 60_000)
+    await plugin.searchMovies('b')
+    expect(countGenreRequests(tmdb)).toHaveLength(1)
+    setSystemTime(start + DAY_MS + 60_000)
+    await plugin.searchMovies('c')
+
+    expect(countGenreRequests(tmdb)).toHaveLength(2)
+  })
+
+  it('that cannot be loaded do not fail the search, and are requested again by the next one', async () => {
+    let isDown = true
+    startTMDB(() => Response.json(page([FIGHT_CLUB])), url => isDown ? new Response('{', { status: 500 }) : answerGenres(url))
+    const plugin = new TMDB(V3_KEY)
+    const logs = captureLogs()
+
+    expect(await plugin.searchMovies('a')).toEqual([expect.objectContaining({ genres: [], id: '550' })])
+    expect(logs.find(({ sink, text }) => sink === 'console' && text.includes('genre'))).toBeDefined()
+    isDown = false
+
+    expect(await plugin.searchMovies('b')).toEqual([expect.objectContaining({ genres: ['Drama', 'Thriller'] })])
+  })
+})
