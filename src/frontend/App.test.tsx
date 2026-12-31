@@ -604,6 +604,15 @@ describe('messages', () => {
 describe('node stats', () => {
   const known = () => app.props('OverviewTab').peers.map(({ address }) => address)
 
+  it('shows confidences as percentages, like those of search results', async () => {
+    await start()
+    expect(app.text()).toContain('Avg ConfidenceN/A')
+    await app.receive({ stats: nodeStats({ peers: { ...nodeStats().peers, known: [peer(ALICE, connection({ confidence: 1 })), peer(BOB, connection({ address: BOB, confidence: 0.52 }))] } }) })
+    // The average, then the peer list.
+    expect(app.text()).toContain('Avg Confidence76.0%')
+    expect(app.text().match(/\d+\.\d%/gu)).toEqual(['76.0%', '100.0%', '52.0%'])
+  })
+
   it('applies full stats', async () => {
     await start()
     await app.receive({ stats: nodeStats({ dhtNodes: ['1.1.1.1:1', '2.2.2.2:2'], peers: { ...nodeStats().peers, known: [peer(ALICE, connection()), peer(BOB)] } }) })

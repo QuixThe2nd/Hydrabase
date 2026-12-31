@@ -5,7 +5,7 @@ import { Identicon } from '../components/Identicon'
 import { NetworkPulseCanvas } from '../components/Pulse'
 import { StatCard } from '../components/StatCard'
 import { ACCENT, ACCENT2, BG2, BORD, confColor, DIM, GREEN, MUTED, ORANGE, PURPLE, TEXT, YELLOW } from '../theme'
-import { fmtTimeAgo, fmtUptime, parseEndpoint, shortAddr, toEmoji } from '../utils'
+import { fmtPercent, fmtTimeAgo, fmtUptime, parseEndpoint, shortAddr, toEmoji } from '../utils'
 
 interface Props {
   bwHistory: BwPoint[]
@@ -49,7 +49,7 @@ const ConfidenceCell = ({ confidence, peerAddress }: { confidence: number; peerA
   const confidenceColor = confColor(confidence)
   if (peerAddress === '0x0') return <span style={{ color: MUTED, fontSize: 10 }}>—</span>
   return <>
-    <span style={{ color: confidenceColor, fontSize: 10, fontWeight: 600 }}>{(confidence * 100).toFixed(1)}</span>
+    <span style={{ color: confidenceColor, fontSize: 10, fontWeight: 600 }}>{fmtPercent(confidence)}</span>
     <div style={{ background: '#111820', borderRadius: 2, height: 3, overflow: 'hidden', width: CONF_BAR_W }}>
       <div style={{ background: confidenceColor, borderRadius: 2, height: '100%', transition: 'width .5s ease', width: `${confidence * 100}%` }} />
     </div>
@@ -152,7 +152,7 @@ export const OverviewTab = ({ bwHistory, onViewMorePeers, peers: knownPeers, sel
     <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, max(150px, (100% - 24px) / 4)), 1fr))' }}>
       <StatCard color={ACCENT2} label="DHT Nodes" sub="bootstrap nodes" value={stats?.dhtNodes.length ?? 0} />
       <StatCard color={ACCENT} label="Connected Peers" sub={`of ${knownNetworkPeers.length} known`} value={peerCount} />
-      <StatCard color={confColor(avgConf)} label="Avg Confidence" sub="network-wide" value={peerCount ? `${(avgConf * 100).toFixed(1)}` : 'N/A'} />
+      <StatCard color={confColor(avgConf)} label="Avg Confidence" sub="network-wide" value={peerCount ? fmtPercent(avgConf) : 'N/A'} />
       <StatCard color={PURPLE} label="Your Votes" sub={`${stats?.self.votes.tracks} tracks · ${stats?.self.votes.artists} artists · ${stats?.self.votes.albums} albums`} value={(stats?.self.votes.tracks ?? 0) + (stats?.self.votes.artists ?? 0) + (stats?.self.votes.albums ?? 0)} />
 
       <StatCard color={avgLat ? (avgLat < 100 ? GREEN : avgLat < 250 ? YELLOW : ORANGE) : MUTED} label="Avg Latency" sub={`${peerConnections.filter(p => p.connection?.latency).length} peers measured`} value={avgLat ? `${Math.round(avgLat)}ms` : '—'} />
