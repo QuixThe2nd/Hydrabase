@@ -97,6 +97,7 @@ const LOOPBACK = /^(?:127\.[\d.]+|(?:.+\.)?localhost\.?|\[::1\]|\[::ffff:7f[\da-
 const realFetch = globalThis.fetch
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
   const { hostname } = new URL(input instanceof Request ? input.url : input)
+  if (hostname.endsWith('.sentry.io')) reportEvent('send to Sentry')
   return LOOPBACK.test(hostname) ? realFetch(input, init) : Promise.reject(new Error(`Outside network blocked in tests: ${hostname}`))
 }) as typeof fetch
 

@@ -22,6 +22,7 @@ import PeerManager from './PeerManager'
 import { getResultKey } from './resultKey'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { StatsReporter } from './StatsReporter'
+import { initTelemetry } from './telemetry'
 import { buildWebUI } from './webui'
 
 const {SPOTIFY_CLIENT_ID,SPOTIFY_CLIENT_SECRET} = process.env
@@ -107,6 +108,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
   const repos = await startDatabase(CONFIG.formulas.pluginConfidence)
   const runtimeSettings = new RuntimeSettingsManager(CONFIG, repos, formula => repos.peer.setPluginConfidenceFormula(formula), envLockedPaths)
   runtimeSettings.loadFromStorage()
+  if (!envLockedPaths.includes('telemetry')) initTelemetry(CONFIG.telemetry)
   authenticatedPeers.init(repos.authenticatedPeer)
   // Read before any peer can connect: each new connection changes the stored list.
   const cachedPeers = repos.wsServer.getAll()
