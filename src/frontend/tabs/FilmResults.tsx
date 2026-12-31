@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 import type { Movie, Show } from '../../types/hydrabase-schemas'
 
 import { ACCENT, BG3, BORD, confColor, panel, TEXT } from '../theme'
-import { fmtFound } from '../utils'
+import { fmtFound, webAddress } from '../utils'
 
 type Film = Movie | Show
 
@@ -19,12 +19,8 @@ const technical = (film: Film) => [
 ] as const
 
 const httpsAddress = (address?: string) => {
-  if (!address || !/^https:\/\//iu.test(address)) return undefined
-  try {
-    return new URL(address).href
-  } catch {
-    return undefined
-  }
+  const url = webAddress(address)
+  return url?.startsWith('https:') ? url : undefined
 }
 
 const Poster = ({ src }: { src: string }) => {

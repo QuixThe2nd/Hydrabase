@@ -3,7 +3,7 @@ import { type JSX, useState } from 'react'
 import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
-import { fmtFound } from '../utils'
+import { fmtFound, webAddress } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
 
 const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
@@ -28,7 +28,7 @@ const DetailRow = ({ label, value }: { label: string; value: React.ReactNode }) 
 }
 
 const DetailPanel = ({ onClose, onTogglePlay, playingId, r, type }: { onClose: () => void; onTogglePlay: (id: string, previewUrl: string) => void; playingId: null | string; r: SearchResult[keyof SearchResult]; type: Request['type'] }) => {
-  const link = r.external_urls ? Object.values(r.external_urls)[0] as string : undefined
+  const link = Object.values(r.external_urls ?? {}).map(address => webAddress(address)).find(Boolean)
   const isPlaying = playingId === r.id
   const artStyle = isArtist(r, type) ? { borderRadius: '50%' } : { borderRadius: 6 }
   const previewUrl = isTrack(r, type) ? r.preview_url : undefined

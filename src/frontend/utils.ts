@@ -23,6 +23,16 @@ export const fmtBytes = (bytes: number): string => bytes > 1024 * 1024
 
 export const shortAddr = (a?: null | string): string => a ? `${a.slice(0, 10)}…${a.slice(-6)}` : '—'
 
+/** The normalized `address` if it is one of a web page. Peers can send any other type, such as `javascript:`. */
+export const webAddress = (address?: string): string | undefined => {
+  if (!address || !/^https?:\/\//iu.test(address)) return undefined
+  try {
+    return new URL(address).href
+  } catch {
+    return undefined
+  }
+}
+
 /** Such as "1 track found". `artist.tracks` and `album.tracks` find tracks too. */
 export const fmtFound = (count: number, type: SearchType): string => {
   const plural = type.slice(type.indexOf('.') + 1)
