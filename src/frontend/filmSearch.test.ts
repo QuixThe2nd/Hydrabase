@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { afterAll, afterEach, expect, it } from 'bun:test'
+import { afterAll, afterEach, expect, it, spyOn } from 'bun:test'
 
 import type { Movie, Show } from '../types/hydrabase-schemas'
 
@@ -94,6 +94,18 @@ it.each([
   expect(app.element('a', props => props['href'] === tmdb)).toBeUndefined()
   expect(app.text()).not.toContain('Open ↗')
   expect(app.text()).not.toContain('View on TMDB')
+})
+
+it('lists two copies of one film that nodes fetched at different times', async () => {
+  const consoleError = spyOn(console, 'error').mockImplementation(() => undefined)
+  try {
+    await start('/search/movies')
+    await search(movie.name, [movie, { ...movie, overview: 'An older text.' }])
+    expect(app.text().split(movie.original_name)).toHaveLength(3)
+    expect(consoleError).not.toHaveBeenCalled()
+  } finally {
+    consoleError.mockRestore()
+  }
 })
 
 it.each(['movies', 'shows'])('explains an empty %s search without diagnosing the node', async type => {

@@ -89,7 +89,8 @@ export const FilmResults = ({ elapsed, films, type }: { elapsed: null | number; 
     <div style={panel({ containerType: 'inline-size' })}>
       <table aria-label={`${type} found`} className="film-table">
         <thead><tr>{columns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-        {films.map(film => <FilmRow expanded={selected === film} film={film} key={film.soul_id} toggle={() => setSelected(selected === film ? null : film)} />)}
+        {/* Copies of one film from different nodes share their soul ID */}
+        {films.map((film, index) => <FilmRow expanded={selected === film} film={film} key={`${film.soul_id}:${index}`} toggle={() => setSelected(selected === film ? null : film)} />)}
       </table>
     </div>
   </>
