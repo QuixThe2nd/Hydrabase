@@ -11,11 +11,22 @@ import { BRANCH } from './branch'
 
 const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'sec-websocket-protocol', 'x-api-key', 'x-proof', 'x-signature']
 const HEADER_ATTRIBUTE = 'http.request.header.'
+/** The key in the URL of a request to a service that takes it there, or in only the query of that URL. */
+const URL_KEY = /(?<=(?:^|[?&])api_key=)[^&#\s]+/giu
 
-/** Sentry copies the request headers to the event and to the attributes of its spans, each cookie as its own attribute. */
+const redactUrlKeys = (record: object) => {
+  for (const [name, value] of Object.entries(record)) if (typeof value === 'string') Reflect.set(record, name, value.replace(URL_KEY, '[Filtered]'))
+}
+
+/**
+ * Sentry copies the request headers to the event and to the attributes of its spans, each cookie as its own attribute.
+ * It also records the URL of each request that the node sends, as a span and as a breadcrumb.
+ */
 const redactCredentials = (event: Sentry.Event): Sentry.Event => {
-  const { headers } = event.request ?? {}
-  const attributes = [event.contexts?.trace?.data, ...(event.spans ?? []).map(({ data }) => data)]
+  const { breadcrumbs = [], request, spans = [] } = event
+  const headers = request?.headers
+  const attributes = [event.contexts?.trace?.data, ...spans.map(({ data }) => data)]
+  for (const record of [request, ...attributes, ...spans, ...breadcrumbs, ...breadcrumbs.map(({ data }) => data)]) if (record) redactUrlKeys(record)
   for (const name of CREDENTIAL_HEADERS) {
     if (headers?.[name] !== undefined) headers[name] = '[Filtered]'
     const attribute = `${HEADER_ATTRIBUTE}${name.replaceAll('-', '_')}`
