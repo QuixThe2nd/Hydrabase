@@ -171,6 +171,7 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {},
     queryDatabase: (query: string) => {
       const sqlite = new Database(path.join(cwd, 'data/db.sqlite'), { readonly: true })
       try {
+        sqlite.run('PRAGMA busy_timeout = 5000') // The node may be saving
         return sqlite.query(query).all()
       } finally {
         sqlite.close()

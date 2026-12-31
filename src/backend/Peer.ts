@@ -10,6 +10,7 @@ import type PeerManager from './PeerManager'
 import { isFilmSearch, SearchResultSchemas } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
 import { Trace } from '../utils/trace'
+import { canExchangeFilms, getFilmsToShare, saveFilmsFromPeer } from './filmExchange'
 import { authenticatedPeers } from './networking/authenticatedPeers'
 import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
@@ -24,6 +25,8 @@ export class Peer {
   public nonce = 0
   get address() { return this.socket.identity.address }
   get bio() { return this.socket.identity.bio }
+  /** Whether this peer and this node ask each other for films and TV shows. */
+  get exchangesFilms(): boolean { return canExchangeFilms(this.ownPlugins, this.plugins) }
   get historicConfidence(): number {
     return this.repos.peer.getHistoricConfidence(this.address, this.ownPlugins)
   }
@@ -149,7 +152,9 @@ export class Peer {
 
     request: async <T extends Request['type']>(request: Request & { type: T }, nonce: number, trace: Trace) => {
       const isApiClient = this.address === '0x0'
-      const results = !isApiClient && isFilmSearch(request.type) ? [] : await this.searchNode(request.type, request.query, isApiClient)
+      let results: Response = []
+      if (isApiClient || !isFilmSearch(request.type)) results = await this.searchNode(request.type, request.query, isApiClient)
+      else if (this.exchangesFilms) results = getFilmsToShare(this.repos, request.type, await this.searchNode(request.type, request.query, false))
       const answer = isApiClient ? results : results.filter(result => SearchResultSchemas[request.type].safeParse(result).success)
       if (answer.length < results.length) trace.step(`[HIP2] Left out ${results.length - answer.length} of ${results.length} results that peers would reject`)
       this.HIP2_Conn_Message.send.response(answer, nonce, trace)
@@ -347,6 +352,7 @@ export class Peer {
     if (type === 'tracks' || type === 'artist.tracks' || type === 'album.tracks') this.repos.track.upsertAllFromPeer(response as Track[], this.socket.identity.address)
     else if (type === 'albums' || type === 'artist.albums') this.repos.album.upsertAllFromPeer(response as Album[], this.socket.identity.address)
     else if (type === 'artists') this.repos.artist.upsertAllFromPeer(response as Artist[], this.socket.identity.address)
+    else if (isFilmSearch(type)) return saveFilmsFromPeer(this.repos, type, response, this.socket.identity.address, trace) as Response<T>
     return response
   }
 

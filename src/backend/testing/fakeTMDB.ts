@@ -2,6 +2,8 @@ export type Answer = (url: URL) => Promise<Response> | Response
 
 export interface FakeTMDB {
   countSearches: () => number
+  /** Where it listens, for a node that runs in a process of its own. */
+  origin: string
   requests: { authorization: null | string; key: null | string; path: string; query: Record<string, string> }[]
 }
 
@@ -74,8 +76,9 @@ export const startTMDB = (search: Answer, genres: Answer = answerGenres): FakeTM
     port: 0,
   })
   servers.push(server)
-  redirectTMDB(`http://127.0.0.1:${server.port}`)
-  return { countSearches: () => requests.filter(({ path }) => path.startsWith('/3/search/')).length, requests }
+  const origin = `http://127.0.0.1:${server.port}`
+  redirectTMDB(origin)
+  return { countSearches: () => requests.filter(({ path }) => path.startsWith('/3/search/')).length, origin, requests }
 }
 
 /** Call this after each test that starts or redirects TMDB. */

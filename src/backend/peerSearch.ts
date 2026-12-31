@@ -6,6 +6,7 @@ import type { Trace } from '../utils/trace'
 import type { Peer } from './Peer'
 import type { PeerMap } from './PeerMap'
 
+import { isFilmSearch } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
 import { getResultKey } from './resultKey'
 
@@ -49,9 +50,9 @@ const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'
   }))
 }
 
-/** Asks all peers at the same time and scores their answers once the own lookup has finished. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
+/** Asks all peers that can answer at the same time and scores their answers once the own lookup has finished. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
 export const searchPeers = async <T extends Request['type']>(peers: PeerMap, formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
-  const { addresses } = peers
+  const addresses = peers.addresses.filter(address => !isFilmSearch(request.type) || peers.get(address)?.exchangesFilms)
   trace.step(`[PEERS] Searching ${addresses.length} peer${addresses.length === 1 ? '' : 's'} for ${request.type}`)
   const searches = addresses.flatMap(address => {
     const peer = peers.get(address)
@@ -70,11 +71,10 @@ export const searchPeers = async <T extends Request['type']>(peers: PeerMap, for
     try {
       // Merge only once the whole answer is scored, so a peer that fails halfway adds nothing.
       for (const { confidence, hash, result } of await answer) {
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { address: _address, confidence: _confidence, ...content } = result
         const previous = results.get(hash)
         const isBest = !previous || confidence > Math.max(...previous.confidences)
-        results.set(hash, { ...isBest ? content as Exclude<SearchResult[T], 'confidence'> : previous, confidences: [...previous?.confidences ?? [], confidence] })
+        // The address in the answer is only a claim, so the result gets the one that the connection proved.
+        results.set(hash, { ...isBest ? { ...result, address: peer.address } : previous, confidences: [...previous?.confidences ?? [], confidence] })
       }
     } catch (err) {
       warn('WARN:', `[PEERS] Skipping ${peer.username} ${peer.address} ${peer.hostname} in search: ${err instanceof Error ? err.message : String(err)}`)

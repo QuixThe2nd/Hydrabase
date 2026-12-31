@@ -8,7 +8,7 @@ import { Trace } from '../utils/trace'
 import { Signature } from './crypto/Signature'
 
 const BATCH_SIZE = 50
-const MAX_CLOCK_LEAD_MS = 600_000 // 10 minutes
+export const MAX_CLOCK_LEAD_MS = 600_000 // 10 minutes
 const MAX_HOPS = 5
 const TTL_MS = 21_600_000 // 6 hours
 

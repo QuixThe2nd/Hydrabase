@@ -5,6 +5,8 @@ import type { MetadataPlugin, Movie, Show } from '../../../types/hydrabase-schem
 
 import { warn } from '../../../utils/log'
 
+export const TMDB_PLUGIN_ID = 'TMDB'
+
 /** What TMDB calls films and TV shows in its paths. */
 type Kind = 'movie' | 'tv'
 
@@ -56,7 +58,7 @@ const toFilm = (film: z.infer<typeof filmSchema>, kind: Kind, genres: Map<number
   image_url: film.poster_path && `${POSTER_URL}${film.poster_path}`,
   original_language: film.original_language,
   overview: film.overview,
-  plugin_id: 'TMDB',
+  plugin_id: TMDB_PLUGIN_ID,
   popularity: film.popularity,
   vote_average: film.vote_average,
   vote_count: film.vote_count,
@@ -64,7 +66,7 @@ const toFilm = (film: z.infer<typeof filmSchema>, kind: Kind, genres: Map<number
 
 /** No error or log may contain the key or the URL, which can hold the key. */
 export default class TMDB implements MetadataPlugin {
-  public readonly id = 'TMDB'
+  public readonly id = TMDB_PLUGIN_ID
   /** Really private, so that printing the plugin leaves it out. */
   readonly #key: string
   /** When TMDB accepts requests again. */
