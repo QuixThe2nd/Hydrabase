@@ -69,6 +69,7 @@ export default class PeerManager {
   private readonly announcedByPeer = new Map<`0x${string}`, Set<`0x${string}`>>()
   private readonly announcedHostnamesByPeer = new Map<`0x${string}`, Set<`${string}:${number}`>>()
   private readonly apiConnectedHandlers: (() => void)[] = []
+  private brokerHostname: `${string}:${number}` | undefined
   private readonly connectingPeers = new Set<`${string}:${number}`>()
   private readonly dataTransferHandlers: (() => void)[] = []
   private readonly dialer: PeerDialer
@@ -269,6 +270,8 @@ export default class PeerManager {
   /** Whether this address is connected, being connected, or waiting to be reconnected, so nobody else should dial it. */
   public ownsConnection(hostname: `${string}:${number}`): boolean {
     const normalizedHostname = normalizeHostname(hostname)
+    const { via } = this.rtcOptions
+    if (via && normalizedHostname === this.brokerHostname && this.reconnectAttempts.has(via)) return true
     return this.hasSatisfiedConnection(normalizedHostname) || this.reconnectAttempts.isScheduled(normalizedHostname)
   }
 
@@ -278,6 +281,7 @@ export default class PeerManager {
     this.recentPeerAddresses.clear()
     this.recentConnectionFailures.clear()
     this.reconnectAttempts.clear()
+    this.brokerHostname = undefined
   }
 
   public requestAll<T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> {
@@ -316,8 +320,15 @@ export default class PeerManager {
     }
   }
 
+  /** Only an outbound broker login binds the configured route to the authenticated hostname. */
+  private connectionHostnames(peer: Peer): [target: `${string}:${number}`, ...aliases: `${string}:${number}`[]] {
+    const hostname = normalizeHostname(peer.hostname)
+    const { via } = this.rtcOptions
+    return peer.socket.rtcRole === 'broker' && via && via !== hostname ? [via, hostname] : [hostname]
+  }
+
   private connectPeer(socket: Socket, trace: Trace): void {
-    const { address, hostname, username } = socket.identity
+    const { address, username } = socket.identity
     const peer = new Peer(socket, this, this.repos, this.metadataManager.installedPlugins, this.search)
     warnIfPeerHasNewerBranchVersion(peer)
     socket.onClose(() => logContext('PEERS', () => this.handleClose(peer)))
@@ -338,13 +349,15 @@ export default class PeerManager {
       this.messages.deliverTo(peer, history)
       return
     }
-    const normalizedHostname = normalizeHostname(hostname)
-    this.knownPeers.add(normalizedHostname)
-    this.recentPeerAddresses.set(normalizedHostname, address)
-    if (address !== '0x0') this.notifyPeerOfRecentConnectionFailure(peer, normalizedHostname, trace)
+    const hostnames = this.connectionHostnames(peer)
+    for (const hostname of hostnames) {
+      this.knownPeers.add(hostname)
+      this.recentPeerAddresses.set(hostname, address)
+      if (address !== '0x0') this.notifyPeerOfRecentConnectionFailure(peer, hostname, trace)
+    }
     this.messages.deliverTo(peer, history)
     // Last, because an attempt that fails before this must count, or the peer is dialled every 5 seconds forever.
-    this.reconnectAttempts.cancel(normalizedHostname)
+    for (const hostname of hostnames) this.reconnectAttempts.cancel(hostname)
   }
 
   /** `stranger` is who named this host, unless this node chose to dial it by itself. */
@@ -361,7 +374,7 @@ export default class PeerManager {
   }
 
   private findConnectedPeer(normalizedHostname: `${string}:${number}`): Peer | undefined {
-    return this.connectedPeers.find(({ hostname }) => normalizeHostname(hostname) === normalizedHostname)
+    return this.connectedPeers.find(peer => this.connectionHostnames(peer).includes(normalizedHostname))
   }
 
   private handleClose(peer: Peer): void {
@@ -376,7 +389,10 @@ export default class PeerManager {
     trace.success()
 
     this.removePeer(peer)
-    if (!peer.socket.accountOnly && peer.hostname !== API_HOSTNAME) this.reconnectAttempts.schedule(normalizeHostname(peer.hostname))
+    if (peer.socket.accountOnly || peer.hostname === API_HOSTNAME) return
+    const [target, advertised] = this.connectionHostnames(peer)
+    if (target === this.rtcOptions.via) this.brokerHostname = advertised
+    this.reconnectAttempts.schedule(target)
   }
 
   private hasSatisfiedConnection(normalizedHostname: `${string}:${number}`): boolean {
@@ -468,7 +484,7 @@ export default class PeerManager {
     this.announcedByPeer.delete(peer.address)
     this.announcedHostnamesByPeer.delete(peer.address)
     this.peers.delete(peer.address)
-    this.knownPeers.delete(normalizeHostname(peer.hostname))
+    for (const hostname of this.connectionHostnames(peer)) this.knownPeers.delete(hostname)
   }
 
   private resolveKnownPeerAddress(normalizedHostname: `${string}:${number}`): `0x${string}` | undefined {
@@ -479,8 +495,10 @@ export default class PeerManager {
 
   /** Moves the connected peers to the end of the saved list, so the offline ones that connected longest ago are dropped first. */
   private savePeers(): void {
-    const connected = this.connectedPeers.filter(peer => !peer.socket.accountOnly).map(({ hostname }) => hostname)
-    const offline = this.repos.wsServer.getAll().filter(hostname => hostname !== API_HOSTNAME && !connected.includes(hostname))
+    const routes = this.connectedPeers.filter(peer => !peer.socket.accountOnly).map(peer => this.connectionHostnames(peer))
+    const connected = routes.map(([target]) => target)
+    const active = new Set(routes.flat())
+    const offline = this.repos.wsServer.getAll().filter(hostname => hostname !== API_HOSTNAME && !active.has(hostname))
     this.repos.wsServer.replaceAll([...offline, ...connected].slice(-MAX_SAVED_PEERS))
   }
 
