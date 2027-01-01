@@ -30,7 +30,7 @@ export interface Hydrabase {
 }
 
 export interface HydrabaseOptions {
-  /** WebSocket URLs of Hydrabase nodes that introduce pages to each other. Without any, only this page is searched. */
+  /** WebSocket URLs of Hydrabase nodes that introduce pages to each other. Without any server of any kind, only this page is searched. */
   brokers?: string[]
   /** STUN and TURN servers. Without any, pages can rarely connect to each other. */
   iceServers?: RTCIceServer[]
@@ -41,7 +41,7 @@ export interface HydrabaseOptions {
   relays?: string[]
   /** Pages that name the same room and share a server find each other. Required with `brokers`, `relays` and `trackers`. */
   room?: string
-  /** WebSocket URLs of public WebTorrent trackers, through which pages find each other without a Hydrabase node. They see the IP address of each visitor, but neither the room nor what is said. */
+  /** WebSocket URLs of public WebTorrent trackers, through which pages find each other without a Hydrabase node. They see the IP address of each visitor and the address of the website, but neither the name of the room nor what is said. */
   trackers?: string[]
 }
 

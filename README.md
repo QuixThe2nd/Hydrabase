@@ -134,30 +134,43 @@ import { createHydrabase, TMDB } from 'hydrabase/browser'
 
 const db = await createHydrabase({
   plugins: [new TMDB('your TMDB key')],
-  brokers: ['wss://broker.example'],
   room: 'example-site',
+  trackers: ['wss://tracker.example'],
+  relays: ['wss://relay.example'],
+  brokers: ['wss://broker.example'],
   iceServers: [{ urls: 'stun:stun.example:3478' }],
 })
 const films = await db.search('movies', 'dune')
 await db.close()
 ```
 
-Importing the library does nothing until you call `createHydrabase`. Only `plugins` is required. Without `brokers`, a search covers just this page.
+Importing the library does nothing until you call `createHydrabase`. Only `plugins` is required. Without `trackers`, `relays` and `brokers`, a search covers just this page.
 
 - `db.search(type, query)` returns the results of your plugins, merged with those of connected pages. It waits up to 5 seconds for a page that does not answer. `type` is `movies`, `shows`, `tracks`, `artists`, `albums`, `artist.albums`, `artist.tracks` or `album.tracks`.
 - `db.peerCount` is the number of pages this one is connected to. It starts at 0, because `createHydrabase` does not wait for other pages.
-- `onWarning: message => {}` is an option that receives everything that goes wrong without failing a search, such as a broker that is down or a plugin that fails. By default, warnings go to the console.
+- `onWarning: message => {}` is an option that receives everything that goes wrong without failing a search, such as a server that is down or a plugin that fails. By default, warnings go to the console.
 
 **Your own plugins** are objects with an `id` and the methods that your service offers, such as `searchTracks(query)` or `searchMovies(query)`. See `MetadataPlugin` in the types. Pages exchange music from any plugin, but films and TV shows only from TMDB, and only if both pages use the TMDB plugin. What your own plugin returns for films and TV shows stays on the page.
 
-**The broker** is a Hydrabase node newer than 0.1.11 that runs with `HYDRABASE_RTC_BROKER=true`. It introduces pages that name the same room, and they then connect to each other directly. Connected pages keep searching each other when the broker goes down. Pages served over HTTPS can only use `wss://`, so put a reverse proxy with TLS in front of the node. Brokers do not check who joins a room: anybody who knows its name can. A broker holds up to 256 pages per room and 1024 in total, and a page connects to at most 8 others.
+**Pages find each other** if they name the same `room` and share at least one server. They then connect directly, and keep searching each other when the server goes down. Use any mix of these three kinds, and leave out those that you do not want. All of them work at the same time, and two pages that meet through several still connect once. Give every page the same list, with more than one server.
+
+| Option | What it takes | Who runs it |
+|---|---|---|
+| `trackers` | WebTorrent trackers | Strangers, for anybody to use |
+| `relays` | Nostr relays that accept events from anybody | Strangers, for anybody to use |
+| `brokers` | Hydrabase nodes | You, or somebody you know |
+
+There is no default list, because public servers come and go. `bun scripts/check-public.ts` tries some of them, or those that you name with `--tracker` and `--relay`, and says through which ones two pages find each other. A page connects to at most 8 others. Anybody who knows the name of a room can join it.
+
+**A broker** is a Hydrabase node newer than 0.1.11 that runs with `HYDRABASE_RTC_BROKER=true`. Pages served over HTTPS can only use `wss://`, so put a reverse proxy with TLS in front of the node. A broker holds up to 256 pages per room and 1024 in total.
 
 **ICE servers** are needed in practice, because browsers hide their local addresses. There is no default. STUN is enough for most visitors. Some networks need TURN, and so may visitors who share a router. Only public IPv4 addresses are used.
 
 Before you put this on a website, know that:
 
 - **Your TMDB key is public.** Every visitor can read any key that you pass to the library. Searches by other visitors also use it, at most 60 a minute per page.
-- **Visitors can see each other's IP address** when their pages connect directly, as well as each other's searches. Tell them if your privacy rules require it. The broker sees the IP address and room of each page, but not the searches.
+- **Visitors can see each other's IP address** when their pages connect directly, as well as each other's searches. Tell them if your privacy rules require it.
+- **The servers learn something too**, but never the searches. All of them see the IP address of each visitor and, from the browser, the address of your website. A broker also sees the name of the room. Trackers and relays only see a code for it, and so which visitors are in the same room. What pages say there is encrypted with a key made from the name, so a name that is hard to guess keeps strangers out. Nobody but the two pages can read how to connect to them, whoever knows the name.
 - **Results come from strangers.** Each one is checked for its format, and its links can only be `http` or `https`, but the text can be anything. Insert it as text, never as HTML.
 - Each page gets a new account, and keeps results in memory only. Both are gone when it closes.
 
@@ -167,7 +180,7 @@ Before you put this on a website, know that:
 unshare -rn bun scripts/check-browser.ts
 ```
 
-It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through a real broker and a small STUN server, with fake TMDB answers. It checks searches between pages with and without the broker, and that pages in different rooms, or without STUN, do not connect. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
+It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through nothing but a local tracker, then nothing but a local relay, and then a real broker, each with a small STUN server and fake TMDB answers. It checks searches between pages with and without each server, and that pages in different rooms, or without STUN, do not connect. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
 
 ## API Documentation
 
