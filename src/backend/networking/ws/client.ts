@@ -7,12 +7,12 @@ import { proveClient } from '../../protocol/HIP1_Identity'
 import { signLoginProof } from '../../protocol/HIP1_Identity/loginProof'
 import { EarlyMessages } from '../EarlyMessages'
 import { fetchPeer } from '../peerFetch'
-import { clientLogin, type Profile } from '../rtc/login'
+import { type Broker, clientLogin } from '../rtc/login'
 
 export default class WebSocketClient implements Socket {
   private static readonly OPEN_TIMEOUT_MS = 30_000
 
-  get rtcRole() { return this.brokerProfile ? 'broker' as const : undefined }
+  get rtcRole() { return this.broker ? 'broker' as const : undefined }
   private closeHandlers: (() => void)[] = []
   private readonly early: EarlyMessages
   private isOpened = false
@@ -30,14 +30,14 @@ export default class WebSocketClient implements Socket {
     trace: Trace,
     private readonly onOpen: () => void,
     private readonly onFail: (error: Error) => void,
-    private readonly brokerProfile?: Profile,
+    private readonly broker?: Broker,
   ) {
     this.trace = trace
     this.early = new EarlyMessages(this.close)
     this._connect()
   }
 
-  static init = (identity: Identity, account: Account, node: Config['node'], localPlugins: string[], trace: Trace, brokerProfile?: Profile): Promise<WebSocketClient> => new Promise<WebSocketClient>((res, rej) => {
+  static init = (identity: Identity, account: Account, node: Config['node'], localPlugins: string[], trace: Trace, broker?: Broker): Promise<WebSocketClient> => new Promise<WebSocketClient>((res, rej) => {
     let settled = false
     const socket = new WebSocketClient(identity, account, node, localPlugins, trace, () => {
       if (settled) return
@@ -47,7 +47,7 @@ export default class WebSocketClient implements Socket {
       if (settled) return
       settled = true
       rej(error)
-    }, brokerProfile)
+    }, broker)
   })
 
   public readonly close = () => {
@@ -76,11 +76,11 @@ export default class WebSocketClient implements Socket {
   // eslint-disable-next-line max-lines-per-function
   private _connect() {
     this.trace.step('Connecting')
-    const login = this.brokerProfile && clientLogin(this.account, this.identity.address, this.brokerProfile)
+    const login = this.broker && clientLogin(this.account, this.identity.address, this.broker.profile)
     const path = login ? `/rtc/1/${this.account.address}/${login.nonce}` : ''
     const authHeaders = login ? {} : this.createLoginHeaders()
     const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-    this.socket = new BunWebSocket(`ws://${this.identity.hostname}${path}`, {
+    this.socket = new BunWebSocket(`ws://${this.broker?.hostname ?? this.identity.hostname}${path}`, {
       headers: authHeaders,
     })
     const timeout = login ? 5000 : WebSocketClient.OPEN_TIMEOUT_MS

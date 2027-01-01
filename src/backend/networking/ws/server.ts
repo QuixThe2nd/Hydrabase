@@ -78,12 +78,15 @@ const register = async (ws: Bun.ServerWebSocket<WebSocketData>, peerManager: Pee
   }
 }
 
+/** An account can only log in once at a time. An ordinary connection to it is replaced by the login instead. */
+const isLoggedIn = (manager: PeerManager, address: `0x${string}`) => Boolean(manager.peers.get(address)?.socket.rtcRole)
+
 const completeLogin = (ws: Bun.ServerWebSocket<WebSocketData>, manager: PeerManager, message: Buffer | string) => {
   if (!pending.delete(ws)) return ws.terminate()
   clearTimeout(ws.data.deadline)
   try {
     const profile = typeof message === 'string' && ws.data.login?.accept(message)
-    if (!profile || manager.has(profile.address)) return ws.terminate()
+    if (!profile || isLoggedIn(manager, profile.address)) return ws.terminate()
     ws.data = { ...profile, accountOnly: true, isOpened: false, trace: ws.data.trace }
     ws.send(READY)
     return register(ws, manager)
@@ -132,7 +135,7 @@ export const websocketHandlers = (peerManager: PeerManager) => ({
 const upgradeBroker = (server: Bun.Server<WebSocketData>, req: Request, account: Account, trace: Trace, manager: PeerManager) => {
   const [, , , user, nonce] = new URL(req.url).pathname.split('/')
   const address = Address.safeParse(user).data
-  if (!manager.rtcOptions.broker || !address || address === account.address || manager.has(address) || !nonce || !/^[a-f0-9-]{36}$/u.test(nonce) || pending.size >= 32) return false
+  if (!manager.rtcOptions.broker || !address || address === account.address || isLoggedIn(manager, address) || !nonce || !/^[a-f0-9-]{36}$/u.test(nonce) || pending.size >= 32) return false
   const login = new BrokerLogin(account, address, nonce)
   return server.upgrade(req, { data: { address, hostname: `${address}:0`, isOpened: false, login, plugins: [], trace, userAgent: '', username: '' } })
 }

@@ -6,6 +6,10 @@ export class PeerMap extends Map<`0x${string}`, Peer> {
   get addresses(): `0x${string}`[] {
     return Array.from(this.keys()).filter((address: `0x${string}`) => address !== '0x0')
   }
+  /** The broker that this node is logged in to. */
+  get broker(): Peer | undefined {
+    return this.connected.find(({ socket }) => socket.rtcRole === 'broker')
+  }
   /** All peers except the API client, in the order in which they connected. */
   get connected(): Peer[] {
     return [...this.values()].filter(({ address }) => address !== '0x0')

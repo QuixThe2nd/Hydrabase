@@ -11,6 +11,8 @@ export const Address = z.string().regex(/^0x[0-9a-f]{40}$/u).transform(address =
 export const Profile = z.lazy(() => IdentitySchema.omit({ hostname: true }).extend({ address: Address, userAgent: z.string().max(128) }).strict())
 export type Profile = z.infer<typeof Profile>
 export const accountIdentity = (profile: Profile): Identity => ({ ...profile, bio: profile.bio, hostname: `${profile.address}:0` })
+/** Where to log in to the RTC broker, and as whom. */
+export interface Broker { hostname: `${string}:${number}`; profile: Profile }
 
 export const sign = (account: Account, text: string) => {
   const trace = Trace.start('RTC proof', true, true)

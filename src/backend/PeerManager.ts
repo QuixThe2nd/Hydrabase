@@ -69,11 +69,13 @@ export default class PeerManager {
   private readonly announcedByPeer = new Map<`0x${string}`, Set<`0x${string}`>>()
   private readonly announcedHostnamesByPeer = new Map<`0x${string}`, Set<`${string}:${number}`>>()
   private readonly apiConnectedHandlers: (() => void)[] = []
-  private brokerHostname: `${string}:${number}` | undefined
+  private readonly brokerLogins = new Reconnects((via, trace) => this.logInToBroker(via, trace))
   private readonly connectingPeers = new Set<`${string}:${number}`>()
   private readonly dataTransferHandlers: (() => void)[] = []
   private readonly dialer: PeerDialer
   private readonly knownPeers = new Set<`${string}:${number}`>()
+  /** Where an ordinary connection to the broker was lost, in case the configured address does not answer. */
+  private lostBrokerHostname: `${string}:${number}` | undefined
   private readonly messages: PeerMessages
   private readonly peerConnectedHandlers: ((peer: Peer) => Promise<void> | void)[] = []
   private readonly peerDisconnectedHandlers: ((peer: Peer) => void)[] = []
@@ -198,13 +200,6 @@ export default class PeerManager {
         return
       }
 
-      // Any name but the configured one gets an ordinary login, which would take the place of the broker login.
-      if (announcedHostname !== this.rtcOptions.via && this.isRetryingBroker(normalizeHostname(announcedHostname))) {
-        trace.step(`[PEERS] Waiting to log in to broker ${announcedHostname} again; recorded announcement only`)
-        trace.success()
-        return
-      }
-
       const success = await this.add(announcedHostname, trace)
       const announcedPeer = this.findConnectedPeer(normalizeHostname(announcedHostname))
       if (announcedPeer) this.recordPeerAnnouncement(announcedPeer.address, announcerAddress)
@@ -239,6 +234,7 @@ export default class PeerManager {
       } catch (err) {
         trace.fail(err instanceof Error ? err.message : String(err))
       }
+      if (hostname === this.rtcOptions.via) this.retryBrokerLogin()
     }
     const initial = new Set(bootstrapPeers)
     if (this.rtcOptions.via) initial.add(this.rtcOptions.via)
@@ -277,7 +273,9 @@ export default class PeerManager {
   /** Whether this address is connected, being connected, or waiting to be reconnected, so nobody else should dial it. */
   public ownsConnection(hostname: `${string}:${number}`): boolean {
     const normalizedHostname = normalizeHostname(hostname)
-    return this.isRetryingBroker(normalizedHostname) || this.hasSatisfiedConnection(normalizedHostname) || this.reconnectAttempts.isScheduled(normalizedHostname)
+    if (this.hasSatisfiedConnection(normalizedHostname) || this.reconnectAttempts.isScheduled(normalizedHostname)) return true
+    const { via } = this.rtcOptions
+    return via !== undefined && this.brokerLogins.has(via) && (normalizedHostname === via || this.resolveKnownPeerAddress(normalizedHostname) === this.dialer.brokerAddress)
   }
 
   public purgePeerCache(): void {
@@ -286,7 +284,8 @@ export default class PeerManager {
     this.recentPeerAddresses.clear()
     this.recentConnectionFailures.clear()
     this.reconnectAttempts.clear()
-    this.brokerHostname = undefined
+    this.brokerLogins.clear()
+    this.lostBrokerHostname = undefined
   }
 
   public requestAll<T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> {
@@ -307,10 +306,18 @@ export default class PeerManager {
   private addSocket(socket: Socket, trace: Trace): boolean {
     const { address, hostname, username } = socket.identity
     const existingPeer = address === '0x0' ? undefined : this.peers.get(address)
-    if (existingPeer) {
+    // The broker only introduces accounts that are logged in to it, so a login takes the place of an ordinary connection, whichever came first.
+    const isLogin = socket.rtcRole === 'broker' || socket.rtcRole === 'client'
+    if (existingPeer && (existingPeer.socket.rtcRole || !isLogin)) {
       trace.step(`[PEERS] Duplicate socket for ${username} (${truncateAddress(address)}) ${hostname}; keeping existing connection`)
       try { socket.close() } catch { /* ignore close errors */ }
       return trace.softFail(`[PEERS] Already connected to peer ${existingPeer.username} ${existingPeer.address} ${existingPeer.hostname}`)
+    }
+    if (existingPeer) {
+      trace.step(`[PEERS] Replacing the ordinary connection to ${username} (${truncateAddress(address)}) with an RTC login`)
+      // Removed before it is closed, so that neither side takes this for a lost connection that it has to restore.
+      this.removePeer(existingPeer)
+      try { existingPeer.socket.close() } catch { /* ignore close errors */ }
     }
 
     try {
@@ -363,6 +370,10 @@ export default class PeerManager {
     this.messages.deliverTo(peer, history)
     // Last, because an attempt that fails before this must count, or the peer is dialled every 5 seconds forever.
     for (const hostname of hostnames) this.reconnectAttempts.cancel(hostname)
+    const { brokerAddress } = this.dialer
+    if (this.rtcOptions.via && socket.rtcRole === 'broker') this.brokerLogins.cancel(this.rtcOptions.via)
+    // As long as the configured address has not answered, this could be the broker.
+    else if (address !== '0x0' && (brokerAddress === null || brokerAddress === address)) this.retryBrokerLogin()
   }
 
   private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', login: 'configured' | 'ordinary' | Stranger): Promise<boolean> {
@@ -378,6 +389,9 @@ export default class PeerManager {
   }
 
   private findConnectedPeer(normalizedHostname: `${string}:${number}`): Peer | undefined {
+    const { brokerAddress } = this.dialer
+    // Others can claim the configured address, but only the broker has proven that it is there. It can be connected under another one.
+    if (brokerAddress && normalizedHostname === this.rtcOptions.via) return this.peers.get(brokerAddress)
     return this.connectedPeers.find(peer => this.connectionHostnames(peer).includes(normalizedHostname))
   }
 
@@ -393,15 +407,23 @@ export default class PeerManager {
     trace.success()
 
     this.removePeer(peer)
-    if (peer.socket.accountOnly || peer.hostname === API_HOSTNAME) return
     const { via } = this.rtcOptions
-    if (peer.socket.rtcRole === 'broker') this.brokerHostname = peer.hostname
-    const [hostname] = this.connectionHostnames(peer)
-    // Only the configured route leads back to broker login, so it is retried even if this was an ordinary connection to that broker.
-    const target = via && hostname === this.brokerHostname ? via : hostname
-    // Its earlier attempts no longer count, because the broker has been connected since.
-    if (target !== hostname) this.reconnectAttempts.cancel(target)
-    this.reconnectAttempts.schedule(target)
+    const isLogin = peer.socket.rtcRole === 'broker'
+    const isBroker = via !== undefined && (isLogin || peer.address === this.dialer.brokerAddress)
+    // The broker can be the first to close the connection that a login replaces, so what was announced is kept until that login is over.
+    if (!isBroker || !this.connectingPeers.has(via)) {
+      // It stays an announcer of other peers, so that "Announced" data survives disconnections.
+      this.announcedByPeer.delete(peer.address)
+      this.announcedHostnamesByPeer.delete(peer.address)
+    }
+    if (peer.socket.accountOnly || peer.hostname === API_HOSTNAME) return
+    const hostname = normalizeHostname(peer.hostname)
+    if (isBroker) {
+      this.lostBrokerHostname = isLogin ? undefined : hostname
+      // Its earlier attempts no longer count, because the broker has been connected since.
+      this.brokerLogins.cancel(via)
+      this.brokerLogins.schedule(via)
+    } else this.reconnectAttempts.schedule(hostname)
   }
 
   private hasSatisfiedConnection(normalizedHostname: `${string}:${number}`): boolean {
@@ -410,10 +432,24 @@ export default class PeerManager {
     return address !== undefined && this.has(address)
   }
 
-  /** Whether the broker that advertises this address waits for its next login attempt, or for the result of one. */
-  private isRetryingBroker(normalizedHostname: `${string}:${number}`): boolean {
-    const { via } = this.rtcOptions
-    return via !== undefined && normalizedHostname === this.brokerHostname && this.reconnectAttempts.has(via)
+  /** Returns whether that succeeded. Until it does, an ordinary connection has to do: at the configured address, or where the last one was lost. */
+  private async logInToBroker(via: `${string}:${number}`, trace: Trace): Promise<boolean> {
+    // That dial can still fail. If it does not, it cancels the next attempt.
+    if (this.connectingPeers.has(via)) return trace.softFail(`[PEERS] Already connecting to peer ${via}`)
+    const isConnected = () => {
+      const { brokerAddress } = this.dialer
+      return Boolean(brokerAddress && this.has(brokerAddress))
+    }
+    await this.add(via, trace.child(`[PEERS] Dialling the configured address ${via}`))
+    const hostname = this.lostBrokerHostname
+    if (hostname && !isConnected()) await this.add(hostname, trace.child(`[PEERS] Dialling ${hostname}, where the broker was connected last`), this.nodeConfig.preferTransport, 'ordinary')
+    if (this.peers.broker) {
+      trace.success()
+      return true
+    }
+    if (isConnected()) return trace.softFail('[PEERS] Only connected to the broker without an RTC login')
+    this.recordConnectionFailure(via, 'Reconnection failed', trace.getFullTrace())
+    return trace.fail('Reconnection failed')
   }
 
   private notifyApiConnected(): void {
@@ -447,9 +483,7 @@ export default class PeerManager {
     if (this.hasSatisfiedConnection(hostname)) trace.step(`[PEERS] Reconnect already satisfied for ${hostname}; skipping duplicate attempt`)
     else {
       this.knownPeers.delete(hostname)
-      // A callback can name the configured host without ever having logged in as a broker.
-      const login = hostname === this.rtcOptions.via && this.brokerHostname ? 'configured' : 'ordinary'
-      const success = await this.add(hostname, trace, this.nodeConfig.preferTransport, login)
+      const success = await this.add(hostname, trace, this.nodeConfig.preferTransport, 'ordinary')
       if (!success && !this.hasSatisfiedConnection(hostname)) {
         this.recordConnectionFailure(hostname, 'Reconnection failed', trace.getFullTrace())
         return trace.fail('Reconnection failed')
@@ -497,9 +531,6 @@ export default class PeerManager {
         warn('DEVWARN:', `[PEERS] onPeerDisconnected handler failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    // It stays an announcer of other peers, so that "Announced" data survives disconnections.
-    this.announcedByPeer.delete(peer.address)
-    this.announcedHostnamesByPeer.delete(peer.address)
     this.peers.delete(peer.address)
     for (const hostname of this.connectionHostnames(peer)) this.knownPeers.delete(hostname)
   }
@@ -508,6 +539,12 @@ export default class PeerManager {
     return this.findConnectedPeer(normalizedHostname)?.address
       ?? this.recentPeerAddresses.get(normalizedHostname)
       ?? authenticatedPeers.get(normalizedHostname)?.address
+  }
+
+  /** Starts logging in to the broker with growing delays, unless this node is logged in or that is under way. */
+  private retryBrokerLogin(): void {
+    const { via } = this.rtcOptions
+    if (via && !this.peers.broker && !this.brokerLogins.has(via)) this.brokerLogins.schedule(via)
   }
 
   /** Moves the connected peers to the end of the saved list, so the offline ones that connected longest ago are dropped first. */
