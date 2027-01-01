@@ -56,17 +56,40 @@ export const countLogins = (isRefused: boolean) => {
 
 export const connectionsOf = ({ peerManager }: TestNode) => peerManager.connectedPeers.map(({ address, socket }) => ({ address, login: socket.rtcRole ?? 'ordinary' as string }))
 
-/** What becomes of a message and of everything after it: it takes longer than either side waits, it gets lost, or not even the end of the connection passes any more. */
-export type Fate = 'late' | 'lost' | 'stalled' | undefined
+/** What becomes of a message and of everything after it: it takes longer than either side waits, it gets lost, or not even the end of the connection passes any more. If it is held, it arrives, but whatever the node sends from then on over any connection takes longer than the broker waits for it, including that a connection ended. */
+export type Fate = 'held' | 'late' | 'lost' | 'stalled' | undefined
 const LATE_MS = 6000
+const HELD_MS = 35_000
+
+/** Passes everything on at once, except from `start` on: then it waits, and passes on in order what has come up by the end of that. */
+const createHold = () => {
+  let held: (() => void)[] | undefined
+  const pass = (deliver: () => void) => {
+    if (held) held.push(deliver)
+    else deliver()
+  }
+  const start = () => {
+    const waiting: (() => void)[] = []
+    held = waiting
+    setTimeout(() => {
+      held = undefined
+      for (const deliver of waiting) deliver()
+    }, HELD_MS)
+  }
+  return { pass, start }
+}
 
 /** Passes everything on to the broker, and the messages of RTC logins one by one. Returns its port. */
 const startRelay = (port: number, getFate: (message: string) => Fate): number => {
   interface Link { fate?: Fate; headers: Record<string, string>; opened?: Promise<unknown>; path: string; upstream?: WebSocket }
+  const fromNode = createHold()
   const forward = (link: Link, message: string, send: (text: string) => void) => {
-    if (link.path.startsWith('/rtc/')) link.fate ??= getFate(message)
+    if (link.path.startsWith('/rtc/') && !link.fate) {
+      link.fate = getFate(message)
+      if (link.fate === 'held') fromNode.start()
+    }
     if (link.fate === 'late') setTimeout(() => send(message), LATE_MS)
-    else if (!link.fate) send(message)
+    else if (!link.fate || link.fate === 'held') send(message)
   }
   const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
   const relay = Bun.serve<Link>({
@@ -79,10 +102,10 @@ const startRelay = (port: number, getFate: (message: string) => Fate): number =>
     hostname: '127.0.0.1',
     port: 0,
     websocket: {
-      close: ({ data }) => { if (data.fate !== 'stalled') data.upstream?.close() },
+      close: ({ data }) => { if (data.fate !== 'stalled') fromNode.pass(() => data.upstream?.close()) },
       message: ({ data }, message) => forward(data, String(message), async text => {
         await data.opened
-        data.upstream?.send(text)
+        fromNode.pass(() => data.upstream?.send(text))
       }),
       open: client => {
         const upstream = new BunWebSocket(`ws://127.0.0.1:${port}${client.data.path}`, { headers: client.data.headers })

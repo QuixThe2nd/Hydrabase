@@ -1,8 +1,9 @@
-import { afterEach, expect, it } from 'bun:test'
+import { afterEach, expect, it, vi } from 'bun:test'
 
 import type { TestNode } from '../../testing/peerManager'
 
 import { Trace } from '../../../utils/trace'
+import { createRemotePeer, createTestNode } from '../../testing/peerManager'
 import { ALL_ATTEMPTS, closeBrokers, connectionsOf, countLogins, type Fate, startBroker } from '../../testing/rtcBroker'
 import { clientLogin } from './login'
 
@@ -49,6 +50,75 @@ it.each(['late', 'lost', 'stalled'] as const)('opens one ordinary connection and
   expect([early, connectionsOf(broker)]).toEqual(ordinary)
   expect([connectionsOf(node), connectionsOf(broker)]).toEqual(ordinary)
 }, 60_000)
+
+it('is back to the ordinary connection on both sides soon after 30 seconds if the broker missed that the node gave the login up', async () => {
+  const { broker, node, ordinary, pass } = await startStalled(message => isStep(message, 'ready') ? 'stalled' : undefined)
+  expect(connectionsOf(broker)).toEqual([{ address: node.address, login: 'client' }])
+  // The login can have taken a few seconds on a busy machine.
+  const age = broker.peerManager.peers.get(node.address)?.uptimeMs ?? 0
+  await pass(Math.ceil((30_000 - age) / 1000) + 5)
+  expect([connectionsOf(node), connectionsOf(broker)]).toEqual(ordinary)
+}, 20_000)
+
+it('keeps a login that the node has taken if everything that the node sends after "ready" takes 35 seconds', async () => {
+  const { broker, counts, node, pass, via } = startBroker({ getFate: message => isStep(message, 'ready') ? 'held' : undefined })
+  await node.peerManager.add(via, Trace.start('Ordinary connection through the relay', true, true), 'TCP', 'ordinary')
+  await pass(1)
+  expect([connectionsOf(node), connectionsOf(broker)]).toEqual([[{ address: broker.address, login: 'ordinary' }], [{ address: node.address, login: 'ordinary' }]])
+  const listedByBroker: string[] = []
+  broker.peerManager.onPeerConnected(({ socket }) => { listedByBroker.push(socket.rtcRole ?? 'ordinary') })
+  await node.peerManager.loadCache([], [])
+  const loggedIn = [[{ address: broker.address, login: 'broker' }], [{ address: node.address, login: 'client' }]]
+  expect([connectionsOf(node), connectionsOf(broker)]).toEqual(loggedIn)
+  send(node, broker, 'held')
+  await pass(34)
+  expect(received(broker, 'held')).toBe(0)
+  await pass(6)
+  // The only connection that the node lost is the ordinary one, which the login replaced.
+  expect({ ...counts, listedByBroker }).toEqual({ connects: 2, disconnects: 1, listedByBroker: ['client'] })
+  expect([connectionsOf(node), connectionsOf(broker)]).toEqual(loggedIn)
+  send(node, broker, 'to the broker')
+  send(broker, node, 'to the node')
+  await pass(1)
+  expect([received(broker, 'held'), received(broker, 'to the broker'), received(node, 'to the node')]).toEqual([1, 1, 1])
+}, 20_000)
+
+/** A broker with ordinary connections to a node and to another one. The first logs in after 35 seconds, so that a regular ping is pending 30 seconds later. Nobody answers by themselves. */
+const startSilent = async () => {
+  vi.useFakeTimers()
+  const broker = createTestNode({ rtc: { broker: true } })
+  const [login, ordinary, other] = [createRemotePeer('Node'), createRemotePeer('Node'), createRemotePeer('Other')]
+  Object.assign(login.socket, { accountOnly: true, rtcRole: 'client' })
+  await broker.connect(ordinary)
+  await broker.connect(other)
+  vi.advanceTimersByTime(35_000)
+  await broker.connect(login)
+  const getLogin = () => connectionsOf(broker).find(({ address }) => address === login.socket.identity.address)?.login
+  return { getLogin, ordinary, other }
+}
+
+it('ends an unused login only once the node answers a ping that was sent 30 seconds after it', async () => {
+  const { getLogin, ordinary } = await startSilent()
+  vi.advanceTimersByTime(29_000)
+  expect(ordinary.received.filter(({ payload }) => 'ping' in payload)).toHaveLength(1)
+  vi.advanceTimersByTime(1000)
+  const [earlier, later] = ordinary.received.filter(({ payload }) => 'ping' in payload).map(({ nonce }) => nonce)
+  ordinary.send({ ping: { peers: [], time: 0 } })
+  ordinary.send({ nonce: earlier, pong: { time: 0 } })
+  expect(getLogin()).toBe('client')
+  ordinary.send({ nonce: later, pong: { time: 0 } })
+  expect(getLogin()).toBe('ordinary')
+})
+
+it('closes an ordinary connection that never answers no sooner because of an unused login, and keeps that', async () => {
+  const { getLogin, ordinary, other } = await startSilent()
+  const closed: string[] = []
+  ordinary.socket.onClose(() => closed.push('ordinary'))
+  other.socket.onClose(() => closed.push('other'))
+  for (let second = 0; second < 600 && closed.length === 0; second++) vi.advanceTimersByTime(1000)
+  expect(closed.toSorted()).toEqual(['ordinary', 'other'])
+  expect(getLogin()).toBe('client')
+})
 
 it('delivers what the broker sent over a login that the node had given up on', async () => {
   const { broker, connect, node, pass } = startBroker({ getFate: message => isStep(message, 'ready') ? 'lost' : undefined })
