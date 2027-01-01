@@ -16,7 +16,7 @@ export class SearchExchange {
   /** Whether both sides ask each other for films and TV shows. */
   get exchangesFilms(): boolean { return canExchangeFilms(this.ownPlugins, this.socket.identity.plugins) }
   get historicConfidence(): number { return this.store.peer.getHistoricConfidence(this.socket.identity.address, this.ownPlugins) }
-  private readonly requests = new RequestManager()
+  private readonly requests: RequestManager
 
   constructor(
     private readonly socket: Pick<Socket, 'identity'>,
@@ -24,7 +24,10 @@ export class SearchExchange {
     private readonly ownPlugins: MetadataPlugin[],
     private readonly searchOwn: <T extends Request['type']>(type: T, query: string) => Promise<Response<T>>,
     private readonly send: Send,
-  ) {}
+    timeoutMs?: number,
+  ) {
+    this.requests = new RequestManager(timeoutMs)
+  }
 
   /** Sends only what this node found or saved, and only what the peer would accept. */
   public async answer(request: Request, nonce: number, trace: Trace): Promise<void> {

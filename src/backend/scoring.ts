@@ -1,6 +1,14 @@
 import { Parser } from 'expr-eval'
 
-import type { PluginAccuracy } from '../types/hydrabase'
+import type { Config, PluginAccuracy } from '../types/hydrabase'
+
+export const DEFAULT_FORMULAS: Config['formulas'] = {
+  finalConfidence: 'avg(x, y, z)',
+  pluginConfidence: 'x / (x + y)',
+}
+
+/** How much of a plugin's ID for a result counts for its soul ID. Peers only recognise each other's results if they agree on it. */
+export const DEFAULT_SOUL_ID_CUTOFF = 32
 
 export const avg = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0) / numbers.length
 

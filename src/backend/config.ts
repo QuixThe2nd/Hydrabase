@@ -8,6 +8,7 @@ import { collectLeafPaths, CONFIG_LEGACY_ENV_ALIASES, toEnvKey } from '../types/
 import { warn } from '../utils/log'
 import { getIp } from './networking/utils'
 import { applyRuntimePatch, stripAutoManagedNodeFields, stripEnvLockedFields } from './runtimeConfigPatch'
+import { DEFAULT_FORMULAS, DEFAULT_SOUL_ID_CUTOFF } from './scoring'
 
 const DEFAULT_CONFIG: Config = {
   apiKey: undefined,
@@ -18,10 +19,7 @@ const DEFAULT_CONFIG: Config = {
     requireReady: true,
     roomSeed: 'hydrabase',
   },
-  formulas: {
-    finalConfidence: 'avg(x, y, z)',
-    pluginConfidence: 'x / (x + y)',
-  },
+  formulas: DEFAULT_FORMULAS,
   node: {
     bio: 'Welcome to my part of the internet',
     connectMessage: 'Hello!',
@@ -35,7 +33,7 @@ const DEFAULT_CONFIG: Config = {
   rpc: {
     prefix: 'hydra_',
   },
-  soulIdCutoff: 32,
+  soulIdCutoff: DEFAULT_SOUL_ID_CUTOFF,
   telemetry: false,
   upnp: {
     reannounce: 1_800_000,
