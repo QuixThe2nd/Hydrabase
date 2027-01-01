@@ -47,7 +47,8 @@ it('does not ask a broker that refuses RTC logins more often when others keep an
     node.peerManager.connectBack(via, '127.0.0.1')
     await pass(60)
   }
-  expect({ ...counts, logins: logins.count }).toEqual({ connects: 1, disconnects: 0, logins: 11 })
+  // At startup, for the first announcement because it is not connected yet, and for the ten retries.
+  expect({ ...counts, logins: logins.count }).toEqual({ connects: 1, disconnects: 0, logins: 12 })
   expect(connectionsOf(node)).toEqual([{ address: broker.address, login: 'ordinary' }])
 }, 60_000)
 

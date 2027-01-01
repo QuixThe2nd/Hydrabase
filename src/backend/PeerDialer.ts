@@ -34,11 +34,12 @@ export class PeerDialer {
     private readonly broker?: Broker,
   ) {}
 
-  /** `configured` logs in to the broker if the address leads there, also beside an ordinary connection. If that fails, it opens an ordinary one like the others. */
+  /** `configured` logs in to the broker if the address leads there, also beside an ordinary connection. If that fails, it opens an ordinary one like the others, except the first time that the broker is asked. */
   public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, login: 'configured' | 'ordinary' | Stranger): Promise<false | Socket> {
     trace.step(`[PEERS][CONNECT] Creating socket to ${hostname} (prefer ${preferTransport})`)
     const normalizedHostname = normalizeHostname(hostname)
     const isBroker = login === 'configured' && hostname === this.broker?.hostname && !this.peers.broker
+    const isFirstLogin = isBroker && this.brokerAddress === undefined
     const refusal = isBroker ? undefined : this.refuseHostname(normalizedHostname)
     if (refusal) {
       trace.step(`[PEERS][CONNECT] ${refusal}`)
@@ -56,7 +57,7 @@ export class PeerDialer {
     if (isBroker || (login === 'configured' && identity.address === this.brokerAddress && !this.peers.has(identity.address))) {
       if (this.isLoggingIn) return trace.softFail('[PEERS] Already logging in to the RTC broker')
       const socket = await this.logInToBroker(identity, trace)
-      if (socket) return socket
+      if (socket || isFirstLogin) return socket ?? trace.softFail('RTC broker handshake failed')
     }
     const identityRefusal = this.refuseIdentity(normalizedHostname, identity, stranger)
     if (identityRefusal) {
