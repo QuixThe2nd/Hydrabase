@@ -5,11 +5,9 @@ import { parseArgs } from 'node:util'
 
 import { createFakeRtc } from '../src/backend/testing/fakeRtc'
 import { createPage } from '../src/browser/page'
+import { PUBLIC_SERVERS } from './publicServers'
 
 const TIMEOUT_MS = 45_000
-/** Only what this tries by default. The library has no list, because such servers come and go. */
-const TRACKERS = ['wss://tracker.openwebtorrent.com', 'wss://tracker.webtorrent.dev']
-const RELAYS = ['wss://nos.lol', 'wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nostr.mom', 'wss://relay.snort.social', 'wss://offchain.pub']
 
 const { values } = parseArgs({ args: process.argv.slice(2), options: { relay: { multiple: true, type: 'string' }, tracker: { multiple: true, type: 'string' } } })
 const isDefault = !values.relay && !values.tracker
@@ -30,8 +28,8 @@ const check = async (kind: 'relays' | 'trackers', url: string) => {
 }
 
 const results = await Promise.all([
-  ...(isDefault ? TRACKERS : values.tracker ?? []).map(url => check('trackers', url)),
-  ...(isDefault ? RELAYS : values.relay ?? []).map(url => check('relays', url)),
+  ...(isDefault ? PUBLIC_SERVERS.trackers : values.tracker ?? []).map(url => check('trackers', url)),
+  ...(isDefault ? PUBLIC_SERVERS.relays : values.relay ?? []).map(url => check('relays', url)),
 ])
 process.stdout.write(`${results.filter(Boolean).length} of ${results.length} servers work\n`)
 process.exit(results.every(Boolean) ? 0 : 1)
