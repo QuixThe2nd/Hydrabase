@@ -21,6 +21,9 @@ export class PeerDialer {
   /** The account that the configured broker address proved to be when it last answered: `null` if it was asked but never did, `undefined` if it was not asked yet. */
   public brokerAddress: `0x${string}` | null | undefined
 
+  /** Any number of hosts can repeat the signed answer of the broker, but together they must not cause more than one login at a time. */
+  private isLoggingIn = false
+
   constructor(
     private readonly account: Account,
     private readonly knownPeers: ReadonlySet<`${string}:${number}`>,
@@ -51,6 +54,7 @@ export class PeerDialer {
     }
 
     if (isBroker || (login === 'configured' && identity.address === this.brokerAddress && !this.peers.has(identity.address))) {
+      if (this.isLoggingIn) return trace.softFail('[PEERS] Already logging in to the RTC broker')
       const socket = await this.logInToBroker(identity, trace)
       if (socket) return socket
     }
@@ -93,6 +97,7 @@ export class PeerDialer {
       const proof = verifyServer(answer, answer.hostname, trace)
       if (proof !== true) return proof
     } catch { return [500, 'Malformed signature'] }
+    if (answer.address === this.account.address) return [500, 'Not connecting to self']
     this.brokerAddress = answer.address
     authenticatedPeers.delete(via)
     const identity = await authenticatePeer(via, preferTransport, trace, async (host, hostTrace) => host === via ? answer : await askHost(host, hostTrace))
@@ -108,6 +113,7 @@ export class PeerDialer {
   private async logInToBroker(identity: Identity, trace: Trace): Promise<Socket | undefined> {
     if (!this.broker) return undefined
     const loginTrace = trace.child(`[PEERS] RTC broker login to ${identity.address} at ${this.broker.hostname}`)
+    this.isLoggingIn = true
     try {
       const socket = await WebSocketClient.init({ ...identity, bio: identity.bio }, this.account, this.nodeConfig, this.broker.profile.plugins, loginTrace, this.broker)
       trace.success()
@@ -115,6 +121,8 @@ export class PeerDialer {
     } catch {
       loginTrace.softFail('RTC broker handshake failed')
       return undefined
+    } finally {
+      this.isLoggingIn = false
     }
   }
 
