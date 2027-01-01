@@ -39,6 +39,7 @@ export class WebSocketServerConnection implements Socket {
   get isOpened() {
     return this.socket.data.isOpened
   }
+  get rtcRole() { return this.accountOnly ? 'client' as const : undefined }
   private closeHandlers: (() => void)[] = []
   private messageHandlers: ((message: string) => void)[] = []
 

@@ -136,6 +136,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
     CONFIG.node.preferTransport = 'TCP'
   }
   const peerManager = new PeerManager(account, metadataManager, repos, runtimeSettings, (type, query, searchPeers) => node.search(type, query, searchPeers), CONFIG.node, utpSocket, rtcOptions(process.env))
+  for (const event of ['SIGINT', 'SIGTERM', 'exit'] as const) process.once(event, () => peerManager.rtc.shutdown())
   peerManager.onApiConnected(() => {
     const {apiPeer} = peerManager
     if (!apiPeer) return

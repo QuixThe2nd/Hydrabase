@@ -8,6 +8,7 @@ import type { Config, Identity, Socket } from '../../types/hydrabase'
 import type { MetadataPlugin, Request } from '../../types/hydrabase-schemas'
 import type { HydrabaseGlobal } from '../../utils/log'
 import type { Repositories } from '../db'
+import type { RtcOptions } from '../networking/rtc/options'
 import type { MessagePacket } from '../protocol/HIP2_Messaging'
 import type { RuntimeSettingsManager } from '../RuntimeSettingsManager'
 
@@ -87,7 +88,7 @@ export const captureLogs = () => {
 }
 
 /** A real node on its own in-memory database, without any network of its own. */
-export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [], rtc = {} }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[]; rtc?: { broker?: boolean } } = {}): TestNode => {
+export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [], rtc = {} }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[]; rtc?: RtcOptions } = {}): TestNode => {
   const sqlite = new Database(':memory:')
   const db = drizzle(sqlite, { schema })
   migrate(db, { migrationsFolder: path.join(import.meta.dir, '../../../drizzle') })
@@ -109,6 +110,7 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
   const peerManager = new PeerManager(account, metadataManager, repos, {} as RuntimeSettingsManager, node.search, nodeConfig, null, rtc)
   node.setPeerContext(peerManager, address => peerManager.getConfidence(address))
   cleanups.push(async () => {
+    peerManager.rtc.shutdown()
     await Promise.all([...peerManager.peers.values()].map(({ socket }) => close(socket)))
     peerManager.purgePeerCache()
     sqlite.close()

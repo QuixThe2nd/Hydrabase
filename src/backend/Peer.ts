@@ -52,7 +52,9 @@ export class Peer {
   get totalDL() { return this._dl }
 
   get totalUL() { return this._ul }
+  get transport() { return this.type === 'CLIENT' || this.type === 'SERVER' ? 'WS' : this.type }
   get type() {
+    if (this.socket.rtcRole === 'direct') return 'RTC'
     return this.socket instanceof UTPClient ? 'UTP' : this.socket instanceof WebSocketClient ? 'CLIENT' : 'SERVER'
   }
 
@@ -286,6 +288,10 @@ export class Peer {
     this.socket.onMessage(async message => {
       if (this.address !== '0x0') this._dl += message.length
       this.peers.notifyDataTransfer()
+      if (typeof message === 'string' && message.startsWith('RTC1 ')) {
+        this.peers.rtc.receive(this, message)
+        return
+      }
       let parsedMessage: unknown
       try {
         parsedMessage = JSON.parse(message)

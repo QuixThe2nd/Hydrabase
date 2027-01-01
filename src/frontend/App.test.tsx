@@ -75,6 +75,17 @@ const track = async (start: () => Promise<unknown>) => {
   return call
 }
 
+it('labels direct RTC peers and counts them separately from broker sockets', async () => {
+  await start()
+  const direct = connection({ hostname: `${ALICE}:0`, type: 'RTC' })
+  const known = [peer(ALICE, direct), peer(BOB, connection({ address: BOB }))]
+  await app.receive({ stats: nodeStats({ peers: { ...nodeStats().peers, known } }) })
+  expect(app.text()).toContain('RTC')
+  await setTab('peers')
+  expect(app.text()).toContain('RTC1')
+  expect(app.text()).toContain(`rtc://${ALICE}:0`)
+})
+
 describe('opening a URL', () => {
   interface Opened { searchType?: SearchType; selected?: string; tab: Tab; url: string }
 

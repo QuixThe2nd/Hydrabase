@@ -18,6 +18,7 @@ import { Trace } from '../utils/trace'
 import { BRANCH } from './branch'
 import { buildFailureNotice, ConnectionFailures } from './ConnectionFailures'
 import { authenticatedPeers, normalizeHostname } from './networking/authenticatedPeers'
+import { Negotiation } from './networking/rtc/Negotiation'
 import { isAllowedPeer, isPeerHostname } from './networking/utils'
 import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
@@ -54,16 +55,17 @@ const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
 export default class PeerManager {
   public readonly peers = new PeerMap()
 
+  readonly rtc: Negotiation
   get apiPeer() {
     return this.peers.get('0x0')
   }
   get connectedPeers() {
     return this.peers.connected
   }
+
   get messageHistory(): MessageEnvelope[] {
     return this.messages.history
   }
-
   private readonly announcedByPeer = new Map<`0x${string}`, Set<`0x${string}`>>()
   private readonly announcedHostnamesByPeer = new Map<`0x${string}`, Set<`${string}:${number}`>>()
   private readonly apiConnectedHandlers: (() => void)[] = []
@@ -93,6 +95,10 @@ export default class PeerManager {
     const broker = rtcOptions.via ? { hostname: rtcOptions.via, profile } : undefined
     this.dialer = new PeerDialer(account, this.knownPeers, metadataManager, nodeConfig, this.peers, utpSocket, broker)
     this.messages = new PeerMessages(account, this.peers)
+    this.rtc = new Negotiation(account, profile, rtcOptions, this.peers, socket => {
+      const trace = Trace.start('Authenticated RTC peer')
+      if (this.addSocket(socket, trace)) trace.success()
+    })
     setInterval(() => {
       this.messages.dropExpired()
       this.recentConnectionFailures.dropExpired()
@@ -320,6 +326,7 @@ export default class PeerManager {
     this.peers.set(address, peer)
     if (address === '0x0') this.notifyApiConnected()
     else {
+      this.rtc.connected(peer)
       if (!socket.accountOnly) this.syncPeerAnnouncements(peer, trace)
       this.notifyPeerConnected(peer)
       const connectTrace = Trace.start(`[PEERS] Sending connect message to ${username}`)
@@ -449,6 +456,7 @@ export default class PeerManager {
   }
 
   private removePeer(peer: Peer): void {
+    this.rtc.disconnected(peer)
     for (const handler of this.peerDisconnectedHandlers) {
       try {
         handler(peer)

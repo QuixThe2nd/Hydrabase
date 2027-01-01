@@ -12,7 +12,7 @@ import { clientLogin, type Profile } from '../rtc/login'
 export default class WebSocketClient implements Socket {
   private static readonly OPEN_TIMEOUT_MS = 30_000
 
-  get isBroker() { return Boolean(this.brokerProfile) }
+  get rtcRole() { return this.brokerProfile ? 'broker' as const : undefined }
   private closeHandlers: (() => void)[] = []
   private readonly early: EarlyMessages
   private isOpened = false
