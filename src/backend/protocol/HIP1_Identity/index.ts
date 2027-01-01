@@ -13,18 +13,13 @@ import { describeInvalidHostname, getIp, isPeerHostname, isPeerLocalHostname, Pe
 import { upgradeHostname } from '../HIP4_HostnameUpgrades'
 import { recoverProofSigner } from './loginProof'
 import { getOwnHostnames } from './ownHostnames'
+import { profileFields } from './profile'
 
 const VERSION_WITH_HASH = `${VERSION.trim()}+${GIT_HASH}`
 export const USER_AGENT = `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`
 
-export const IdentitySchema = z.object({
-  address: z.string().regex(/^0x/iu, { message: 'Address must start with 0x' }).transform(val => val as `0x${string}`),
-  bio: z.string().max(140, { message: 'Bio must be 140 characters or less' }).optional(),
-  hostname: PeerHostnameSchema,
-  plugins: z.array(z.string().min(1).max(64)).max(64).default([]),
-  userAgent: z.string(),
-  username: z.string().regex(/^[a-zA-Z0-9]{3,20}$/u, { message: 'Username must be 3-20 alphanumeric characters, no spaces' })
-}).strict()
+const { address, bio, ...otherFields } = profileFields
+export const IdentitySchema = z.object({ address, bio, hostname: PeerHostnameSchema, ...otherFields }).strict()
 
 export const AuthSchema = IdentitySchema.extend({
   signature: z.string()

@@ -27,7 +27,7 @@ const run = async () => {
   const node = await runNode({
     env: {
       ...name === 'C' ? { HYDRABASE_RTC_BROKER: 'true' } : { HYDRABASE_RTC_PEERS: other, HYDRABASE_RTC_VIA: broker },
-      HYDRABASE_NODE_LISTENADDRESS: '0.0.0.0', PRIVATE_KEY: secret.toString('hex'), TMDB_API_KEY: '0123456789abcdef0123456789abcdef',
+      HYDRABASE_NODE_LISTENADDRESS: '0.0.0.0', PRIVATE_KEY: Buffer.from(secret).toString('hex'), TMDB_API_KEY: '0123456789abcdef0123456789abcdef',
     },
     externalIp: ip, hostname: ip, ip, peerOrigins: process.argv.slice(6), port, preferTransport: 'UTP', router: 'refuse:0', tmdb: tmdb.origin,
   })
