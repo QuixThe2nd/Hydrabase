@@ -275,7 +275,9 @@ export default class PeerManager {
     const normalizedHostname = normalizeHostname(hostname)
     if (this.hasSatisfiedConnection(normalizedHostname) || this.reconnectAttempts.isScheduled(normalizedHostname)) return true
     const { via } = this.rtcOptions
-    return via !== undefined && this.brokerLogins.has(via) && (normalizedHostname === via || this.resolveKnownPeerAddress(normalizedHostname) === this.dialer.brokerAddress)
+    if (!via || !this.brokerLogins.has(via)) return false
+    const { brokerAddress } = this.dialer
+    return normalizedHostname === via || (Boolean(brokerAddress) && this.resolveKnownPeerAddress(normalizedHostname) === brokerAddress)
   }
 
   public purgePeerCache(): void {
