@@ -4,6 +4,7 @@ import type { MetadataPlugin, Movie, Show } from '../../../types/hydrabase-schem
 
 import { warn } from '../../../utils/log'
 import { sleep } from '../../../utils/sleep'
+import { OwnKey, type SendWithKey, type TMDBKeys } from './TMDBKeys'
 
 export const TMDB_PLUGIN_ID = 'TMDB'
 
@@ -16,9 +17,6 @@ const POSTER_URL = 'https://image.tmdb.org/t/p/w500'
 const MAX_PAGES = 3
 /** Covers everything that one search requests and waits for. */
 const SEARCH_TIMEOUT_MS = 10_000
-/** A search fails rather than wait longer than this for TMDB to accept requests again. */
-const MAX_LIMIT_WAIT_MS = 5_000
-const DEFAULT_RETRY_DELAY_MS = 1_000
 /** Short, because saved results keep the names for up to 180 days more, and TMDB forbids keeping its data for more than 6 months. */
 const GENRES_MAX_AGE_MS = 86_400_000
 
@@ -44,12 +42,6 @@ const genresSchema = z.object({ genres: z.array(z.object({ id: z.number(), name:
 /** One request that all searches of a kind share, so it belongs to none of them. `waiting` counts those that wait for it now. */
 interface SharedGenres { controller: AbortController; expiresAt: number; response: Promise<z.infer<typeof genresSchema>>; waiting: number }
 
-/** Reads a Retry-After header, which holds seconds or a date. */
-const getRetryDelay = (header: string): number => {
-  const delay = /^\d+$/u.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()
-  return Number.isNaN(delay) ? DEFAULT_RETRY_DELAY_MS : Math.max(0, delay)
-}
-
 const toFilm = (film: z.infer<typeof filmSchema>, kind: Kind, genres: Map<number, string>) => ({
   confidence: 1,
   external_urls: { tmdb: `https://www.themoviedb.org/${kind}/${film.id}` },
@@ -67,14 +59,11 @@ const toFilm = (film: z.infer<typeof filmSchema>, kind: Kind, genres: Map<number
 /** No error or log may contain the key or the URL, which can hold the key. */
 export default class TMDB implements MetadataPlugin {
   public readonly id = TMDB_PLUGIN_ID
-  /** Really private, so that printing the plugin leaves it out. */
-  readonly #key: string
-  /** When TMDB accepts requests again. */
-  private blockedUntil = 0
   private readonly genres = new Map<Kind, SharedGenres>()
+  private readonly keys: TMDBKeys
 
-  constructor(key: string, private readonly timeoutMs = SEARCH_TIMEOUT_MS) {
-    this.#key = key
+  constructor(key: string | TMDBKeys, private readonly timeoutMs = SEARCH_TIMEOUT_MS) {
+    this.keys = typeof key === 'string' ? new OwnKey(key) : key
   }
 
   async searchMovies(query: string): Promise<Omit<Movie, 'address' | 'soul_id'>[]> {
@@ -87,25 +76,24 @@ export default class TMDB implements MetadataPlugin {
     return films.map(film => ({ ...toFilm(film, 'tv', genres), first_air_date: film.first_air_date, name: film.name, original_name: film.original_name }))
   }
 
-  /** Repeats a request once if TMDB limits it. Later requests wait for the end of that limit too. */
-  private async fetch(path: string, query: Record<string, string>, signal: AbortSignal): Promise<Response> {
-    const isV3Key = /^[\da-f]{32}$/iu.test(this.#key)
-    const params = new URLSearchParams(isV3Key ? { ...query, api_key: this.#key } : query)
-    const headers: Record<string, string> = isV3Key ? {} : { Authorization: `Bearer ${this.#key}` }
-    for (let attempt = 1; ; attempt++) {
-      await this.waitForLimit(signal)
-      const response = await fetch(`${API_URL}${path}?${params.toString()}`, { headers, signal }).catch((e: unknown) => { throw this.toSafeError(e, signal) })
-      if (response.status !== 429) return response
-      this.blockedUntil = Math.max(this.blockedUntil, Date.now() + getRetryDelay(response.headers.get('Retry-After') ?? ''))
-      if (attempt === 2) throw new Error('TMDB is limiting requests (status 429), also after waiting as long as it asked')
-    }
+  private fetch(path: string, query: Record<string, string>, signal: AbortSignal, sendWithKey: SendWithKey): Promise<Response> {
+    const fail = (e: unknown) => { throw this.toSafeError(e, signal) }
+    return sendWithKey({
+      send: key => {
+        const isV3Key = /^[\da-f]{32}$/iu.test(key)
+        const params = new URLSearchParams(isV3Key ? { ...query, api_key: key } : query)
+        const headers: Record<string, string> = isV3Key ? {} : { Authorization: `Bearer ${key}` }
+        return fetch(`${API_URL}${path}?${params.toString()}`, { headers, signal }).catch(fail)
+      },
+      wait: ms => sleep(ms, signal).catch(fail),
+    })
   }
 
   /** Without the names, a search still has its results, so this never fails. It waits no longer than `signal` allows. */
-  private async getGenreNames(kind: Kind, signal: AbortSignal): Promise<Map<number, string>> {
+  private async getGenreNames(kind: Kind, signal: AbortSignal, sendWithKey: SendWithKey): Promise<Map<number, string>> {
     let entry = this.genres.get(kind)
     if (!entry || Date.now() >= entry.expiresAt) {
-      entry = this.requestGenres(kind)
+      entry = this.requestGenres(kind, sendWithKey)
       this.genres.set(kind, entry)
     }
     const { promise: timeout, reject } = Promise.withResolvers<never>()
@@ -130,9 +118,8 @@ export default class TMDB implements MetadataPlugin {
     }
   }
 
-  private async request<T>(schema: z.ZodType<T>, path: string, query: Record<string, string>, signal: AbortSignal): Promise<T> {
-    const response = await this.fetch(path, query, signal)
-    if (response.status === 401) throw new Error('TMDB refused the key in TMDB_API_KEY (status 401)')
+  private async request<T>(schema: z.ZodType<T>, path: string, query: Record<string, string>, signal: AbortSignal, sendWithKey: SendWithKey): Promise<T> {
+    const response = await this.fetch(path, query, signal, sendWithKey)
     if (!response.ok) throw new Error(`TMDB answered with status ${response.status}`)
     const text = await response.text().catch((e: unknown) => { throw this.toSafeError(e, signal) })
     let json: unknown
@@ -147,18 +134,19 @@ export default class TMDB implements MetadataPlugin {
   }
 
   /** Has its own time limit, because searches could keep it going forever by joining it. Twice theirs, so that it outlasts all that join in the first half. */
-  private requestGenres(kind: Kind): SharedGenres {
+  private requestGenres(kind: Kind, sendWithKey: SendWithKey): SharedGenres {
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort() }, 2 * this.timeoutMs)
-    const response = this.request(genresSchema, `genre/${kind}/list`, {}, controller.signal).finally(() => { clearTimeout(timer) })
+    const response = this.request(genresSchema, `genre/${kind}/list`, {}, controller.signal, sendWithKey).finally(() => { clearTimeout(timer) })
     return { controller, expiresAt: Date.now() + GENRES_MAX_AGE_MS, response, waiting: 0 }
   }
 
   private async search<T extends { id: number }>(kind: Kind, schema: z.ZodType<T>, query: string) {
     const signal = AbortSignal.timeout(this.timeoutMs)
-    const getPage = (page: number) => this.request(pageSchema, `search/${kind}`, { page: String(page), query }, signal)
+    const sendWithKey = this.keys.startSearch()
+    const getPage = (page: number) => this.request(pageSchema, `search/${kind}`, { page: String(page), query }, signal, sendWithKey)
     const { results, total_pages: totalPages } = await getPage(1)
-    const genres = results.length > 0 ? this.getGenreNames(kind, signal) : new Map<number, string>()
+    const genres = results.length > 0 ? this.getGenreNames(kind, signal, sendWithKey) : new Map<number, string>()
     try {
       for (let page = 2; page <= Math.min(totalPages, MAX_PAGES); page++) results.push(...(await getPage(page)).results)
     } catch (err) {
@@ -182,12 +170,6 @@ export default class TMDB implements MetadataPlugin {
     if (signal.aborted) return new Error(`TMDB did not answer within ${this.timeoutMs / 1000} s`)
     const code = e instanceof Error && 'code' in e && typeof e.code === 'string' ? ` (${e.code})` : ''
     return new Error(`The connection to TMDB failed${code}`)
-  }
-
-  private async waitForLimit(signal: AbortSignal): Promise<void> {
-    const wait = this.blockedUntil - Date.now()
-    if (wait > MAX_LIMIT_WAIT_MS) throw new Error(`TMDB is limiting requests (status 429) for another ${Math.ceil(wait / 1000)} s`)
-    if (wait > 0) await sleep(wait, signal).catch((e: unknown) => { throw this.toSafeError(e, signal) })
   }
 }
 
