@@ -76,6 +76,11 @@ export default class TMDB implements MetadataPlugin {
     return films.map(film => ({ ...toFilm(film, 'tv', genres), first_air_date: film.first_air_date, name: film.name, original_name: film.original_name }))
   }
 
+  /** A request on its own, with the time limit and the keys of a search. */
+  protected requestAlone(path: string, query: Record<string, string>): Promise<unknown> {
+    return this.requestJson(z.unknown(), path, query, AbortSignal.timeout(this.timeoutMs), this.keys.startSearch())
+  }
+
   private fetch(path: string, query: Record<string, string>, signal: AbortSignal, sendWithKey: SendWithKey): Promise<Response> {
     const fail = (e: unknown) => { throw this.toSafeError(e, signal) }
     return sendWithKey({
@@ -118,7 +123,15 @@ export default class TMDB implements MetadataPlugin {
     }
   }
 
-  private async request<T>(schema: z.ZodType<T>, path: string, query: Record<string, string>, signal: AbortSignal, sendWithKey: SendWithKey): Promise<T> {
+  /** Has its own time limit, because searches could keep it going forever by joining it. Twice theirs, so that it outlasts all that join in the first half. */
+  private requestGenres(kind: Kind, sendWithKey: SendWithKey): SharedGenres {
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, 2 * this.timeoutMs)
+    const response = this.requestJson(genresSchema, `genre/${kind}/list`, {}, controller.signal, sendWithKey).finally(() => { clearTimeout(timer) })
+    return { controller, expiresAt: Date.now() + GENRES_MAX_AGE_MS, response, waiting: 0 }
+  }
+
+  private async requestJson<T>(schema: z.ZodType<T>, path: string, query: Record<string, string>, signal: AbortSignal, sendWithKey: SendWithKey): Promise<T> {
     const response = await this.fetch(path, query, signal, sendWithKey)
     if (!response.ok) throw new Error(`TMDB answered with status ${response.status}`)
     const text = await response.text().catch((e: unknown) => { throw this.toSafeError(e, signal) })
@@ -133,18 +146,10 @@ export default class TMDB implements MetadataPlugin {
     return data
   }
 
-  /** Has its own time limit, because searches could keep it going forever by joining it. Twice theirs, so that it outlasts all that join in the first half. */
-  private requestGenres(kind: Kind, sendWithKey: SendWithKey): SharedGenres {
-    const controller = new AbortController()
-    const timer = setTimeout(() => { controller.abort() }, 2 * this.timeoutMs)
-    const response = this.request(genresSchema, `genre/${kind}/list`, {}, controller.signal, sendWithKey).finally(() => { clearTimeout(timer) })
-    return { controller, expiresAt: Date.now() + GENRES_MAX_AGE_MS, response, waiting: 0 }
-  }
-
   private async search<T extends { id: number }>(kind: Kind, schema: z.ZodType<T>, query: string) {
     const signal = AbortSignal.timeout(this.timeoutMs)
     const sendWithKey = this.keys.startSearch()
-    const getPage = (page: number) => this.request(pageSchema, `search/${kind}`, { page: String(page), query }, signal, sendWithKey)
+    const getPage = (page: number) => this.requestJson(pageSchema, `search/${kind}`, { page: String(page), query }, signal, sendWithKey)
     const { results, total_pages: totalPages } = await getPage(1)
     const genres = results.length > 0 ? this.getGenreNames(kind, signal, sendWithKey) : new Map<number, string>()
     try {

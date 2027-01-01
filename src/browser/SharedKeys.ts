@@ -1,4 +1,4 @@
-import { getRetryDelay, type KeylessRequest, type SendWithKey, type TMDBKeys } from '../backend/metadata/plugins/TMDBKeys'
+import { getRetryDelay, isKeyRefused, type KeylessRequest, type SendWithKey, type TMDBKeys } from '../backend/metadata/plugins/TMDBKeys'
 
 /** How often one search may repeat a request with another key, over all of its requests together. */
 const MAX_RETRIES_PER_SEARCH = 2
@@ -23,9 +23,10 @@ export class SharedKeys implements TMDBKeys {
         const key = this.pick()
         const response = await send(key)
         const { status } = response
-        if (status !== 401 && status !== 429) return response
+        const isRefused = await isKeyRefused(response)
+        if (!isRefused && status !== 429) return response
         // A key that TMDB refuses stays out for as long as the page is open
-        this.#blockedUntil.set(key, status === 401 ? Infinity : Math.max(this.#blockedUntil.get(key) ?? 0, Date.now() + Math.max(MIN_REST_MS, getRetryDelay(response))))
+        this.#blockedUntil.set(key, isRefused ? Infinity : Math.max(this.#blockedUntil.get(key) ?? 0, Date.now() + Math.max(MIN_REST_MS, getRetryDelay(response))))
         if (retries === MAX_RETRIES_PER_SEARCH) throw new Error(`TMDB turned down ${retries + 1} shared keys (last with status ${status})`)
         retries++
       }

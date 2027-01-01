@@ -1,3 +1,8 @@
+import { z } from 'zod'
+
+/** "Invalid API key" and "Suspended API key", from https://developer.themoviedb.org/docs/errors */
+const KEY_ERROR_CODES = new Set([7, 10])
+const errorSchema = z.object({ status_code: z.number() })
 /** A search fails rather than wait longer than this for TMDB to accept requests again. */
 const MAX_LIMIT_WAIT_MS = 5_000
 const DEFAULT_RETRY_DELAY_MS = 1_000
@@ -24,6 +29,13 @@ export const getRetryDelay = ({ headers }: Response): number => {
   return Number.isNaN(delay) ? DEFAULT_RETRY_DELAY_MS : Math.max(0, delay)
 }
 
+/** Whether TMDB refuses the key itself. It also answers with status 401 if a request needs a user, which no other key would change. Without a code, it is the key. */
+export const isKeyRefused = async (response: Response): Promise<boolean> => {
+  if (response.status !== 401) return false
+  const { data } = errorSchema.safeParse(await response.clone().json().catch(() => undefined))
+  return data === undefined || KEY_ERROR_CODES.has(data.status_code)
+}
+
 /** One key and nothing to replace it, so a limit has to be waited out. */
 export class OwnKey implements TMDBKeys {
   /** Really private, so that printing the plugin leaves it out. */
@@ -47,7 +59,7 @@ export class OwnKey implements TMDBKeys {
       if (ms > MAX_LIMIT_WAIT_MS) throw new Error(`TMDB is limiting requests (status 429) for another ${Math.ceil(ms / 1000)} s`)
       if (ms > 0) await wait(ms)
       const response = await send(this.#key)
-      if (response.status === 401) throw new Error(`TMDB refused ${this.name} (status 401)`)
+      if (await isKeyRefused(response)) throw new Error(`TMDB refused ${this.name} (status 401)`)
       if (response.status !== 429) return response
       this.blockedUntil = Math.max(this.blockedUntil, Date.now() + getRetryDelay(response))
       if (attempt === 2) throw new Error('TMDB is limiting requests (status 429), also after waiting as long as it asked')

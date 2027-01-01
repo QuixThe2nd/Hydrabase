@@ -1,7 +1,7 @@
 /* eslint-disable max-lines-per-function */
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test'
 
-import { type Answer, FIGHT_CLUB, page, redirectTMDB, startTMDB, stopTMDB } from '../backend/testing/fakeTMDB'
+import { type Answer, FIGHT_CLUB, neverAnswer, page, redirectTMDB, startTMDB, stopTMDB } from '../backend/testing/fakeTMDB'
 import { captureLogs, closeTestNodes } from '../backend/testing/peerManager'
 import { FREEKEYS } from './freekeys'
 import { createHydrabase, TMDB } from './index'
@@ -195,6 +195,79 @@ describe('the shared keys', () => {
     const shown = [...failures.map(({ text }) => text), ...logs.map(({ text }) => text), Bun.inspect(tmdb, { depth: Infinity }), JSON.stringify(tmdb)]
     expect(logs).not.toEqual([])
     expect(shown.filter(text => ANY_KEY.test(text))).toEqual([])
+  })
+})
+
+describe('a request of the website itself', () => {
+  const PEOPLE = { results: [{ id: 287, media_type: 'person', name: 'Brad Pitt' }], total_pages: 1 }
+
+  it.each(['search/multi', '/search/multi'])('to %s gets the JSON of TMDB as it is, with the key that a search has', async path => {
+    const { requests } = startScripted(refuse(401), succeed, () => Response.json(PEOPLE))
+    const tmdb = new TMDB()
+    await tmdb.searchMovies('x')
+
+    expect(await tmdb.request(path, { page: '2', query: 'brad & pitt' })).toEqual(PEOPLE)
+
+    expect(requests.at(-1)).toEqual({ authorization: null, key: String(requests[1]?.key), path: '/3/search/multi', query: { page: '2', query: 'brad & pitt' } })
+  })
+
+  it('moves on to another shared key as a search does, with retries of its own, and says when it gives up', async () => {
+    const { getKeys } = startScripted(refuse(401), refuse(429), () => Response.json(PEOPLE), refuse(429))
+    const tmdb = new TMDB()
+
+    expect(await tmdb.request('search/multi')).toEqual(PEOPLE)
+    const { message, text } = await getFailure(tmdb.request('search/multi'))
+
+    expect(message).toBe('TMDB turned down 3 shared keys (last with status 429)')
+    expect(text).not.toMatch(ANY_KEY)
+    expect(getKeys()).toHaveLength(6)
+  })
+
+  it('uses only the key of the website if there is one', async () => {
+    const { getKeys } = startScripted(refuse(401))
+
+    expect((await getFailure(new TMDB(OWN_KEY).request('search/multi'))).message).toBe('TMDB refused the key of this website (status 401)')
+
+    expect(getKeys()).toEqual([OWN_KEY])
+  })
+
+  const refuseWithCode = (code: number): Answer => () => Response.json({ status_code: code, status_message: 'No', success: false }, { status: 401 })
+
+  // Otherwise a few requests for something that needs a login would cost the page every shared key
+  it('keeps the key if TMDB refuses only the user, not the key', async () => {
+    const { getKeys } = startScripted(refuseWithCode(3), refuseWithCode(17), succeed)
+    const tmdb = new TMDB()
+
+    expect((await getFailure(tmdb.request('account'))).message).toBe('TMDB answered with status 401')
+    expect((await getFailure(new TMDB(OWN_KEY).request('account'))).message).toBe('TMDB answered with status 401')
+    await tmdb.searchMovies('x')
+
+    const [first, own, last] = getKeys()
+    expect(own).toBe(OWN_KEY)
+    expect(last).toBe(first)
+  })
+
+  it.each([7, 10])('replaces a shared key that TMDB refuses with code %i, which is about the key', async code => {
+    const { getKeys } = startScripted(refuseWithCode(code), () => Response.json(PEOPLE))
+
+    expect(await new TMDB().request('search/multi')).toEqual(PEOPLE)
+
+    expect(new Set(getKeys()).size).toBe(2)
+  })
+
+  it('has the time limit of a search', async () => {
+    startTMDB(neverAnswer)
+
+    expect((await getFailure(new TMDB(OWN_KEY, 100).request('search/multi'))).message).toBe('TMDB did not answer within 0.1 s')
+  })
+
+  // TMDB would get some of these without a key, and refuse them as if the key were wrong
+  it.each(['', 'search/multi?query=x', 'search/multi#x', '../4/list/1', 'https://example.com/', '//example.com'])('is not sent to %p, which is no path of the API', async path => {
+    const { requests } = startScripted(succeed)
+
+    expect((await getFailure(new TMDB().request(path))).message).toContain('search/multi')
+
+    expect(requests).toEqual([])
   })
 })
 
