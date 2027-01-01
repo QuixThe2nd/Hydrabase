@@ -220,13 +220,37 @@ it('pages find each other through any server that they share, and hear which one
   expect([...b.warnings, ...c.warnings]).toEqual([])
 })
 
+it.each([true, false])('two pages connect once, although several servers introduce them, and stay connected without any (with a broker: %s)', async hasBroker => {
+  const [relay, tracker] = [startRelay(), startTracker()]
+  const brokers = hasBroker ? [startBroker()] : []
+  cleanups.push(relay.stop, tracker.stop)
+  const rtc = createFakeRtc()
+  const join = (id: string) => open({ brokers: brokers.map(({ url }) => url), plugins: [createFilmPlugin([id]).plugin], relays: [relay.url], room: 'films', trackers: [tracker.url] }, rtc)
+  const pages = [join('1'), join('2')]
+  const count = (messages: string[], sign: string) => messages.filter(message => message.includes(sign)).length
+  const haveSearched = () => count(relay.received, '["EVENT"') >= 2 && count(tracker.received, '"offers"') >= 2
+  await until(() => pages.every(({ page }) => page.peerCount === 1) && haveSearched())
+  expect(pages.flatMap(({ warnings }) => warnings)).toEqual([])
+
+  const servers = [relay, tracker, ...brokers]
+  for (const { stop } of servers) await stop()
+  await until(() => pages.every(({ warnings }) => warnings.length === servers.length))
+  for (const { page } of pages) expect(await ids(page)).toEqual(['1', '2'])
+  expect(pages.map(({ page }) => page.peerCount)).toEqual([1, 1])
+  expect(rtc.openedCount - 2).toBe(2) // Each page tries WebRTC once at the start
+})
+
 it('contacts nobody if it is closed right away', async () => {
   const tracker = startTracker()
   cleanups.push(tracker.stop)
-  const { page } = open({ room: 'films', trackers: [tracker.url] })
-  await page.close()
-  await Bun.sleep(500)
-  expect(tracker.received).toEqual([])
+  const rtc = createFakeRtc()
+  const join = () => open({ room: 'films', trackers: [tracker.url] }, rtc).page
+  await join().close()
+  const first = join()
+  await until(() => tracker.received.length > 0)
+  join()
+  await until(() => first.peerCount === 1) // By then the closed page would have spoken up as well
+  expect(new Set(tracker.received.map(message => (JSON.parse(message) as { peer_id: string }).peer_id)).size).toBe(2)
 })
 
 it('refuses options and searches that cannot work, and says what is wrong', async () => {

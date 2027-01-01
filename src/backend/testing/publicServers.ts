@@ -79,10 +79,15 @@ const isGenuine = async ({ content, created_at, id, kind, pubkey, sig, tags }: z
   return toHex(hash) === id && Math.abs(Date.now() / 1000 - created_at) < 60 && schnorr.verifyAsync(fromHex(sig), hash, fromHex(pubkey))
 }
 
-/** A Nostr relay that stores nothing. With a `refusal` it takes no events. */
-export const startRelay = ({ refusal, ...place }: Place & { refusal?: string } = {}) => {
+interface RelayOptions extends Place {
+  refusal?: string
+  tamper?: (url: string, content: string) => Promise<string>
+}
+
+/** A Nostr relay that stores nothing. With a `refusal` it takes no events, and `tamper` changes the content of those that it passes on. */
+export const startRelay = ({ refusal, tamper, ...place }: RelayOptions = {}) => {
   const subscriptions = new Map<Client, Map<string, z.infer<typeof Filter>>>()
-  return startPublicServer(place, async (client, text) => {
+  const server = startPublicServer(place, async (client, text) => {
     const [kind, subject, filter] = FromClient.parse(JSON.parse(text))
     if (kind === 'REQ') {
       subscriptions.set(client, (subscriptions.get(client) ?? new Map<string, z.infer<typeof Filter>>()).set(subject, filter))
@@ -92,9 +97,11 @@ export const startRelay = ({ refusal, ...place }: Place & { refusal?: string } =
     const reason = await isGenuine(subject) ? refusal : 'invalid: This event is not genuine'
     client.send(JSON.stringify(['OK', subject.id, reason === undefined, reason ?? '']))
     if (reason !== undefined) return
+    const event = tamper ? { ...subject, content: await tamper(server.url, subject.content) } : subject
     const topics = new Set(subject.tags.filter(([name]) => name === 'x').map(([, value]) => value))
     for (const [subscriber, filters] of subscriptions) for (const [name, { '#x': wanted, kinds, since }] of filters) {
-      if (kinds.includes(subject.kind) && subject.created_at >= since && wanted.some(topic => topics.has(topic))) subscriber.send(JSON.stringify(['EVENT', name, subject]))
+      if (kinds.includes(subject.kind) && subject.created_at >= since && wanted.some(topic => topics.has(topic))) subscriber.send(JSON.stringify(['EVENT', name, event]))
     }
   }, client => { subscriptions.delete(client) })
+  return server
 }
