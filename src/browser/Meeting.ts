@@ -43,6 +43,17 @@ const Envelope = z.strictObject({
 /** Which pages this one met, how often, and until when it does not meet them again. Outlasts a connection to the server. */
 export type History = Map<Address, { readonly count: number; readonly until: number }>
 
+export interface MeetingOptions {
+  readonly events: BrokerEvents
+  readonly history: History
+  readonly method: PublicMethod
+  readonly own: Address
+  /** The ones that this page is connected to. */
+  readonly pages: Pick<ReadonlySet<Address>, 'has' | 'size'>
+  readonly room: SealedRoom
+  readonly url: string
+}
+
 /** How to reach other pages through one kind of public server. Texts are sealed already. */
 export interface PublicChannel {
   /** Brings `text` to some of the pages in the room. Without it, only shows the server that this page is still there. */
@@ -69,17 +80,6 @@ export interface PublicContext {
 export interface PublicMethod {
   readonly name: string
   readonly open: (context: PublicContext) => PublicChannel
-}
-
-interface MeetingOptions {
-  readonly events: BrokerEvents
-  readonly history: History
-  readonly method: PublicMethod
-  readonly own: Address
-  /** The ones that this page is connected to. */
-  readonly pages: { readonly count: () => number; readonly has: (address: Address) => boolean }
-  readonly room: SealedRoom
-  readonly url: string
 }
 
 interface Member {
@@ -151,7 +151,7 @@ export class Meeting implements Conversation {
     const { pages } = this.options
     if (pages.has(from)) return
     if (!this.members.has(from)) {
-      const isNeeded = pages.count() < WANTED_LINKS || Math.random() < ANSWER_CHANCE
+      const isNeeded = pages.size < WANTED_LINKS || Math.random() < ANSWER_CHANCE
       if (!isNeeded || !this.canMeet(from, MAX_LINKS)) return
       this.add(from)
     }
@@ -161,7 +161,7 @@ export class Meeting implements Conversation {
   private canMeet(address: Address, maxLinks: number) {
     const { history, pages } = this.options
     if (pages.has(address) || Date.now() < (history.get(address)?.until ?? 0)) return false
-    let links = pages.count()
+    let links = pages.size
     for (const member of this.members.keys()) if (!pages.has(member)) links++
     return links < maxLinks
   }
@@ -238,7 +238,7 @@ export class Meeting implements Conversation {
     const delay = Math.min(SEARCH_DELAYS_MS[this.searches++] ?? SEARCH_INTERVAL_MS, this.channel.intervalMs)
     // Random, so that pages that were opened together do not stay in step
     this.timer = setTimeout(() => this.search(), delay * (0.75 + Math.random() / 2))
-    if (this.options.pages.count() >= WANTED_LINKS) this.channel.announce()
+    if (this.options.pages.size >= WANTED_LINKS) this.channel.announce()
     else this.seal({}).then(text => { if (this.isLoggedIn) this.channel.announce(text) })
   }
 

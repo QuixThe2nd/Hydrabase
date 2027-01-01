@@ -7,6 +7,7 @@ import { startServer } from '../backend/networking/http'
 import { createFakeRtc } from '../backend/testing/fakeRtc'
 import { createFilmPlugin, movie, MUSIC_PLUGIN } from '../backend/testing/films'
 import { closeTestNodes, createTestNode } from '../backend/testing/peerManager'
+import { startRelay, startTracker } from '../backend/testing/publicServers'
 import { wyhash } from '../utils/hash64'
 import { createPage } from './page'
 
@@ -183,6 +184,51 @@ it('a warning handler that throws breaks no search', async () => {
   expect(later[0]).toThrow('Handler of the website: Plugin site: searchMovies() failed: Out of order')
 })
 
+for (const [option, start] of [['relays', startRelay], ['trackers', startTracker]] as const) {
+  it(`pages in one room find each other with nothing but ${option}, which learn nothing about them`, async () => {
+    const server = start()
+    cleanups.push(server.stop)
+    const rtc = createFakeRtc()
+    const join = (room: string, found: string[]) => open({ [option]: [server.url], plugins: [createFilmPlugin(found).plugin], room }, rtc)
+    const pages = [join('room-of-films', ['1']), join('room-of-films', ['2']), join('room-of-films', ['3'])]
+    const other = join('room-of-books', ['4'])
+    await until(() => pages.every(({ page }) => page.peerCount === 2))
+    for (const { page } of pages) expect(await ids(page)).toEqual(['1', '2', '3'])
+    expect(await ids(other.page)).toEqual(['4'])
+
+    const seen = server.received.join('\n')
+    expect(seen).not.toMatch(/room-of|hydrabase|candidate|"hello"|0x[0-9a-f]{40}/iu)
+    expect(pages.flatMap(({ warnings }) => warnings)).toEqual([])
+
+    await server.stop()
+    await until(() => pages.every(({ warnings }) => warnings.length === 1))
+    expect(pages[0]?.warnings[0]).toContain(server.url)
+    for (const { page } of pages) expect(await ids(page)).toEqual(['1', '2', '3'])
+  })
+}
+
+it('pages find each other through any server that they share, and hear which ones are of no use', async () => {
+  const [gone, refusing, relay, tracker] = [startTracker(), startRelay({ refusal: 'blocked: Members only' }), startRelay(), startTracker()]
+  for (const { stop } of [refusing, relay, tracker]) cleanups.push(stop)
+  await gone.stop()
+  const rtc = createFakeRtc()
+  const a = open({ relays: [refusing.url, relay.url], room: 'films', trackers: [gone.url] }, rtc)
+  const b = open({ relays: [`${relay.url.replace('ws:', 'WS:')}/`], room: 'films', trackers: [tracker.url] }, rtc)
+  const c = open({ room: 'films', trackers: [tracker.url] }, rtc)
+  await until(() => a.page.peerCount === 1 && b.page.peerCount === 2 && c.page.peerCount === 1 && a.warnings.length === 2)
+  expect(a.warnings.sort().map(warning => [gone.url, refusing.url].filter(url => warning.includes(url)))).toEqual([[refusing.url], [gone.url]])
+  expect([...b.warnings, ...c.warnings]).toEqual([])
+})
+
+it('contacts nobody if it is closed right away', async () => {
+  const tracker = startTracker()
+  cleanups.push(tracker.stop)
+  const { page } = open({ room: 'films', trackers: [tracker.url] })
+  await page.close()
+  await Bun.sleep(500)
+  expect(tracker.received).toEqual([])
+})
+
 it('refuses options and searches that cannot work, and says what is wrong', async () => {
   const { plugin } = createFilmPlugin([])
   const mistakes: [Record<string, unknown>, RegExp][] = [
@@ -191,7 +237,11 @@ it('refuses options and searches that cannot work, and says what is wrong', asyn
     [{ plugins: [plugin, plugin] }, /Two plugins have the same id/u],
     [{ brokers: ['https://broker.test'], plugins: [], room: 'films' }, /ws:\/\/ or wss:\/\//u],
     [{ brokers: ['wss://broker.test/?token=1'], plugins: [], room: 'films' }, /ws:\/\/ or wss:\/\//u],
+    [{ plugins: [], room: 'films', trackers: ['udp://tracker.test:80'] }, /A tracker needs a ws:\/\/ or wss:\/\//u],
+    [{ plugins: [], relays: ['wss://relay.test/?token=1'], room: 'films' }, /A relay needs a ws:\/\/ or wss:\/\//u],
     [{ brokers: ['wss://broker.test'], plugins: [] }, /room/u],
+    [{ plugins: [], trackers: ['wss://tracker.test'] }, /room/u],
+    [{ plugins: [], relays: ['wss://relay.test'] }, /room/u],
     [{ brokers: ['wss://broker.test'], plugins: [], room: 'two words' }, /room name/u],
   ]
   for (const [options, message] of mistakes) expect(() => createPage(options as unknown as HydrabaseOptions, () => { throw new Error('Opened') })).toThrow(message)

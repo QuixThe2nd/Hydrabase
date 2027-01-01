@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@iplookup/country": "^1.0.20260331",
+    "@noble/secp256k1": "^3.3.0",
     "@sentry/bun": "^10.47.0",
     "@sentry/react": "^10.47.0",
     "bittorrent-dht": "^11.0.11",

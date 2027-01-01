@@ -65,7 +65,7 @@ const open = (own = address(1), history: History = new Map()) => {
       onOutage: () => undefined,
       onSignal: (_, text) => { signals.push(JSON.parse(text.replace('RTC1 ', '')) as Record<string, unknown>) },
     },
-    history, method, own, pages: { count: () => pages.size, has: other => pages.has(other) }, room, url: SERVER,
+    history, method, own, pages, room, url: SERVER,
   })
   meetings.push(meeting)
   const [context] = contexts
