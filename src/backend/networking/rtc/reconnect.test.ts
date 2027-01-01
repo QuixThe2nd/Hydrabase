@@ -2,10 +2,11 @@ import { afterEach, expect, it, vi } from 'bun:test'
 
 import { Trace } from '../../../utils/trace'
 import { Account, generatePrivateKey } from '../../crypto/Account'
-import { closeTestNodes, createTestNode } from '../../testing/peerManager'
+import { closeTestNodes, createTestNode, type TestNode } from '../../testing/peerManager'
 import { startServer } from '../http'
 
 const servers: { stop: (closeConnections: boolean) => Promise<void> }[] = []
+const ANNOUNCER = `0x${'1'.repeat(40)}` as const
 
 afterEach(async () => {
   vi.useRealTimers()
@@ -13,12 +14,17 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => server.stop(true)))
 })
 
-const setup = (alias = true) => {
-  const broker = createTestNode({ rtc: { broker: true } })
-  const config = { ...broker.peerManager.nodeConfig, port: 0 }
-  const server = startServer(broker.account, broker.peerManager, config, '')
+const listen = ({ account, peerManager }: TestNode) => {
+  const config = { ...peerManager.nodeConfig, port: 0 }
+  const server = startServer(account, peerManager, config, '')
   servers.push(server)
   config.port = Number(server.port)
+  return config
+}
+
+const setup = (alias = true) => {
+  const broker = createTestNode({ rtc: { broker: true } })
+  const config = listen(broker)
   const via = `${alias ? 'localhost' : '127.0.0.1'}:${config.port}` as const
   const advertised = `127.0.0.1:${config.port}` as const
   const peers = [new Account(generatePrivateKey()).address]
@@ -30,14 +36,15 @@ const setup = (alias = true) => {
     })
     return login.promise
   }
-  const disconnect = () => {
+  const disconnect = (from = broker) => {
     const closed = Promise.withResolvers<undefined>()
     peerManager.onPeerDisconnected(() => closed.resolve(undefined))
-    broker.peerManager.peers.get(address)?.socket.close()
+    from.peerManager.peers.get(address)?.socket.close()
     return closed.promise
   }
+  const announce = (hostname: `${string}:${number}`) => peerManager.handleDiscoveredHostname(ANNOUNCER, hostname, Trace.start('Announcement', true, true))
   const subscription = { first: `RTC1 ${JSON.stringify({ kind: 'watch', peers })}`, hostname: `${address}:0` }
-  return { advertised, disconnect, nextLogin, peerManager, repos, subscription, via }
+  return { advertised, announce, disconnect, nextLogin, peerManager, repos, subscription, via }
 }
 
 it('logs back in through the configured alias and renews broker subscriptions after disconnect', async () => {
@@ -99,6 +106,73 @@ it.each([true, false])('does not promote a stranger callback or its retry to bro
   const ordinary = `${peerManager.nodeConfig.hostname}:${peerManager.nodeConfig.port}`
   expect((await first).hostname).toBe(ordinary)
   expect(repos.wsServer.getAll()).toEqual([advertised])
+  vi.useFakeTimers()
+  await disconnect()
+  const retry = nextLogin()
+  vi.advanceTimersByTime(5000)
+  expect((await retry).hostname).toBe(ordinary)
+}, 5000)
+
+it.each([
+  { alias: true, isRetryDue: true },
+  { alias: true, isRetryDue: false },
+  { alias: false, isRetryDue: false },
+])('returns to broker login once an ordinary connection to the broker is lost too (alias: $alias, broker retry came due meanwhile: $isRetryDue)', async ({ alias, isRetryDue }) => {
+  const { disconnect, nextLogin, peerManager, subscription, via } = setup(alias)
+  const first = nextLogin()
+  await peerManager.loadCache([], [])
+  expect(await first).toEqual(subscription)
+  vi.useFakeTimers()
+  await disconnect()
+  const callback = nextLogin()
+  peerManager.connectBack(via, '127.0.0.1')
+  expect((await callback).hostname).toBe(`${peerManager.nodeConfig.hostname}:${peerManager.nodeConfig.port}`)
+  if (isRetryDue) vi.advanceTimersByTime(5000)
+
+  await disconnect()
+  const retry = nextLogin()
+  vi.advanceTimersByTime(5000)
+  expect(await retry).toEqual(subscription)
+}, 5000)
+
+it('leaves a waiting broker retry in place when a peer announces the advertised address', async () => {
+  const { advertised, announce, disconnect, nextLogin, peerManager, subscription } = setup()
+  const first = nextLogin()
+  await peerManager.loadCache([], [])
+  await first
+  vi.useFakeTimers()
+  await disconnect()
+
+  const retry = nextLogin()
+  await announce(advertised)
+  expect(peerManager.getAnnouncedHostnames(ANNOUNCER)).toEqual([advertised])
+  vi.advanceTimersByTime(5000)
+  expect(await retry).toEqual(subscription)
+}, 5000)
+
+it('dials an announced ordinary peer at once, even while it and the broker wait to be reconnected', async () => {
+  const { announce, disconnect, peerManager } = setup()
+  const other = createTestNode()
+  const hostname = `127.0.0.1:${listen(other).port}` as const
+  await peerManager.loadCache([hostname], [])
+  expect(peerManager.connectedPeers).toHaveLength(2)
+  vi.useFakeTimers()
+  await disconnect()
+  await disconnect(other)
+  expect(peerManager.connectedPeers).toHaveLength(0)
+
+  await announce(hostname)
+  expect(peerManager.connectedPeers.map(peer => peer.hostname)).toEqual([hostname])
+  expect(peerManager.getAnnouncedHostnames(ANNOUNCER)).toEqual([hostname])
+  expect(peerManager.getAnnouncementConnections(other.address)).toEqual([ANNOUNCER])
+}, 5000)
+
+it('keeps an announced broker on ordinary login if it never logged in to it, also when it reconnects', async () => {
+  const { advertised, announce, disconnect, nextLogin, peerManager } = setup()
+  const ordinary = `${peerManager.nodeConfig.hostname}:${peerManager.nodeConfig.port}`
+  const first = nextLogin()
+  await announce(advertised)
+  expect((await first).hostname).toBe(ordinary)
   vi.useFakeTimers()
   await disconnect()
   const retry = nextLogin()
