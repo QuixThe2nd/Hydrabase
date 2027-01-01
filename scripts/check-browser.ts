@@ -45,6 +45,19 @@ type Page = Awaited<ReturnType<typeof openPage>>
 const countPeers = (pages: Page[]) => Promise.all(pages.map(({ peerCount }) => peerCount()))
 const haveAll = async (pages: Page[], count: number) => (await countPeers(pages)).every(peers => peers === count)
 
+const checkWithoutKey = async (browser: Browser) => {
+  const { join, keys, leave, request, search, warnings } = await openWebsite(browser, { films: [{ id: 1 }], library: LIBRARY, refusedKeys: 2, servers: [] })
+  await join('films', {})
+  assert.deepEqual((await search('fight club')).map(({ id }) => id), ['1'])
+  assert.match(JSON.stringify(await request('search/multi', { query: 'fight club' })), /"title":"Fight Club"/u)
+  const [, , accepted] = keys
+  assert.equal(new Set(keys.slice(0, 3)).size, 3)
+  assert(keys.length > 3 && keys.slice(2).every(key => key === accepted), 'It did not stay with the key that works')
+  assert.match((await warnings()).join('\n'), /^TMDB has no key of this website[^\n]*$/u)
+  await leave()
+  report('A page without a TMDB key moves past two that TMDB refuses, stays with the third, and recommends a key of its own')
+}
+
 const checkWithoutStun = async (alice: Page, bob: Page) => {
   await Promise.all([alice, bob].map(page => page.join('no-stun', { brokers: [BROKER], iceServers: [] })))
   await until('both say that they cannot connect', async () => (await alice.warnings()).length > 0 && (await bob.warnings()).length > 0)
@@ -141,7 +154,10 @@ const check = async () => {
   await buildBrowserLibrary(LIBRARY)
   const open = async (id: number) => {
     const browser = await startBrowser(process.argv[2], await createHome(id))
-    if (id === 1) report(await getVersion(browser))
+    if (id === 1) {
+      report(await getVersion(browser))
+      await checkWithoutKey(browser)
+    }
     return openPage(browser, id)
   }
   const [alice, bob, other] = await Promise.all([open(1), open(2), open(3)])
