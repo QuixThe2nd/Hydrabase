@@ -1,0 +1,103 @@
+import { vi } from 'bun:test'
+
+import type { RtcOptions } from '../networking/rtc/options'
+
+import { Trace } from '../../utils/trace'
+import { Account, generatePrivateKey } from '../crypto/Account'
+import { startServer } from '../networking/http'
+import { closeTestNodes, createTestNode, type TestNode } from './peerManager'
+
+type Hostname = `${string}:${number}`
+
+/** Who announces peers to the node under test. */
+export const ANNOUNCER = `0x${'1'.repeat(40)}` as const
+/** More seconds than all ten attempts take with their growing delays. */
+export const ALL_ATTEMPTS = 30 * 60
+const ROUND_TRIPS_PER_SECOND = 5
+
+const servers: { stop: (closeConnections: boolean) => Promise<void> }[] = []
+
+export const closeBrokers = async () => {
+  vi.useRealTimers()
+  await closeTestNodes()
+  await Promise.all(servers.splice(0).map(server => server.stop(true)))
+}
+
+/** A server at a local address, which is stopped along with the brokers. */
+export const startHost = (fetch: (req: Request, server: Bun.Server<undefined>) => Promise<Response | undefined> | Response) => {
+  const server = Bun.serve({ fetch, hostname: '127.0.0.1', port: 0, websocket: { message: () => undefined } })
+  servers.push(server)
+  return server
+}
+
+/** Makes a node reachable at the address that it advertises. Peers only connect to a name if the port is in this range. */
+export const serve = ({ account, peerManager }: TestNode, hostname = '127.0.0.1', port?: number) => {
+  for (let candidate = port ?? 4100; ; candidate++) {
+    Object.assign(peerManager.nodeConfig, { hostname, port: candidate })
+    try {
+      const server = startServer(account, peerManager, peerManager.nodeConfig, '')
+      servers.push(server)
+      return server
+    } catch (error) {
+      if (port !== undefined || candidate === 5000) throw error
+    }
+  }
+}
+
+/** Options of a broker that counts the RTC logins it is asked for, and refuses them like one from before there were any. It looks up whether it is a broker once for each. */
+export const countLogins = (isRefused: boolean) => {
+  const logins = { count: 0, isRefused }
+  const rtc: RtcOptions = { get broker() {
+    logins.count++
+    return !logins.isRefused
+  } }
+  return { logins, rtc }
+}
+
+export const connectionsOf = ({ peerManager }: TestNode) => peerManager.connectedPeers.map(({ address, socket }) => ({ address, login: socket.rtcRole ?? 'ordinary' as string }))
+
+/** A broker, and a node that is configured to log in to it as `via`. Names below `localhost` stand in for public ones. The clock only runs during `pass`. */
+export const startBroker = ({ advertised = 'broker.localhost', rtc = { broker: true }, via: viaHost = 'via.localhost' }: { advertised?: string; rtc?: RtcOptions; via?: string } = {}) => {
+  vi.useFakeTimers()
+  const broker = createTestNode({ rtc })
+  const server = serve(broker, advertised)
+  const { port } = broker.peerManager.nodeConfig
+  const via = `${viaHost}:${port}` as const
+  const node = createTestNode({ rtc: { peers: [new Account(generatePrivateKey()).address], via } })
+  serve(node)
+  const ownHostname = `127.0.0.1:${node.peerManager.nodeConfig.port}` as const
+  const counts = { connects: 0, disconnects: 0 }
+  node.peerManager.onPeerConnected(() => { counts.connects++ })
+  node.peerManager.onPeerDisconnected(() => { counts.disconnects++ })
+  const clock = startHost(() => new Response())
+
+  const announce = (hostname: Hostname) => node.peerManager.handleDiscoveredHostname(ANNOUNCER, hostname, Trace.start('Announcement', true, true))
+  /** Lets them connect without the configured address. */
+  const connect = async (first: string) => {
+    if (first === 'announcement') await announce(`${broker.peerManager.nodeConfig.hostname}:${port}`)
+    else await broker.peerManager.add(ownHostname, Trace.start('Dial from the broker', true, true))
+  }
+  const disconnect = async (from = broker) => {
+    const closed = [node, from].map(({ peerManager }) => {
+      const { promise, resolve } = Promise.withResolvers<undefined>()
+      peerManager.onPeerDisconnected(() => resolve(undefined))
+      return promise
+    })
+    from.peerManager.peers.get(node.address)?.socket.close()
+    await Promise.all(closed)
+  }
+  /** Resolves once the broker has got subscriptions from the node. */
+  const nextSubscription = () => {
+    const subscribed = Promise.withResolvers<string>()
+    broker.peerManager.onPeerConnected(peer => peer.socket.onMessage(message => { if (message.startsWith('RTC1 ')) subscribed.resolve(message) }))
+    return subscribed.promise
+  }
+  /** Runs the clock. It waits for other traffic on this machine every second, so that real connections keep up with it. */
+  const pass = async (seconds: number) => {
+    for (let second = 0; second < seconds; second++) {
+      vi.advanceTimersByTime(1000)
+      for (let trip = 0; trip < ROUND_TRIPS_PER_SECOND; trip++) await fetch(clock.url)
+    }
+  }
+  return { announce, broker, connect, counts, disconnect, nextSubscription, node, ownHostname, pass, port, server, via }
+}
