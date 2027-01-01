@@ -9,29 +9,10 @@ import type { PeerMap } from './PeerMap'
 import { isFilmSearch } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
 import { getResultKey } from './resultKey'
-
-const avg = (numbers: number[]) => numbers.reduce((accumulator, currentValue) => accumulator + currentValue, 0) / numbers.length
+import { avg, scorePlugins } from './scoring'
 
 const parser = new Parser()
 parser.functions.avg = (...args: number[]) => avg(args)
-
-const checkPluginMatches = (peerResults: { hash: bigint; result: { plugin_id: string } }[], confirmedHashes: Set<bigint>) => {
-  const pluginMatches: Record<string, { match: number, mismatch: number }> = {}
-  for (const { hash, result } of peerResults) {
-    const entry = pluginMatches[result.plugin_id] ?? { match: 0, mismatch: 0 }
-    if (confirmedHashes.has(hash)) entry.match++
-    else entry.mismatch++
-    pluginMatches[result.plugin_id] = entry
-  }
-  return pluginMatches
-}
-
-const calculatePeerConfidence = (formulas: Config['formulas'], pluginMatches: Record<string, { match: number, mismatch: number }>, installedPlugins: Set<string>) => {
-  const scores = Object.entries(pluginMatches)
-    .filter(([pluginId]) => installedPlugins.has(pluginId))
-    .map(([, { match, mismatch }]) => Parser.evaluate(formulas.pluginConfidence, { x: match, y: mismatch }))
-  return scores.length > 0 ? avg(scores) : 0
-}
 
 /** What the node found itself, which decides how far a peer is right. */
 export interface OwnAnswers { confirmedHashes: Set<bigint>; installedPlugins: Set<string> }
@@ -41,7 +22,8 @@ const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'
   if (response.length === 0) return []
   const { confirmedHashes, installedPlugins } = await ownAnswers
   const peerResults = response.map(result => ({ hash: getResultKey(result), result }))
-  const peerConfidence = calculatePeerConfidence(formulas, checkPluginMatches(peerResults, confirmedHashes), installedPlugins)
+  const accuracies = peerResults.map(({ hash, result: { plugin_id } }) => confirmedHashes.has(hash) ? { match: 1, mismatch: 0, plugin_id } : { match: 0, mismatch: 1, plugin_id })
+  const peerConfidence = scorePlugins(formulas.pluginConfidence, accuracies, installedPlugins)
   const { historicConfidence } = peer // Every read checks all saved answers of the peer
   return peerResults.map(({ hash, result }) => ({
     confidence: parser.evaluate(formulas.finalConfidence, { x: peerConfidence, y: result.confidence, z: historicConfidence }),
