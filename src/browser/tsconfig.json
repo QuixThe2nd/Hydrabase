@@ -1,0 +1,11 @@
+{
+	"extends": "../../tsconfig.json",
+	"compilerOptions": {
+		"lib": ["ESNext", "dom", "dom.iterable"],
+		"types": ["bun"],
+		"rootDir": "..",
+		"composite": false,
+		"noEmit": true
+	},
+	"include": ["./**/*", "../types/*.d.ts"]
+}
