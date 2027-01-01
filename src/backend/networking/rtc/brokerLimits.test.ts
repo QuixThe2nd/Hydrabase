@@ -3,6 +3,7 @@ import { afterEach, expect, it, spyOn } from 'bun:test'
 import { Trace } from '../../../utils/trace'
 import { createRemotePeer } from '../../testing/peerManager'
 import { ALL_ATTEMPTS, closeBrokers, connectionsOf, countLogins, startBroker, startHost } from '../../testing/rtcBroker'
+import WebSocketClient from '../ws/client'
 
 afterEach(closeBrokers)
 
@@ -68,6 +69,27 @@ it('does not ask an unreachable broker more often when others keep connecting', 
   // The first time, and the nine attempts that come due within 25 minutes.
   expect(add.mock.calls.filter(([target]) => target === via)).toHaveLength(10)
 }, 60_000)
+
+/** Loses the broker, which then still proves its account but refuses connections, and returns how often the node tries each login during the announcements. */
+const countAttempts = async (getHostname: (names: { port: number; via: `${string}:${number}` }) => `${string}:${number}`) => {
+  const { announce, disconnect, node, port, via } = startBroker()
+  await node.peerManager.loadCache([], [])
+  await disconnect()
+  const init = spyOn(WebSocketClient, 'init').mockRejectedValue(new Error('Refused'))
+  for (let count = 0; count < 10; count++) await announce(getHostname({ port: Number(port), via }))
+  const logins = init.mock.calls.map(([, , , , , broker]) => broker ? 'broker' : 'ordinary')
+  init.mockRestore()
+  return { broker: logins.filter(login => login === 'broker').length, ordinary: logins.filter(login => login === 'ordinary').length }
+}
+
+it('logs in once a minute at most when hosts that repeat the signed answer of the broker are announced', async () => {
+  const { broker } = await countAttempts(({ port }) => `127.0.0.1:${Number(startHost(async () => await fetch(`http://127.0.0.1:${port}/auth`)).port)}`)
+  expect(broker).toBe(1)
+}, 20_000)
+
+it('does not also try an ordinary connection each time that the configured address is announced', async () => {
+  expect(await countAttempts(({ via }) => via)).toEqual({ broker: 10, ordinary: 0 })
+}, 20_000)
 
 it('logs in once when several hosts repeat the signed answer of the broker at the same time', async () => {
   const { logins, rtc } = countLogins(false)

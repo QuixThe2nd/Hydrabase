@@ -108,7 +108,7 @@ export default class PeerManager {
     }, SWEEP_MS).unref?.()
   }
 
-  public async add(_peer: `${string}:${number}` | Socket, trace: Trace, preferTransport = this.nodeConfig.preferTransport, login: 'configured' | 'ordinary' = 'configured'): Promise<boolean> {
+  public async add(_peer: `${string}:${number}` | Socket, trace: Trace, preferTransport = this.nodeConfig.preferTransport, login: 'configured' | 'ordinary' | 'retry' = 'configured'): Promise<boolean> {
     if (typeof _peer !== 'string') return this.addSocket(_peer, trace)
 
     const separatorIndex = _peer.lastIndexOf(':')
@@ -378,7 +378,7 @@ export default class PeerManager {
     else if (address !== '0x0' && (brokerAddress === null || brokerAddress === address)) this.retryBrokerLogin()
   }
 
-  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', login: 'configured' | 'ordinary' | Stranger): Promise<boolean> {
+  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', login: 'configured' | 'ordinary' | 'retry' | Stranger): Promise<boolean> {
     const connectionKey = normalizeHostname(hostname)
     if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
     this.connectingPeers.add(connectionKey)
@@ -442,7 +442,7 @@ export default class PeerManager {
       const { brokerAddress } = this.dialer
       return Boolean(brokerAddress && this.has(brokerAddress))
     }
-    await this.add(via, trace.child(`[PEERS] Dialling the configured address ${via}`))
+    await this.add(via, trace.child(`[PEERS] Dialling the configured address ${via}`), this.nodeConfig.preferTransport, 'retry')
     const hostname = this.lostBrokerHostname
     if (hostname && !isConnected()) await this.add(hostname, trace.child(`[PEERS] Dialling ${hostname}, where the broker was connected last`), this.nodeConfig.preferTransport, 'ordinary')
     if (this.peers.broker) {

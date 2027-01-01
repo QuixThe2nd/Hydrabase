@@ -15,13 +15,15 @@ import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
 import { verifyServer } from './protocol/HIP1_Identity'
 import { signLoginProof } from './protocol/HIP1_Identity/loginProof'
+import { RecentDials } from './RecentDials'
 
 /** Opens connections to peers: checks that a peer should be dialled, authenticates it, and tries both transports. */
 export class PeerDialer {
   /** The account that the configured broker address proved to be when it last answered: `null` if it was asked but never did, `undefined` if it was not asked yet. */
   public brokerAddress: `0x${string}` | null | undefined
 
-  /** Any number of hosts can repeat the signed answer of the broker, but together they must not cause more than one login at a time. */
+  /** Any number of hosts can repeat the signed answer of the broker, but together they must not cause more than one login at a time and one a minute. */
+  private readonly aliasLogins = new RecentDials(1)
   private isLoggingIn = false
 
   constructor(
@@ -34,12 +36,11 @@ export class PeerDialer {
     private readonly broker?: Broker,
   ) {}
 
-  /** `configured` logs in to the broker if the address leads there, also beside an ordinary connection. If that fails, it opens an ordinary one like the others, except the first time that the broker is asked. */
-  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, login: 'configured' | 'ordinary' | Stranger): Promise<false | Socket> {
+  /** `configured` and `retry` log in to the broker at its configured address, also beside an ordinary connection. If that fails, only `retry` opens an ordinary one there, so that announcements do not cause more requests. `configured` also logs in if another address leads to the broker. */
+  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, login: 'configured' | 'ordinary' | 'retry' | Stranger): Promise<false | Socket> {
     trace.step(`[PEERS][CONNECT] Creating socket to ${hostname} (prefer ${preferTransport})`)
     const normalizedHostname = normalizeHostname(hostname)
-    const isBroker = login === 'configured' && hostname === this.broker?.hostname && !this.peers.broker
-    const isFirstLogin = isBroker && this.brokerAddress === undefined
+    const isBroker = (login === 'configured' || login === 'retry') && hostname === this.broker?.hostname && !this.peers.broker
     const refusal = isBroker ? undefined : this.refuseHostname(normalizedHostname)
     if (refusal) {
       trace.step(`[PEERS][CONNECT] ${refusal}`)
@@ -55,9 +56,9 @@ export class PeerDialer {
     }
 
     if (isBroker || (login === 'configured' && identity.address === this.brokerAddress && !this.peers.has(identity.address))) {
-      if (this.isLoggingIn) return trace.softFail('[PEERS] Already logging in to the RTC broker')
+      if (this.isLoggingIn || (!isBroker && !this.aliasLogins.take(normalizedHostname))) return trace.softFail('[PEERS] Already logging in to the RTC broker, or did so for another address within the last minute')
       const socket = await this.logInToBroker(identity, trace)
-      if (socket || isFirstLogin) return socket ?? trace.softFail('RTC broker handshake failed')
+      if (socket || (isBroker && login !== 'retry')) return socket ?? trace.softFail('RTC broker handshake failed')
     }
     const identityRefusal = this.refuseIdentity(normalizedHostname, identity, stranger)
     if (identityRefusal) {
