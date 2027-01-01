@@ -4,6 +4,7 @@ import { Trace } from '../../../utils/trace'
 import { Account, generatePrivateKey } from '../../crypto/Account'
 import { closeTestNodes, createTestNode } from '../../testing/peerManager'
 import { startServer } from '../http'
+import { BrokerLogin, clientLogin } from './login'
 
 afterEach(closeTestNodes)
 
@@ -48,3 +49,23 @@ it('a broker accepts a fresh signed response once and never saves an inbound hos
     await server.stop(true)
   }
 }, 5000)
+
+it('a client that only knows the URL of a broker learns its account from the challenge, but only from the one that signed it', () => {
+  const user = new Account(generatePrivateKey())
+  const broker = new Account(generatePrivateKey())
+  const other = new Account(generatePrivateKey())
+  const profile = { address: user.address, plugins: [], userAgent: 'Hydrabase/test', username: 'User' }
+  const learn = (change: (challenge: { challenge: string; signature: string }) => unknown) => {
+    const login = clientLogin(user, undefined, profile)
+    const server = new BrokerLogin(broker, user.address, login.nonce)
+    const answer = login.respond(JSON.stringify(change(JSON.parse(server.request()))))
+    const accepted = typeof answer === 'string' && server.respond(answer)
+    const confirmed = typeof accepted === 'string' && login.respond(accepted)
+    const identity = typeof confirmed === 'string' ? server.respond(confirmed) : undefined
+    return { address: login.broker, isAccepted: typeof identity === 'object' && identity.address === user.address }
+  }
+
+  expect(learn(challenge => challenge)).toEqual({ address: broker.address, isAccepted: true })
+  expect(learn(challenge => ({ ...challenge, challenge: crypto.randomUUID() }))).toEqual({ address: undefined, isAccepted: false })
+  expect(learn(({ challenge, signature }) => ({ challenge, signature: signature.replaceAll(broker.address, other.address) }))).toEqual({ address: undefined, isAccepted: false })
+})

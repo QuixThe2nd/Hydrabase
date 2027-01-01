@@ -36,8 +36,16 @@ const Login = z.strictObject({ profile: Profile, signature: z.string().max(8192)
 const challengeText = (broker: string, user: string, nonce: string, challenge: string) => JSON.stringify(['Hydrabase RTC broker', broker, user, nonce, challenge])
 const loginText = (broker: string, nonce: string, challenge: string, profile: Profile) => JSON.stringify(['Hydrabase RTC login', broker, nonce, challenge, profile])
 
-export const clientLogin = (account: Account, broker: string, own: Profile) => {
+/** The account that signed a proof, whatever the text says. */
+const readSigner = (proof: string) => {
+  const { message, recoverSigner } = Signature.fromString(proof)
+  return Address.parse(recoverSigner(message))
+}
+
+/** Without a `known` address, `broker` is whoever signed the challenge. Then only TLS shows that it is the right one. */
+export const clientLogin = (account: Account, known: Account['address'] | undefined, own: Profile) => {
   const nonce = crypto.randomUUID()
+  let broker: Account['address'] | undefined
   let expected: 'accepted' | 'challenge' | 'ready' = 'challenge'
   /** Returns the answer, whether the login is complete, or `false` if the broker may not say this now. */
   const respond = (message: string) => {
@@ -48,12 +56,14 @@ export const clientLogin = (account: Account, broker: string, own: Profile) => {
     }
     if (utf8Length(message) > 4096) return false
     const { challenge, signature } = Challenge.parse(JSON.parse(message))
-    if (!verify(broker, challengeText(broker, account.address, nonce, challenge), signature)) return false
+    const address = known ?? readSigner(signature)
+    if (!verify(address, challengeText(address, account.address, nonce, challenge), signature)) return false
+    broker = address
     expected = 'accepted'
     const profile = Profile.parse(own)
-    return JSON.stringify({ profile, signature: sign(account, loginText(broker, nonce, challenge, profile)) })
+    return JSON.stringify({ profile, signature: sign(account, loginText(address, nonce, challenge, profile)) })
   }
-  return { nonce, respond }
+  return { get broker() { return broker }, nonce, respond }
 }
 
 export class BrokerLogin {
