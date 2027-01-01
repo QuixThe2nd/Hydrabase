@@ -20,6 +20,10 @@ it('a broker accepts a fresh signed response once and never saves an inbound hos
     const result = Promise.withResolvers<boolean>()
     socket.onclose = () => result.resolve(false)
     socket.onmessage = ({ data }) => {
+      if (data === '{"accepted":true}') {
+        socket.send('{"confirmed":true}')
+        return
+      }
       const { challenge } = JSON.parse(String(data)) as { challenge?: string }
       if (!challenge) {
         result.resolve(data === '{"ready":true}')

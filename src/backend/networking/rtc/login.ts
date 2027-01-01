@@ -26,6 +26,9 @@ export const verify = (address: string, text: string, proof: string) => {
   return parsed.message === text && parsed.recoverSigner(text) === address
 }
 
+/** The broker accepts the proof, the node confirms that it still wants the login, and only then the broker registers it and says so. */
+const ACCEPTED = JSON.stringify({ accepted: true })
+const CONFIRMED = JSON.stringify({ confirmed: true })
 export const READY = JSON.stringify({ ready: true })
 const Challenge = z.strictObject({ challenge: z.uuid(), signature: z.string().max(2048) })
 const Login = z.strictObject({ profile: Profile, signature: z.string().max(8192) })
@@ -34,13 +37,18 @@ const loginText = (broker: string, nonce: string, challenge: string, profile: Pr
 
 export const clientLogin = (account: Account, broker: string, own: Profile) => {
   const nonce = crypto.randomUUID()
-  let sent = false
+  let expected: 'accepted' | 'challenge' | 'ready' = 'challenge'
+  /** Returns the answer, whether the login is complete, or `false` if the broker may not say this now. */
   const respond = (message: string) => {
-    if (sent && message === READY) return true
-    if (sent || Buffer.byteLength(message) > 4096) return false
+    if (expected === 'ready') return message === READY
+    if (expected === 'accepted') {
+      expected = 'ready'
+      return message === ACCEPTED && CONFIRMED
+    }
+    if (Buffer.byteLength(message) > 4096) return false
     const { challenge, signature } = Challenge.parse(JSON.parse(message))
     if (!verify(broker, challengeText(broker, account.address, nonce, challenge), signature)) return false
-    sent = true
+    expected = 'accepted'
     const profile = Profile.parse(own)
     return JSON.stringify({ profile, signature: sign(account, loginText(broker, nonce, challenge, profile)) })
   }
@@ -49,17 +57,21 @@ export const clientLogin = (account: Account, broker: string, own: Profile) => {
 
 export class BrokerLogin {
   private readonly challenge = crypto.randomUUID()
+  private proven?: Identity
   constructor(private readonly account: Account, readonly address: Account['address'], private readonly nonce: string) {}
-
-  accept(message: string) {
-    if (Buffer.byteLength(message) > 16384) return undefined
-    const { profile, signature } = Login.parse(JSON.parse(message))
-    if (profile.address !== this.address || !verify(this.address, loginText(this.account.address, this.nonce, this.challenge, profile), signature)) return undefined
-    return accountIdentity(profile)
-  }
 
   request() {
     const signature = sign(this.account, challengeText(this.account.address, this.address, this.nonce, this.challenge))
     return JSON.stringify({ challenge: this.challenge, signature })
+  }
+
+  /** Returns the answer to the proof, then who has logged in once the node confirms that, or `undefined` if the node may not say this now. */
+  respond(message: string): Identity | string | undefined {
+    if (this.proven) return message === CONFIRMED ? this.proven : undefined
+    if (Buffer.byteLength(message) > 16384) return undefined
+    const { profile, signature } = Login.parse(JSON.parse(message))
+    if (profile.address !== this.address || !verify(this.address, loginText(this.account.address, this.nonce, this.challenge, profile), signature)) return undefined
+    this.proven = accountIdentity(profile)
+    return ACCEPTED
   }
 }

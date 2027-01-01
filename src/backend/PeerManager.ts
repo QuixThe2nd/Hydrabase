@@ -37,6 +37,8 @@ const MAX_SAVED_PEERS = 50
 const SWEEP_MS = 10_000
 /** The API client is not a peer, so it has no address that could be saved or dialled. */
 const API_HOSTNAME = 'API:0'
+/** A node uses a login as soon as it is ready, or gives up waiting for that after 5 seconds. The rest is for a slow link: ending a login that the node has taken would cost both connections. */
+const UNUSED_LOGIN_MS = 30_000
 const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
   const parsed = parseHydrabaseUserAgent(peer.userAgent)
   if (!parsed) return
@@ -83,6 +85,8 @@ export default class PeerManager {
   private readonly recentPeerAddresses = new Map<`${string}:${number}`, `0x${string}`>()
   private readonly reconnectAttempts = new Reconnects((hostname, trace) => this.reconnect(hostname, trace))
   private readonly strangerDials = new StrangerDials()
+  /** On the broker: the logins that their node has not used yet, each with its ordinary connection, if there is one. */
+  private readonly unusedLogins = new WeakMap<Peer, Peer | undefined>()
 
   constructor(
     private readonly account: Account, 
@@ -106,6 +110,12 @@ export default class PeerManager {
       this.messages.dropExpired()
       this.recentConnectionFailures.dropExpired()
     }, SWEEP_MS).unref?.()
+  }
+
+  /** Whether an account may open an ordinary connection: if it has none, or only an RTC login that it has not used yet and may have given up. */
+  public acceptsConnection(address: `0x${string}`): boolean {
+    const peer = this.peers.get(address)
+    return !peer || (this.unusedLogins.has(peer) && !this.unusedLogins.get(peer))
   }
 
   public async add(_peer: `${string}:${number}` | Socket, trace: Trace, preferTransport = this.nodeConfig.preferTransport, login: 'configured' | 'ordinary' | 'retry' = 'configured'): Promise<boolean> {
@@ -311,25 +321,30 @@ export default class PeerManager {
     // The broker only introduces accounts that are logged in to it, so a login takes the place of an ordinary connection, whichever came first.
     const isLogin = socket.rtcRole === 'broker' || socket.rtcRole === 'client'
     if (existingPeer && (existingPeer.socket.rtcRole || !isLogin)) {
+      if (!socket.rtcRole && this.acceptsConnection(address)) {
+        trace.step(`[PEERS] Keeping the ordinary connection to ${username} (${truncateAddress(address)}) until it uses its RTC login`)
+        this.holdSpare(existingPeer, this.createPeer(socket))
+        return true
+      }
       trace.step(`[PEERS] Duplicate socket for ${username} (${truncateAddress(address)}) ${hostname}; keeping existing connection`)
       try { socket.close() } catch { /* ignore close errors */ }
       return trace.softFail(`[PEERS] Already connected to peer ${existingPeer.username} ${existingPeer.address} ${existingPeer.hostname}`)
     }
     if (existingPeer) {
       trace.step(`[PEERS] Replacing the ordinary connection to ${username} (${truncateAddress(address)}) with an RTC login`)
-      // Removed before it is closed, so that neither side takes this for a lost connection that it has to restore.
-      this.removePeer(existingPeer)
-      try { existingPeer.socket.close() } catch { /* ignore close errors */ }
+      // The broker does this before the node does, and only the node knows whether it still wants the login. So the node closes the ordinary connection, and the broker keeps it until the login is used.
+      if (socket.rtcRole === 'client') this.removePeer(existingPeer)
+      else this.dropSocket(existingPeer.socket)
     }
 
     try {
-      this.connectPeer(socket, trace)
+      const peer = this.createPeer(socket)
+      if (socket.rtcRole === 'client') this.holdUntilUsed(peer, existingPeer)
+      this.connectPeer(peer, trace)
       return true
     } catch (error) {
-      const peer = this.peers.get(address)
-      // Removed before its connection is closed, because losing a listed peer schedules a reconnect. Whoever dialled it decides about that.
-      if (peer?.socket === socket) this.removePeer(peer)
-      try { socket.close() } catch { /* ignore close errors */ }
+      this.dropSocket(socket)
+      if (existingPeer) this.dropSocket(existingPeer.socket)
       throw error
     }
   }
@@ -341,11 +356,9 @@ export default class PeerManager {
     return via && via !== hostname && peer.socket.rtcRole === 'broker' ? [via, hostname] : [hostname]
   }
 
-  private connectPeer(socket: Socket, trace: Trace): void {
+  private connectPeer(peer: Peer, trace: Trace): void {
+    const { socket } = peer
     const { address, username } = socket.identity
-    const peer = new Peer(socket, this, this.repos, this.metadataManager.installedPlugins, this.search)
-    warnIfPeerHasNewerBranchVersion(peer)
-    socket.onClose(() => logContext('PEERS', () => this.handleClose(peer)))
 
     const history = this.messages.getHistoryFor(address)
     this.peers.set(address, peer)
@@ -378,6 +391,13 @@ export default class PeerManager {
     else if (address !== '0x0' && (brokerAddress === null || brokerAddress === address)) this.retryBrokerLogin()
   }
 
+  private createPeer(socket: Socket): Peer {
+    const peer = new Peer(socket, this, this.repos, this.metadataManager.installedPlugins, this.search)
+    warnIfPeerHasNewerBranchVersion(peer)
+    socket.onClose(() => logContext('PEERS', () => this.handleClose(peer)))
+    return peer
+  }
+
   private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', login: 'configured' | 'ordinary' | 'retry' | Stranger): Promise<boolean> {
     const connectionKey = normalizeHostname(hostname)
     if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
@@ -390,6 +410,13 @@ export default class PeerManager {
     }
   }
 
+  /** Removes the peer before its connection is closed, because losing a listed peer schedules a reconnect. Whoever dialled it decides about that. */
+  private dropSocket(socket: Socket): void {
+    const peer = this.peers.get(socket.identity.address)
+    if (peer?.socket === socket) this.removePeer(peer)
+    try { socket.close() } catch { /* ignore close errors */ }
+  }
+
   private findConnectedPeer(normalizedHostname: `${string}:${number}`): Peer | undefined {
     const { brokerAddress } = this.dialer
     // Others can claim the configured address, but only the broker has proven that it is there. It can be connected under another one.
@@ -400,7 +427,9 @@ export default class PeerManager {
   private handleClose(peer: Peer): void {
     const uptime = formatUptime(peer.uptimeMs)
     const trace = Trace.start(`[PEERS] Peer disconnect: ${peer.username} (${truncateAddress(peer.address)})`)
-    if (this.peers.get(peer.address) !== peer) {
+    const current = this.peers.get(peer.address)
+    if (current !== peer) {
+      if (current && this.unusedLogins.get(current) === peer) this.unusedLogins.set(current, undefined)
       trace.step(`[PEERS] Ignoring stale close event for ${peer.username} (${truncateAddress(peer.address)})`)
       trace.success()
       return
@@ -409,6 +438,19 @@ export default class PeerManager {
     trace.success()
 
     this.removePeer(peer)
+    const spare = this.unusedLogins.get(peer)
+    this.unusedLogins.delete(peer)
+    if (spare) {
+      const spareTrace = Trace.start(`[PEERS] Back to the ordinary connection to ${peer.username} (${truncateAddress(peer.address)}), which has not used its RTC login`)
+      try {
+        this.connectPeer(spare, spareTrace)
+        spareTrace.success()
+      } catch (error) {
+        this.dropSocket(spare.socket)
+        spareTrace.fail(error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
     const { via } = this.rtcOptions
     const isLogin = peer.socket.rtcRole === 'broker'
     const isBroker = via !== undefined && (isLogin || peer.address === this.dialer.brokerAddress)
@@ -432,6 +474,23 @@ export default class PeerManager {
     if (this.connectingPeers.has(normalizedHostname)) return true
     const address = this.resolveKnownPeerAddress(normalizedHostname)
     return address !== undefined && this.has(address)
+  }
+
+  /** Keeps an ordinary connection until the node uses its RTC login. If that ends first, the ordinary connection takes its place again. */
+  private holdSpare(login: Peer, ordinary: Peer): void {
+    this.unusedLogins.set(login, ordinary)
+    // A node that has taken the login closes its ordinary connection. If it has done neither, it has given the login up, and only the end of that got lost.
+    setTimeout(() => { if (this.unusedLogins.get(login) === ordinary) login.socket.close() }, UNUSED_LOGIN_MS)
+  }
+
+  private holdUntilUsed(login: Peer, ordinary: Peer | undefined): void {
+    this.unusedLogins.set(login, undefined)
+    if (ordinary) this.holdSpare(login, ordinary)
+    login.socket.onMessage(() => {
+      const spare = this.unusedLogins.get(login)
+      this.unusedLogins.delete(login)
+      if (spare) this.dropSocket(spare.socket)
+    })
   }
 
   /** Returns whether that succeeded. Until it does, an ordinary connection has to do: at the configured address, or where the last one was lost. */

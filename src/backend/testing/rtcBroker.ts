@@ -120,10 +120,11 @@ export const startBroker = ({ advertised = 'broker.localhost', getFate, rtc = { 
     if (first === 'announcement') await announce(`${broker.peerManager.nodeConfig.hostname}:${port}`)
     else await broker.peerManager.add(ownHostname, Trace.start('Dial from the broker', true, true))
   }
+  /** Resolves once neither side is connected. The broker goes back to the ordinary connection if it loses a login that was not used yet, so the first loss may not be the last. */
   const disconnect = async (from = broker) => {
-    const closed = [node, from].map(({ peerManager }) => {
+    const closed = ([[node, from], [from, node]] as const).map(([{ peerManager }, { address }]) => {
       const { promise, resolve } = Promise.withResolvers<undefined>()
-      peerManager.onPeerDisconnected(() => resolve(undefined))
+      peerManager.onPeerDisconnected(() => queueMicrotask(() => { if (!peerManager.has(address)) resolve(undefined) }))
       return promise
     })
     from.peerManager.peers.get(node.address)?.socket.close()

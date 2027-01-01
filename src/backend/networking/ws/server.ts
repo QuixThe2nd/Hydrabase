@@ -81,16 +81,24 @@ const register = async (ws: Bun.ServerWebSocket<WebSocketData>, peerManager: Pee
 /** An account can only log in once at a time. An ordinary connection to it is replaced by the login instead. */
 const isLoggedIn = (manager: PeerManager, address: `0x${string}`) => Boolean(manager.peers.get(address)?.socket.rtcRole)
 
-const completeLogin = (ws: Bun.ServerWebSocket<WebSocketData>, manager: PeerManager, message: Buffer | string) => {
-  if (!pending.delete(ws)) return ws.terminate()
-  clearTimeout(ws.data.deadline)
+const continueLogin = (ws: Bun.ServerWebSocket<WebSocketData>, manager: PeerManager, message: Buffer | string) => {
+  if (!pending.has(ws)) return ws.terminate()
   try {
-    const profile = typeof message === 'string' && ws.data.login?.accept(message)
-    if (!profile || isLoggedIn(manager, profile.address)) return ws.terminate()
-    ws.data = { ...profile, accountOnly: true, isOpened: false, trace: ws.data.trace }
-    ws.send(READY)
-    return register(ws, manager)
-  } catch { return ws.terminate() }
+    const answer = typeof message === 'string' && ws.data.login?.respond(message)
+    if (answer && !isLoggedIn(manager, ws.data.address)) {
+      if (typeof answer === 'string') {
+        ws.send(answer)
+        return undefined
+      }
+      clearTimeout(ws.data.deadline)
+      pending.delete(ws)
+      ws.data = { ...answer, accountOnly: true, isOpened: false, trace: ws.data.trace }
+      ws.send(READY)
+      return register(ws, manager)
+    }
+  } catch { /* Malformed */ }
+  pending.delete(ws)
+  return ws.terminate()
 }
 
 export const websocketHandlers = (peerManager: PeerManager) => ({
@@ -110,7 +118,7 @@ export const websocketHandlers = (peerManager: PeerManager) => ({
   },
   data: {} as WebSocketData,
   message: (ws: Bun.ServerWebSocket<WebSocketData>, message: Buffer<ArrayBuffer> | string) => {
-    if (ws.data.login) return completeLogin(ws, peerManager, message)
+    if (ws.data.login) return continueLogin(ws, peerManager, message)
     return withTelemetryContext(ws.data.telemetry ?? {}, () => {
       logContext('WS', () => {
         if (typeof message !== 'string') return
@@ -202,7 +210,7 @@ export const handleConnection = async (
   }
   const { address, bio, hostname, plugins: verifiedPlugins, userAgent, username } = peer
   // Only somebody that has proven who it is may learn whether that address is connected.
-  if (!isApiKeyAuth && peerManager.has(address)) {
+  if (!isApiKeyAuth && !peerManager.acceptsConnection(address)) {
     trace.fail('Already connected')
     return { address, hostname, res: [409, 'Already connected'] }
   }

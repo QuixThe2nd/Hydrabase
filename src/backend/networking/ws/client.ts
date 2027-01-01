@@ -130,7 +130,10 @@ export default class WebSocketClient implements Socket {
         try {
           const answer = typeof message.data === 'string' && login.respond(message.data)
           if (answer === true) ready()
-          else if (answer) this.socket.send(answer)
+          else if (answer) {
+            this.socket.send(answer)
+            openTimeout.refresh()
+          }
           else this.close()
         } catch { this.close() }
         return

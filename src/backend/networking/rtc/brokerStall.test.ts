@@ -9,7 +9,7 @@ import { clientLogin } from './login'
 afterEach(closeBrokers)
 
 /** How each message of a login starts, in order. */
-const STEPS = ['challenge', 'profile', 'ready']
+const STEPS = ['challenge', 'profile', 'accepted', 'confirmed', 'ready']
 /** Only the broker can miss that a login has ended, which matters once it has registered that login. */
 const FAULTS = [...STEPS.flatMap(step => [{ fate: 'late', step }, { fate: 'lost', step }] as const), { fate: 'stalled', step: 'ready' } as const]
 const isStep = (message: string, step: string) => message.startsWith(`{"${step}":`)
