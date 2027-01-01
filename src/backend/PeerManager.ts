@@ -389,8 +389,13 @@ export default class PeerManager {
 
     this.removePeer(peer)
     if (peer.socket.accountOnly || peer.hostname === API_HOSTNAME) return
-    const [target] = this.connectionHostnames(peer)
-    if (target === this.rtcOptions.via) this.brokerHostname = peer.socket.rtcRole === 'broker' ? peer.hostname : undefined
+    const { via } = this.rtcOptions
+    if (peer.socket.rtcRole === 'broker') this.brokerHostname = peer.hostname
+    const [hostname] = this.connectionHostnames(peer)
+    // Only the configured route leads back to broker login, so it is retried even if this was an ordinary connection to that broker.
+    const target = via && hostname === this.brokerHostname ? via : hostname
+    // Its earlier attempts no longer count, because the broker has been connected since.
+    if (target !== hostname) this.reconnectAttempts.cancel(target)
     this.reconnectAttempts.schedule(target)
   }
 
