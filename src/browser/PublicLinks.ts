@@ -7,7 +7,7 @@ import { ServerLink } from './ServerLink'
 import { TRACKER } from './tracker'
 
 interface PublicLinksOptions extends Pick<MeetingOptions, 'own' | 'pages'> {
-  readonly createEvents: (server: string) => BrokerEvents
+  readonly createEvents: (problem: string) => BrokerEvents
   readonly name: string
   readonly relays: string[]
   readonly trackers: string[]
@@ -33,7 +33,7 @@ export class PublicLinks {
     if (this.isClosed) return
     const link = (method: PublicMethod, url: string) => {
       const { createEvents, own, pages } = this.options
-      const events = createEvents(`${method.name} ${url}`)
+      const events = createEvents(`Cannot find other pages through the ${method.name} ${url}`)
       const history: History = new Map()
       return new ServerLink(line => new Meeting(line, { events, history, method, own, pages, room, url }), () => events.onOutage())
     }

@@ -69,7 +69,7 @@ const connect = ({ account, brokers, name, openConnection, plugins, relays, toPe
     negotiation.connected(page)
   })
 
-  const createEvents = (server: string): BrokerEvents => ({
+  const createEvents = (problem: string): BrokerEvents => ({
     onLogin: broker => {
       if (find(broker.address)) return false
       loggedIn.set(broker.address, broker)
@@ -80,11 +80,11 @@ const connect = ({ account, brokers, name, openConnection, plugins, relays, toPe
       loggedIn.delete(broker.address)
       negotiation.disconnected(broker)
     },
-    onOutage: () => warn(`Cannot log in to the ${server}. Results come from this page and the pages it is connected to. It keeps trying.`),
+    onOutage: () => warn(`${problem}. Results come from this page and the pages it is connected to. It keeps trying.`),
     onSignal: (broker, message) => negotiation.receive(broker, message),
   })
   // Brokers learn no plugins, so that they never ask a page for films
-  const brokerLinks = brokers.map(url => new BrokerLink(url, account, { ...profile, plugins: [] }, createEvents(`broker ${url}`)))
+  const brokerLinks = brokers.map(url => new BrokerLink(url, account, { ...profile, plugins: [] }, createEvents(`Cannot log in to the broker ${url}`)))
 
   const publicLinks = new PublicLinks({ createEvents, name, own: account.address, pages, relays, trackers })
   publicLinks.open().catch((e: unknown) => warn(`This page uses no trackers and relays: ${e instanceof Error ? e.message : String(e)}`))

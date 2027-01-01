@@ -202,7 +202,7 @@ for (const [option, start] of [['relays', startRelay], ['trackers', startTracker
 
     await server.stop()
     await until(() => pages.every(({ warnings }) => warnings.length === 1))
-    expect(pages[0]?.warnings[0]).toContain(server.url)
+    expect(pages[0]?.warnings[0]).toStartWith(`Cannot find other pages through the ${option.slice(0, -1)} ${server.url}. `)
     for (const { page } of pages) expect(await ids(page)).toEqual(['1', '2', '3'])
   })
 }
