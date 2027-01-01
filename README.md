@@ -182,6 +182,22 @@ unshare -rn bun scripts/check-browser.ts
 
 It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through nothing but a local tracker, then nothing but a local relay, and then a real broker, each with a small STUN server and fake TMDB answers. It checks searches between pages with and without each server, and that pages in different rooms, or without STUN, do not connect. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
 
+**Optional check between two networks:** `scripts/check-internet.ts` is one of two sides that meet through real public servers, each in its own Chromium. Each side passes once it has a film that only the other one knows, and then stays for up to a minute until the other one has its film too. Run both with the same room, method and servers, within the `--timeout` of whichever starts first. It prints no IP addresses. If it fails, it says whether the sides were never introduced, or were introduced but could not connect directly.
+
+The workflow `browser-internet.yaml` runs side `b` on GitHub, once with trackers and once with relays. A push to `test/browser-internet` starts it, in a room named after the full hash of the pushed commit. So start side `a` first, then push:
+
+```sh
+ROOM=$(git rev-parse HEAD)
+bun scripts/check-internet.ts --room "$ROOM" --side a --method trackers --timeout 600 & TRACKERS=$!
+bun scripts/check-internet.ts --room "$ROOM" --side a --method relays --timeout 600 & RELAYS=$!
+git push origin HEAD:test/browser-internet
+wait $TRACKERS; echo "Side a with trackers: exit $?"
+wait $RELAYS; echo "Side a with relays: exit $?"
+gh run list --workflow browser-internet.yaml --commit "$ROOM"
+```
+
+The check has passed when all four sides have. To try the same commit again, start side `a` again and then use `gh run rerun`. Once the workflow is on the default branch, `gh workflow run browser-internet.yaml --ref BRANCH -f room=NAME` starts it in a room of your choice. Anybody can read the name of the room on GitHub, and whoever joins it learns the IP address of both sides.
+
 ## API Documentation
 
 ### 1. Connection & Authentication
