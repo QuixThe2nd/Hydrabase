@@ -21,10 +21,10 @@ import { RecentDials } from './RecentDials'
 export class PeerDialer {
   /** The account that the configured broker address proved to be when it last answered: `null` if it was asked but never did, `undefined` if it was not asked yet. */
   public brokerAddress: `0x${string}` | null | undefined
+  public isLoggingIn = false
 
   /** Any number of hosts can repeat the signed answer of the broker, but together they must not cause more than one login at a time and one a minute. */
   private readonly aliasLogins = new RecentDials(1)
-  private isLoggingIn = false
 
   constructor(
     private readonly account: Account,

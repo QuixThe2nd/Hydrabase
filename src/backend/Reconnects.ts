@@ -29,6 +29,11 @@ export class Reconnects extends Map<`${string}:${number}`, number> {
     super.clear()
   }
 
+  /** Whether an attempt is under way. */
+  public isRunning(hostname: `${string}:${number}`): boolean {
+    return this.has(hostname) && !this.timers.has(hostname)
+  }
+
   public isScheduled(hostname: `${string}:${number}`): boolean {
     return this.timers.has(hostname)
   }

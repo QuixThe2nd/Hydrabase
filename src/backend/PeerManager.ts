@@ -454,8 +454,9 @@ export default class PeerManager {
     const { via } = this.rtcOptions
     const isLogin = peer.socket.rtcRole === 'broker'
     const isBroker = via !== undefined && (isLogin || peer.address === this.dialer.brokerAddress)
-    // The broker can be the first to close the connection that a login replaces, so what was announced is kept until that login is over.
-    if (!isBroker || !this.connectingPeers.has(via)) {
+    const isDuringLogin = isBroker && (this.connectingPeers.has(via) || this.brokerLogins.isRunning(via) || this.dialer.isLoggingIn)
+    // That login can still take the place of this connection, so what was announced is kept until it is over.
+    if (!isDuringLogin) {
       // It stays an announcer of other peers, so that "Announced" data survives disconnections.
       this.announcedByPeer.delete(peer.address)
       this.announcedHostnamesByPeer.delete(peer.address)
@@ -464,9 +465,9 @@ export default class PeerManager {
     const hostname = normalizeHostname(peer.hostname)
     if (isBroker) {
       this.lostBrokerHostname = isLogin ? undefined : hostname
-      // Its earlier attempts no longer count, because the broker has been connected since.
-      this.brokerLogins.cancel(via)
-      this.brokerLogins.schedule(via)
+      // Its earlier attempts no longer count, because the broker has been connected since. During an attempt they do, or they could start over forever.
+      if (!isDuringLogin) this.brokerLogins.cancel(via)
+      this.retryBrokerLogin()
     } else this.reconnectAttempts.schedule(hostname)
   }
 
