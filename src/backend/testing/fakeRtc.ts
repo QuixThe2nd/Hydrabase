@@ -8,6 +8,8 @@ interface FakeRtc {
   describeCertificate: (fingerprint: string) => string
   readonly find: (sdp: string) => FakeConnection | undefined
   isBlocked: boolean
+  /** Whether no side learns an address of its own, as in a browser without a STUN server. */
+  isHidden: boolean
   readonly open: () => RtcConnection
   readonly openedCount: number
 }
@@ -47,9 +49,8 @@ class FakeConnection implements RtcConnection {
 
   readonly describe = (offer?: string) => {
     if (offer) this.other = this.network.find(offer)
-    return Promise.resolve([
-      `a=fingerprint:sha-256 ${this.fingerprint}`, 'a=ice-ufrag:abcd', `a=ice-pwd:${'a'.repeat(22)}`, 'a=candidate:1 1 UDP 1 11.0.0.1 2000 typ host',
-    ].join('\r\n'))
+    const candidates = this.network.isHidden ? [] : ['a=candidate:1 1 UDP 1 11.0.0.1 2000 typ host']
+    return Promise.resolve([`a=fingerprint:sha-256 ${this.fingerprint}`, 'a=ice-ufrag:abcd', `a=ice-pwd:${'a'.repeat(22)}`, ...candidates].join('\r\n'))
   }
 
   readonly isOpen = () => this.opened && !this.closed
@@ -68,6 +69,7 @@ export const createFakeRtc = (): FakeRtc => {
     describeCertificate: fingerprint => fingerprint,
     find: sdp => connections.get(readFingerprint(sdp)),
     isBlocked: false,
+    isHidden: false,
     open: () => {
       const connection = new FakeConnection(rtc)
       connections.set(connection.fingerprint, connection)

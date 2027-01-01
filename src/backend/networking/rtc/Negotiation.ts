@@ -112,8 +112,10 @@ export class Negotiation {
   private begin(broker: RtcPeer, route: Route, incoming?: Hello) {
     const now = Date.now()
     for (const [id, expires] of this.seen) if (expires <= now) this.seen.delete(id)
-    if (this.isFull() || this.seen.size >= 64 || this.seen.has(route.id)) return
+    const abandoned = this.pending.get(route.to)
+    if (!abandoned && this.isFull() || this.seen.size >= 64 || this.seen.has(route.id)) return
     if (this.introductions?.has(broker, route.to) && !this.introductions.attempt(broker, route.to)) return
+    if (abandoned) this.drop(abandoned)
     this.seen.set(route.id, now + 61000)
     const session: Session = { broker, deadline: setTimeout(() => this.cancel(session), 20000), isAnswering: Boolean(incoming), route, work: Promise.resolve() }
     this.pending.set(route.to, session)
@@ -130,11 +132,16 @@ export class Negotiation {
   }
 
   private cancel(session: Session) {
-    if (this.pending.get(session.route.to) !== session) return
+    if (!this.isLive(session)) return
+    this.drop(session)
+    if (!this.stopped && !this.peers.has(session.route.to)) this.introductions?.lost(session.route.to, false)
+  }
+
+  /** Ends a session without counting it as a failure. */
+  private drop(session: Session) {
     clearTimeout(session.deadline)
     this.pending.delete(session.route.to)
     session.socket?.close()
-    if (!this.stopped && !this.peers.has(session.route.to)) this.introductions?.lost(session.route.to, false)
   }
 
   private endpoint(broker: RtcPeer, signal: Signal) {
@@ -155,7 +162,8 @@ export class Negotiation {
     const current = this.pending.get(other)
     if (signal.broker !== broker.address || signal.to !== this.account.address) return
     if (signal.kind === 'hello' && !signal.reply) {
-      if (!current && checkHello(signal)) this.begin(broker, reverse(signal), signal)
+      // The other side never begins two sessions at a time, so a new one means that it gave up the one that waits here
+      if ((!current || current.isAnswering) && checkHello(signal)) this.begin(broker, reverse(signal), signal)
       return
     }
     if (!current || current.broker !== broker || signal.id !== current.route.id) return

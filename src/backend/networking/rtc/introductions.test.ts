@@ -137,6 +137,40 @@ it('tries an unreachable page three times and then reports it', async () => {
   expect([a, b].map(({ negotiation }) => negotiation.pendingCount)).toEqual([0, 0])
 })
 
+it('tries again with a page that still waits for the attempt that failed here', async () => {
+  vi.useFakeTimers()
+  const { createPage, rtc } = createNetwork()
+  rtc.isHidden = true
+  const [a, b] = [createPage('films'), createPage('films')]
+  for (const page of [a, b]) page.enter()
+  await until(() => rtc.openedCount === 1)
+  await settle()
+  rtc.isHidden = false
+  vi.advanceTimersByTime(3_000)
+  await until(() => a.direct.size + b.direct.size === 2)
+  vi.advanceTimersByTime(60_000)
+  await settle()
+  expect([a.direct.size, b.direct.size]).toEqual([1, 1])
+  expect([...a.problems, ...b.problems]).toEqual([])
+})
+
+it('reports on both sides that pages which know no address of their own are unreachable', async () => {
+  vi.useFakeTimers()
+  const { createPage, rtc } = createNetwork()
+  rtc.isHidden = true
+  const [a, b] = [createPage('films'), createPage('films')]
+  for (const page of [a, b]) page.enter()
+  for (const openedCount of [1, 2, 3]) {
+    await until(() => rtc.openedCount === openedCount)
+    await settle()
+    vi.advanceTimersByTime(3_000)
+  }
+  vi.advanceTimersByTime(60_000)
+  await settle()
+  expect(rtc.openedCount).toBe(3)
+  expect([a.problems, b.problems]).toEqual([['unreachable'], ['unreachable']])
+})
+
 it('connects again when a connection drops while both pages are still in the room', async () => {
   vi.useFakeTimers()
   const { createPage } = createNetwork()
