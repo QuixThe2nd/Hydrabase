@@ -127,7 +127,12 @@ it.each([
   const callback = nextLogin()
   peerManager.connectBack(via, '127.0.0.1')
   expect((await callback).hostname).toBe(`${peerManager.nodeConfig.hostname}:${peerManager.nodeConfig.port}`)
-  if (isRetryDue) vi.advanceTimersByTime(5000)
+  if (isRetryDue) {
+    // That login takes the place of the ordinary connection. It has to finish before the clock runs on, or it times out.
+    const due = nextLogin()
+    vi.advanceTimersByTime(5000)
+    expect(await due).toEqual(subscription)
+  }
 
   await disconnect()
   const retry = nextLogin()
