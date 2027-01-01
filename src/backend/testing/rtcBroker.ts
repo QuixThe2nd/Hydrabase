@@ -56,13 +56,56 @@ export const countLogins = (isRefused: boolean) => {
 
 export const connectionsOf = ({ peerManager }: TestNode) => peerManager.connectedPeers.map(({ address, socket }) => ({ address, login: socket.rtcRole ?? 'ordinary' as string }))
 
-/** A broker, and a node that is configured to log in to it as `via`. Names below `localhost` stand in for public ones. The clock only runs during `pass`. */
-export const startBroker = ({ advertised = 'broker.localhost', rtc = { broker: true }, via: viaHost = 'via.localhost' }: { advertised?: string; rtc?: RtcOptions; via?: string } = {}) => {
+/** What becomes of a message and of everything after it: it takes longer than either side waits, it gets lost, or not even the end of the connection passes any more. */
+export type Fate = 'late' | 'lost' | 'stalled' | undefined
+const LATE_MS = 6000
+
+/** Passes everything on to the broker, and the messages of RTC logins one by one. Returns its port. */
+const startRelay = (port: number, getFate: (message: string) => Fate): number => {
+  interface Link { fate?: Fate; headers: Record<string, string>; opened?: Promise<unknown>; path: string; upstream?: WebSocket }
+  const forward = (link: Link, message: string, send: (text: string) => void) => {
+    if (link.path.startsWith('/rtc/')) link.fate ??= getFate(message)
+    if (link.fate === 'late') setTimeout(() => send(message), LATE_MS)
+    else if (!link.fate) send(message)
+  }
+  const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
+  const relay = Bun.serve<Link>({
+    fetch: async (req, server) => {
+      const { pathname } = new URL(req.url)
+      if (!req.headers.has('upgrade')) return await fetch(`http://127.0.0.1:${port}${pathname}`)
+      const headers = Object.fromEntries([...req.headers].filter(([name]) => name.startsWith('x-')))
+      return server.upgrade(req, { data: { headers, path: pathname } }) ? undefined : new Response(null, { status: 400 })
+    },
+    hostname: '127.0.0.1',
+    port: 0,
+    websocket: {
+      close: ({ data }) => { if (data.fate !== 'stalled') data.upstream?.close() },
+      message: ({ data }, message) => forward(data, String(message), async text => {
+        await data.opened
+        data.upstream?.send(text)
+      }),
+      open: client => {
+        const upstream = new BunWebSocket(`ws://127.0.0.1:${port}${client.data.path}`, { headers: client.data.headers })
+        client.data.upstream = upstream
+        const opened = Promise.withResolvers<unknown>()
+        client.data.opened = opened.promise
+        upstream.addEventListener('open', opened.resolve)
+        upstream.addEventListener('message', ({ data }) => forward(client.data, String(data), text => client.send(text)))
+        upstream.addEventListener('close', () => { if (client.data.fate !== 'stalled') client.close() })
+      },
+    },
+  })
+  servers.push(relay)
+  return Number(relay.port)
+}
+
+/** A broker, and a node that is configured to log in to it as `via`, or through a relay that treats each message of a login as `getFate` says. Names below `localhost` stand in for public ones. The clock only runs during `pass`. */
+export const startBroker = ({ advertised = 'broker.localhost', getFate, rtc = { broker: true }, via: viaHost = 'via.localhost' }: { advertised?: string; getFate?: (message: string) => Fate; rtc?: RtcOptions; via?: string } = {}) => {
   vi.useFakeTimers()
   const broker = createTestNode({ rtc })
   const server = serve(broker, advertised)
   const { port } = broker.peerManager.nodeConfig
-  const via = `${viaHost}:${port}` as const
+  const via: Hostname = getFate ? `127.0.0.1:${startRelay(port, getFate)}` : `${viaHost}:${port}`
   const node = createTestNode({ rtc: { peers: [new Account(generatePrivateKey()).address], via } })
   serve(node)
   const ownHostname = `127.0.0.1:${node.peerManager.nodeConfig.port}` as const
