@@ -37,7 +37,7 @@ const MAX_SAVED_PEERS = 50
 const SWEEP_MS = 10_000
 /** The API client is not a peer, so it has no address that could be saved or dialled. */
 const API_HOSTNAME = 'API:0'
-/** A node uses a login as soon as it is ready, or gives up waiting for that after 5 seconds. The rest is for a slow link: ending a login that the node has taken would cost both connections. */
+/** When the broker asks over an ordinary connection whether the node has given up its login. By then it has decided, because it waits only 5 seconds for a login to be ready. */
 const UNUSED_LOGIN_MS = 30_000
 const warnIfPeerHasNewerBranchVersion = (peer: Peer): void => {
   const parsed = parseHydrabaseUserAgent(peer.userAgent)
@@ -480,8 +480,11 @@ export default class PeerManager {
   /** Keeps an ordinary connection until the node uses its RTC login. If that ends first, the ordinary connection takes its place again. */
   private holdSpare(login: Peer, ordinary: Peer): void {
     this.unusedLogins.set(login, ordinary)
-    // A node that has taken the login closes its ordinary connection. If it has done neither, it has given the login up, and only the end of that got lost.
-    setTimeout(() => { if (this.unusedLogins.get(login) === ordinary) login.socket.close() }, UNUSED_LOGIN_MS)
+    // A node that has taken the login has closed its ordinary connection, so it cannot answer this, even if the broker does not know about either yet. If it answers, it has given the login up, and only the end of that got lost. What it sent earlier proves nothing.
+    setTimeout(() => {
+      if (this.unusedLogins.get(login) !== ordinary) return
+      ordinary.ping(() => { if (this.unusedLogins.get(login) === ordinary) login.socket.close() })
+    }, UNUSED_LOGIN_MS)
   }
 
   private holdUntilUsed(login: Peer, ordinary: Peer | undefined): void {

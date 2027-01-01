@@ -79,7 +79,7 @@ export class Peer {
   private readonly HIP2_Conn_Message: HIP2_Messaging
   private readonly HIP4_Conn_Announce: HIP3_AnnouncePeers
   private lastPongedPingSentAtMs: number | undefined
-  private pendingPings = new Map<number, { time: number; timeout: NodeJS.Timeout; trace: Trace }>()
+  private pendingPings = new Map<number, { onPong: (() => void) | undefined; time: number; timeout: NodeJS.Timeout; trace: Trace }>()
   private readonly requestManager: RequestManager
   private totalLatency = 0
   private totalPongs = 0
@@ -150,6 +150,7 @@ export class Peer {
       pendingPing.trace.step(`[HIP2] Received pong ${nonce} in ${latency}ms`)
       pendingPing.trace.success()
       this.pendingPings.delete(nonce)
+      pendingPing.onPong?.()
     },
     purge_peer_cache: (_data: true, nonce: number, trace: Trace) => {
       if (this.address !== '0x0') return
@@ -241,7 +242,7 @@ export class Peer {
     }, 30_000)
     
     const id = setInterval(() => {
-      if (this.pendingPings.size > 0) {
+      if (this.pendingPings.values().some(({ onPong }) => !onPong)) {
         const trace = Trace.start(`Pinging ${socket.identity.hostname}`)
         trace.step('[HIP2] Skipping ping while previous ping is still pending')
         trace.success()
@@ -332,14 +333,21 @@ export class Peer {
     })
   }
 
-  /** Asks whether the peer is still there. Two of these in a row without an answer end the connection. */
-  public ping(): void {
+  /**
+   * Asks whether the peer is still there. Two of these in a row without an answer end the connection.
+   * One with `onPong` is extra: it reports its own answer, but it does not count if there is none, and the regular ones do not wait for it.
+   */
+  public ping(onPong?: () => void): void {
     const nonce = this.nonce++
     const time = Number(new Date())
     const trace = Trace.start(`Pinging ${this.hostname}`)
     const timeout = setTimeout(() => {
       if (!this.pendingPings.has(nonce)) return
       this.pendingPings.delete(nonce)
+      if (onPong) {
+        trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; not counting it, because this was an extra ping`)
+        return
+      }
       const timeoutThreshold = 2
       this.consecutivePingTimeouts = Math.min(timeoutThreshold, this.consecutivePingTimeouts + 1)
       if (this.consecutivePingTimeouts < timeoutThreshold) {
@@ -352,7 +360,7 @@ export class Peer {
       warn('WARN:', `[PEER][TIMEOUT] Ping timeout threshold reached for peer ${this.username} (${this.address}) on ${this.hostname} via ${this.type}. Disconnecting.`)
       this.socket.close()
     }, Peer.PING_TIMEOUT_MS)
-    this.pendingPings.set(nonce, { time, timeout, trace })
+    this.pendingPings.set(nonce, { onPong, time, timeout, trace })
     // Gather all connected peer hostnames except self
     const peers = this.socket.rtcRole ? [] : this.peers.connectedPeers
       .filter(p => !p.socket.accountOnly && p.hostname !== this.hostname)
