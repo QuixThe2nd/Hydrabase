@@ -18,6 +18,19 @@ it.each(['localhost', '127.0.0.1', '10.0.0.2', '::ffff:127.0.0.1', '169.254.169.
   expect(() => remoteSdp({ ...offer, candidates: [{ ...offer.candidates[0], ip }] }, 'offer', false)).toThrow()
 })
 
+it.each([
+  { first: '10.0.0.0', last: '10.255.255.255', outside: ['9.255.255.255', '11.0.0.0'] },
+  { first: '100.64.0.0', last: '100.127.255.255', outside: ['100.63.255.255', '100.128.0.0'] },
+  { first: '172.16.0.0', last: '172.31.255.255', outside: ['172.15.255.255', '172.32.0.0'] },
+  { first: '192.88.99.0', last: '192.88.99.255', outside: ['192.88.98.255', '192.88.100.0'] },
+  { first: '198.18.0.0', last: '198.19.255.255', outside: ['198.17.255.255', '198.20.0.0'] },
+  { first: '224.0.0.0', last: '255.255.255.255', outside: ['223.255.255.255'] },
+])('rejects exactly the special range from $first to $last', ({ first, last, outside }) => {
+  const connect = (ip: string) => remoteSdp({ ...offer, candidates: [{ ...offer.candidates[0], ip }] }, 'offer', false)
+  for (const ip of [first, last]) expect(() => connect(ip)).toThrow('Unsafe RTC target')
+  for (const ip of outside) expect(connect(ip)).toContain(` ${ip} 41000 `)
+})
+
 it('rejects injected SDP, excessive candidates, privileged ports and non-local loopback mode', () => {
   for (const patch of [{ fingerprint: `${fingerprint}\r\na=setup:active` }, { candidates: Array(9).fill(offer.candidates[0]) }, { candidates: [{ ...offer.candidates[0], port: 53 }] }]) {
     expect(() => remoteSdp({ ...offer, ...patch }, 'offer', false)).toThrow()

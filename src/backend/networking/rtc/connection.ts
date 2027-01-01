@@ -1,0 +1,23 @@
+/**
+ * A WebRTC connection with one ordered, reliable data channel, as far as `RtcSocket` needs it.
+ * Nodes run node-datachannel and browsers their own RTCPeerConnection.
+ */
+export interface RtcConnection {
+  /** Takes the answer to the own offer. */
+  readonly accept: (answer: string) => Promise<void>
+  /** How many bytes wait to be sent. */
+  readonly buffered: () => number
+  readonly close: () => void
+  /** The own description once all its candidates are known: an answer to `offer`, or an offer without one. */
+  readonly describe: (offer?: string) => Promise<string>
+  readonly isOpen: () => boolean
+  readonly onClose: (handler: () => void) => void
+  /** Nothing arrives before the handler of `onOpen` has run. */
+  readonly onMessage: (handler: (message: unknown) => void) => void
+  /** `remoteFingerprint` is the SHA-256 fingerprint of the certificate that the other side has proved to own. */
+  readonly onOpen: (handler: (remoteFingerprint: string | undefined) => void) => void
+  readonly send: (text: string) => void
+}
+
+/** Both sides name the channel like this themselves, so neither accepts a channel that the other one opens. */
+export const CHANNEL = { id: 0, label: 'hydrabase' } as const

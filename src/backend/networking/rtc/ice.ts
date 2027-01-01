@@ -1,17 +1,18 @@
-import { BlockList, isIPv4 } from 'node:net'
 import z from 'zod'
 
 export const MAX_MESSAGE = 4 * 1024 * 1024
 
+const toNumber = (ip: string) => ip.split('.').reduce((value, part) => value * 256 + Number(part), 0)
+
 // Conservative IPv4 subset. No names, transition mechanisms, alternate IP spellings or related addresses.
-const special = new BlockList()
-for (const [base, bits] of [
+const special = ([
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
   ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
-] as const) special.addSubnet(base, bits)
+] as const).map(([base, bits]) => ({ end: toNumber(base) + 2 ** (32 - bits), start: toNumber(base) }))
+const isSpecial = (ip: string) => special.some(({ end, start }) => toNumber(ip) >= start && toNumber(ip) < end)
 
-const allowed = (ip: string, local: boolean) => local ? ip === '127.0.0.1' : isIPv4(ip) && !special.check(ip)
+const allowed = (ip: string, local: boolean) => local ? ip === '127.0.0.1' : z.ipv4().safeParse(ip).success && !isSpecial(ip)
 const Candidate = z.strictObject({
   ip: z.ipv4(), port: z.int().min(1024).max(65535), priority: z.int().positive().max(2147483647), type: z.enum(['host', 'srflx', 'relay'])
 })

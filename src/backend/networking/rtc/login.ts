@@ -4,11 +4,12 @@ import type { Identity } from '../../../types/hydrabase'
 import type { Account } from '../../crypto/Account'
 
 import { Trace } from '../../../utils/trace'
+import { utf8Length } from '../../../utils/utf8Length'
 import { Signature } from '../../crypto/Signature'
-import { IdentitySchema } from '../../protocol/HIP1_Identity'
+import { profileFields } from '../../protocol/HIP1_Identity/profile'
 
 export const Address = z.string().regex(/^0x[0-9a-f]{40}$/u).transform(address => address as Account['address'])
-export const Profile = z.lazy(() => IdentitySchema.omit({ hostname: true }).extend({ address: Address, userAgent: z.string().max(128) }).strict())
+export const Profile = z.strictObject({ ...profileFields, address: Address, userAgent: z.string().max(128) })
 export type Profile = z.infer<typeof Profile>
 export const accountIdentity = (profile: Profile): Identity => ({ ...profile, bio: profile.bio, hostname: `${profile.address}:0` })
 /** Where to log in to the RTC broker, and as whom. */
@@ -45,7 +46,7 @@ export const clientLogin = (account: Account, broker: string, own: Profile) => {
       expected = 'ready'
       return message === ACCEPTED && CONFIRMED
     }
-    if (Buffer.byteLength(message) > 4096) return false
+    if (utf8Length(message) > 4096) return false
     const { challenge, signature } = Challenge.parse(JSON.parse(message))
     if (!verify(broker, challengeText(broker, account.address, nonce, challenge), signature)) return false
     expected = 'accepted'
@@ -68,7 +69,7 @@ export class BrokerLogin {
   /** Returns the answer to the proof, then who has logged in once the node confirms that, or `undefined` if the node may not say this now. */
   respond(message: string): Identity | string | undefined {
     if (this.proven) return message === CONFIRMED ? this.proven : undefined
-    if (Buffer.byteLength(message) > 16384) return undefined
+    if (utf8Length(message) > 16384) return undefined
     const { profile, signature } = Login.parse(JSON.parse(message))
     if (profile.address !== this.address || !verify(this.address, loginText(this.account.address, this.nonce, this.challenge, profile), signature)) return undefined
     this.proven = accountIdentity(profile)

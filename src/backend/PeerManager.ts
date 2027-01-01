@@ -18,6 +18,7 @@ import { BRANCH } from './branch'
 import { buildFailureNotice, ConnectionFailures } from './ConnectionFailures'
 import { authenticatedPeers, normalizeHostname } from './networking/authenticatedPeers'
 import { Negotiation } from './networking/rtc/Negotiation'
+import { openNodeConnection } from './networking/rtc/nodeConnection'
 import { isAllowedPeer, isPeerHostname } from './networking/utils'
 import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
@@ -101,7 +102,7 @@ export default class PeerManager {
     const broker = rtcOptions.via ? { hostname: rtcOptions.via, profile } : undefined
     this.dialer = new PeerDialer(account, this.knownPeers, metadataManager, nodeConfig, this.peers, utpSocket, broker)
     this.messages = new PeerMessages(account, this.peers)
-    this.rtc = new Negotiation(account, profile, rtcOptions, this.peers, socket => {
+    this.rtc = new Negotiation(account, profile, rtcOptions, this.peers, () => openNodeConnection(rtcOptions), socket => {
       const trace = Trace.start('Authenticated RTC peer')
       if (this.addSocket(socket, trace)) trace.success()
     })
