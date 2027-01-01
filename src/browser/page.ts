@@ -14,8 +14,9 @@ import { RequestSchema } from '../types/hydrabase-schemas'
 import { createLimit } from './limit'
 import { createMemoryStore } from './memoryStore'
 import { PagePeer } from './PagePeer'
-import { checkPlugin } from './plugins'
+import { checkPlugin, findSearchTypes } from './plugins'
 import { joinRoom } from './room'
+import { createMeter, type HydrabaseStatus } from './status'
 import TMDB from './TMDB'
 
 const KEY_ADVICE = "TMDB has no key of this website, so it uses public keys that belong to others. They can be limited or withdrawn at any time. Get your own at https://www.themoviedb.org/settings/api and pass it: new TMDB('your key')"
@@ -29,6 +30,8 @@ export interface Hydrabase {
   readonly peerCount: number
   /** Returns what the plugins of this page find, merged with the answers of connected pages. */
   readonly search: <T extends Request['type']>(type: T, query: string) => Promise<Response<T>>
+  /** What can be known about this page and its connections right now. */
+  readonly status: () => HydrabaseStatus
 }
 
 export interface HydrabaseOptions {
@@ -69,30 +72,41 @@ const parse = <T>(schema: z.ZodType<T>, input: unknown): T => {
 
 const warnInConsole = (message: string) => { globalThis.console.warn(`[Hydrabase] ${message}`) }
 
-/** A plain object instead of a class, because a website may print it, and the account holds a private key. */
-export const createPage = (options: HydrabaseOptions, openConnection: (iceServers: RTCIceServer[]) => RtcConnection): Hydrabase => {
-  const { brokers, plugins, relays, room, trackers } = parse(Options, options)
-  const hasServers = brokers.length + relays.length + trackers.length > 0
+const readOptions = (options: HydrabaseOptions) => {
+  const { room, ...parsed } = parse(Options, options)
+  const hasServers = parsed.brokers.length + parsed.relays.length + parsed.trackers.length > 0
   if (hasServers && room === undefined) throw new TypeError('Pages only find each other if they name a room')
   const { iceServers = [], onWarning = warnInConsole } = options
   // Later, so that a handler that throws is reported like any other error of the website, and breaks nothing here
   const warn = (message: string) => queueMicrotask(() => onWarning(message))
-  if (plugins.some(plugin => plugin instanceof TMDB && plugin.usesSharedKeys)) warn(KEY_ADVICE)
+  if (parsed.plugins.some(plugin => plugin instanceof TMDB && plugin.usesSharedKeys)) warn(KEY_ADVICE)
+  return { ...parsed, iceServers, room: hasServers ? room : undefined, warn }
+}
+
+/** A plain object instead of a class, because a website may print it, and the account holds a private key. */
+export const createPage = (options: HydrabaseOptions, openConnection: (iceServers: RTCIceServer[]) => RtcConnection): Hydrabase => {
+  const { brokers, iceServers, plugins, relays, room, trackers, warn } = readOptions(options)
 
   const store = createMemoryStore(DEFAULT_FORMULAS.pluginConfidence)
   const metadata = new MetadataManager(plugins.map(plugin => checkPlugin(plugin, warn)), store, DEFAULT_SOUL_ID_CUTOFF)
   const node = new Node(metadata, DEFAULT_FORMULAS)
   const expiry = startFilmExpiry(store)
   const maySearchForAnyone = createLimit(MAX_SEARCHES_FOR_OTHERS_PER_MINUTE)
+  const meter = createMeter(findSearchTypes(plugins))
 
-  const joined = !hasServers || room === undefined ? undefined : joinRoom({
-    account: new Account(generatePrivateKey()),
+  const account = new Account(generatePrivateKey())
+  const joined = room === undefined ? undefined : joinRoom({
+    account,
     brokers,
     name: room,
     openConnection: () => openConnection(iceServers),
     plugins: plugins.map(({ id }) => id),
     relays,
-    toPeer: socket => new PagePeer(socket, store, metadata.installedPlugins, (type, query) => node.search(type, query, false), maySearchForAnyone),
+    toPeer: socket => {
+      const peer = new PagePeer(socket, store, metadata.installedPlugins, (type, query) => node.search(type, query, false), maySearchForAnyone)
+      socket.onClose(() => meter.keep(peer.status))
+      return peer
+    },
     trackers,
     warn,
   })
@@ -104,19 +118,19 @@ export const createPage = (options: HydrabaseOptions, openConnection: (iceServer
     }, address => pages.get(address)?.historicConfidence ?? 0)
   }
 
-  let isClosed = false
   return {
     close: () => {
-      isClosed = true
+      meter.close()
       clearInterval(expiry)
       joined?.close()
       return Promise.resolve()
     },
     get peerCount() { return joined?.pages.size ?? 0 },
     search: async (type, query) => {
-      if (isClosed) throw new Error('This Hydrabase is closed')
+      if (meter.isClosed) throw new Error('This Hydrabase is closed')
       parse(RequestSchema, { query, type })
       return await node.search(type, query)
     },
+    status: () => ({ ...joined && { address: account.address }, ...meter.read([...joined?.pages.values() ?? []].map(({ status }) => status)) }),
   }
 }

@@ -260,7 +260,7 @@ it('refuses options and searches that cannot work, and says what is wrong', asyn
 })
 
 it('shows no private key when a website prints it', () => {
-  const { page } = open()
-  expect(Object.keys(page).sort()).toEqual(['close', 'peerCount', 'search'])
-  expect(Bun.inspect(page, { depth: 10 })).not.toMatch(/privKey|Uint8Array|account/u)
+  const { page } = open({ room: 'films', trackers: ['ws://127.0.0.1:9'] })
+  expect(Object.keys(page).sort()).toEqual(['close', 'peerCount', 'search', 'status'])
+  for (const printed of [page, page.status()]) expect(Bun.inspect(printed, { depth: 10 })).not.toMatch(/privKey|Uint8Array|account/u)
 })

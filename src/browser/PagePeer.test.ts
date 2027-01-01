@@ -156,3 +156,14 @@ it('goes on when a search of its own fails', async () => {
   expect(stranger.received).toEqual([{ nonce: 3, payload: { response: [] } }])
   expect(peer.exchangesFilms).toBe(false)
 })
+
+it('counts the bytes of all that it sends and receives, which are more than the characters', async () => {
+  const { peer, stranger } = connect()
+  const ping = JSON.stringify({ nonce: 1, ping: { note: 'é', time: 1 } })
+  stranger.sendText(ping)
+  await settle()
+  const pong = JSON.stringify({ nonce: 1, pong: { peers: [], time: START } })
+  expect(peer.status).toMatchObject({ totalDL: ping.length + 1, totalUL: pong.length, uptimeMs: 0 })
+  vi.advanceTimersByTime(3_000)
+  expect(peer.status.uptimeMs).toBe(3_000)
+})
