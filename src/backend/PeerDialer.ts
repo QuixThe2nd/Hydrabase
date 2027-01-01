@@ -4,6 +4,7 @@ import type { Config, Identity as SharedIdentity, Socket } from '../types/hydrab
 import type { Trace } from '../utils/trace'
 import type { Account } from './crypto/Account'
 import type MetadataManager from './metadata'
+import type { Profile } from './networking/rtc/login'
 import type { PeerMap } from './PeerMap'
 import type { Identity } from './protocol/HIP1_Identity'
 import type { Stranger } from './StrangerDials'
@@ -23,6 +24,7 @@ export class PeerDialer {
     private readonly nodeConfig: Config['node'],
     private readonly peers: PeerMap,
     private readonly utpSocket: null | UTPSocket,
+    private readonly broker?: { hostname: string; profile: Profile },
   ) {}
 
   /** `stranger` is who named this host, unless this node chose to dial it by itself. */
@@ -45,6 +47,14 @@ export class PeerDialer {
     if (identityRefusal) {
       trace.step(`[PEERS][CONNECT] ${identityRefusal}`)
       return trace.softFail(identityRefusal)
+    }
+
+    if (!stranger && this.broker?.hostname === hostname) {
+      try {
+        const socket = await WebSocketClient.init({ ...identity, bio: identity.bio }, this.account, this.nodeConfig, this.broker.profile.plugins, trace, this.broker.profile)
+        trace.success()
+        return socket
+      } catch { return trace.softFail('RTC broker handshake failed') }
     }
 
     trace.step(`[PEERS][CONNECT] Attempting primary transport: ${preferTransport}`)

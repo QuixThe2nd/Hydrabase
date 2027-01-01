@@ -190,6 +190,7 @@ export interface RuntimeConfigUpdate {
 }
 
 export interface Socket {
+  readonly accountOnly?: boolean
   readonly close: () => void
   readonly identity: Identity
   readonly onClose: (handler: () => void) => void

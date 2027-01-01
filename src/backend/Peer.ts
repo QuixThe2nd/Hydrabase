@@ -261,7 +261,7 @@ export class Peer {
       this.pendingPings.set(nonce, { time, timeout, trace })
       // Gather all connected peer hostnames except self
       const peers = this.peers.connectedPeers
-        .filter(p => p.hostname !== this.hostname)
+        .filter(p => !p.socket.accountOnly && p.hostname !== this.hostname)
         .map(p => p.hostname)
       this.send({ nonce, ping: { peers, time } }, trace)
       trace.step(`[HIP2] Waiting for pong ${nonce}`)

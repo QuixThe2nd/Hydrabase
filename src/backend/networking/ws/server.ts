@@ -9,18 +9,23 @@ import { logContext, warn, withTelemetryContext } from '../../../utils/log'
 import { Trace } from '../../../utils/trace'
 import { type Identity, verifyClient } from '../../protocol/HIP1_Identity'
 import { isSignedForAnyHostname } from '../../protocol/HIP1_Identity/loginProof'
+import { Address, BrokerLogin, READY } from '../rtc/login'
 
 const MAX_PLUGIN_COUNT = 32
 const MAX_PLUGIN_LENGTH = 128
 
 export type WebSocketData = Identity & {
+  accountOnly?: boolean
   conn?: WebSocketServerConnection
+  deadline?: NodeJS.Timeout
   isOpened: boolean
+  login?: BrokerLogin
   telemetry?: HydrabaseTelemetryContext
   trace: Trace
 }
 
 export class WebSocketServerConnection implements Socket {
+  get accountOnly() { return Boolean(this.socket.data.accountOnly) }
   get identity(): SharedIdentity {
     return {
       address: this.socket.data.address,
@@ -59,8 +64,39 @@ export class WebSocketServerConnection implements Socket {
   }
 }
 
+const pending = new Set<Bun.ServerWebSocket<WebSocketData>>()
+
+const register = async (ws: Bun.ServerWebSocket<WebSocketData>, peerManager: PeerManager) => {
+  const conn = new WebSocketServerConnection(ws)
+  ws.data = { ...ws.data, conn, isOpened: true }
+  try {
+    if (await peerManager.add(conn, ws.data.trace)) ws.data.trace.success()
+  } catch (error) {
+    ws.data.trace.fail(error instanceof Error ? error.message : String(error))
+    conn.close()
+  }
+}
+
+const completeLogin = (ws: Bun.ServerWebSocket<WebSocketData>, manager: PeerManager, message: Buffer | string) => {
+  if (!pending.delete(ws)) return ws.terminate()
+  clearTimeout(ws.data.deadline)
+  try {
+    const profile = typeof message === 'string' && ws.data.login?.accept(message)
+    if (!profile || manager.has(profile.address)) return ws.terminate()
+    ws.data = { ...profile, accountOnly: true, isOpened: false, trace: ws.data.trace }
+    ws.send(READY)
+    return register(ws, manager)
+  } catch { return ws.terminate() }
+}
+
 export const websocketHandlers = (peerManager: PeerManager) => ({
   close(ws: Bun.ServerWebSocket<WebSocketData>) {
+    if (ws.data.login) {
+      clearTimeout(ws.data.deadline)
+      pending.delete(ws)
+      ws.data.trace.softFail('RTC login rejected')
+      return
+    }
     withTelemetryContext(ws.data.telemetry ?? {}, () => {
       logContext('WS', () => {
         ws.data = { ...ws.data, isOpened: false }
@@ -70,7 +106,8 @@ export const websocketHandlers = (peerManager: PeerManager) => ({
   },
   data: {} as WebSocketData,
   message: (ws: Bun.ServerWebSocket<WebSocketData>, message: Buffer<ArrayBuffer> | string) => {
-    withTelemetryContext(ws.data.telemetry ?? {}, () => {
+    if (ws.data.login) return completeLogin(ws, peerManager, message)
+    return withTelemetryContext(ws.data.telemetry ?? {}, () => {
       logContext('WS', () => {
         if (typeof message !== 'string') return
         ws.data.conn?._handleMessage(message)
@@ -78,20 +115,26 @@ export const websocketHandlers = (peerManager: PeerManager) => ({
     })
   },
   open: (ws: Bun.ServerWebSocket<WebSocketData>) => {
-    withTelemetryContext(ws.data.telemetry ?? {}, () => {
-      logContext('WS', async () => {
-        const conn = new WebSocketServerConnection(ws)
-        ws.data = { ...ws.data, conn, isOpened: true }
-        try {
-          if (await peerManager.add(conn, ws.data.trace)) ws.data.trace.success()
-        } catch (error) {
-          ws.data.trace.fail(error instanceof Error ? error.message : String(error))
-          conn.close()
-        }
-      })
+    if (ws.data.login) {
+      if (pending.size >= 32) return ws.terminate()
+      pending.add(ws)
+      ws.data.deadline = setTimeout(() => ws.terminate(), 5000)
+      ws.send(ws.data.login.request())
+      return undefined
+    }
+    return withTelemetryContext(ws.data.telemetry ?? {}, () => {
+      logContext('WS', () => register(ws, peerManager))
     })
   }
 })
+
+const upgradeBroker = (server: Bun.Server<WebSocketData>, req: Request, account: Account, trace: Trace, manager: PeerManager) => {
+  const [, , , user, nonce] = new URL(req.url).pathname.split('/')
+  const address = Address.safeParse(user).data
+  if (!manager.rtcOptions.broker || !address || address === account.address || manager.has(address) || !nonce || !/^[a-f0-9-]{36}$/u.test(nonce) || pending.size >= 32) return false
+  const login = new BrokerLogin(account, address, nonce)
+  return server.upgrade(req, { data: { address, hostname: `${address}:0`, isOpened: false, login, plugins: [], trace, userAgent: '', username: '' } })
+}
 
 const VERIFY_TIMEOUT_MS = 15_000
 
@@ -114,6 +157,11 @@ export const handleConnection = async (
   req.headers.forEach((value, key) => {
     headers[key.toLowerCase()] = value
   })
+  if (new URL(req.url).pathname.startsWith('/rtc/1/')) {
+    if (account && !('x-api-key' in headers || 'sec-websocket-protocol' in headers) && upgradeBroker(server, req, account, trace, peerManager)) return undefined
+    trace.softFail('RTC unavailable')
+    return { res: [403, 'RTC unavailable'] }
+  }
   const rawPlugins = headers['x-plugins'] ?? ''
   const plugins = rawPlugins
     .split(',')

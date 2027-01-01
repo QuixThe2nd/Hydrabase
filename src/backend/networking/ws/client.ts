@@ -7,16 +7,19 @@ import { proveClient } from '../../protocol/HIP1_Identity'
 import { signLoginProof } from '../../protocol/HIP1_Identity/loginProof'
 import { EarlyMessages } from '../EarlyMessages'
 import { fetchPeer } from '../peerFetch'
+import { clientLogin, type Profile } from '../rtc/login'
 
 export default class WebSocketClient implements Socket {
   private static readonly OPEN_TIMEOUT_MS = 30_000
 
+  get isBroker() { return Boolean(this.brokerProfile) }
   private closeHandlers: (() => void)[] = []
   private readonly early: EarlyMessages
   private isOpened = false
   private messageHandlers: ((message: string) => void)[] = []
   private retryQueue: (() => void)[] = []
   private socket!: WebSocket
+
   private trace: Trace
 
   private constructor(
@@ -26,14 +29,15 @@ export default class WebSocketClient implements Socket {
     private readonly localPlugins: string[],
     trace: Trace,
     private readonly onOpen: () => void,
-    private readonly onFail: (error: Error) => void
+    private readonly onFail: (error: Error) => void,
+    private readonly brokerProfile?: Profile,
   ) {
     this.trace = trace
     this.early = new EarlyMessages(this.close)
     this._connect()
   }
 
-  static init = (identity: Identity, account: Account, node: Config['node'], localPlugins: string[], trace: Trace): Promise<WebSocketClient> => new Promise<WebSocketClient>((res, rej) => {
+  static init = (identity: Identity, account: Account, node: Config['node'], localPlugins: string[], trace: Trace, brokerProfile?: Profile): Promise<WebSocketClient> => new Promise<WebSocketClient>((res, rej) => {
     let settled = false
     const socket = new WebSocketClient(identity, account, node, localPlugins, trace, () => {
       if (settled) return
@@ -43,7 +47,7 @@ export default class WebSocketClient implements Socket {
       if (settled) return
       settled = true
       rej(error)
-    })
+    }, brokerProfile)
   })
 
   public readonly close = () => {
@@ -72,27 +76,31 @@ export default class WebSocketClient implements Socket {
   // eslint-disable-next-line max-lines-per-function
   private _connect() {
     this.trace.step('Connecting')
-    const authHeaders = this.createLoginHeaders()
+    const login = this.brokerProfile && clientLogin(this.account, this.identity.address, this.brokerProfile)
+    const path = login ? `/rtc/1/${this.account.address}/${login.nonce}` : ''
+    const authHeaders = login ? {} : this.createLoginHeaders()
     const BunWebSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket
-    this.socket = new BunWebSocket(`ws://${this.identity.hostname}`, {
+    this.socket = new BunWebSocket(`ws://${this.identity.hostname}${path}`, {
       headers: authHeaders,
     })
+    const timeout = login ? 5000 : WebSocketClient.OPEN_TIMEOUT_MS
     const openTimeout = setTimeout(() => {
       if (!this.isOpened) {
-        this.trace.step(`Connection timed out after ${WebSocketClient.OPEN_TIMEOUT_MS / 1000}s`)
+        this.trace.step(`Connection timed out after ${timeout / 1000}s`)
         this.trace.fail('Connection timed out')
         this.socket.close()
-        this.onFail(new Error(`WebSocket connection timeout after ${WebSocketClient.OPEN_TIMEOUT_MS}ms`))
+        this.onFail(new Error(`WebSocket connection timeout after ${timeout}ms`))
       }
-    }, WebSocketClient.OPEN_TIMEOUT_MS)
-    this.socket.addEventListener('open', () => {
+    }, timeout)
+    const ready = () => {
       clearTimeout(openTimeout)
       this.trace.step('Connected')
       this.trace.success()
       this.isOpened = true
       this._flushQueue()
       this.onOpen()
-    })
+    }
+    if (!login) this.socket.addEventListener('open', ready)
     this.socket.addEventListener('close', ev => {
       clearTimeout(openTimeout)
       const reason = ev.reason ?? 'Connection closed'
@@ -101,7 +109,7 @@ export default class WebSocketClient implements Socket {
       this.trace.fail(`${reason}${codeInfo}`)
       this.isOpened = false
       this.early.drop()
-      if (ev.code !== 1000) this.onFail(new Error(`${reason}${codeInfo}`))
+      if (ev.code !== 1000 || login) this.onFail(new Error(`${reason}${codeInfo}`))
       for (const handler of this.closeHandlers) handler()
     })
     this.socket.addEventListener('error', err => {
@@ -110,7 +118,7 @@ export default class WebSocketClient implements Socket {
       this.trace.step(`Connection failed: ${errorMsg}`)
       this.trace.fail(errorMsg)
       
-      if (errorMsg.includes('Expected 101 status code') || errorMsg.includes('status code')) {
+      if (!login && (errorMsg.includes('Expected 101 status code') || errorMsg.includes('status code'))) {
         this._fetchRejectionReason()
       }
       
@@ -118,6 +126,15 @@ export default class WebSocketClient implements Socket {
       this.onFail(new Error(errorMsg || 'WebSocket connection failed'))
     })
     this.socket.addEventListener('message', message => {
+      if (login && !this.isOpened) {
+        try {
+          const answer = typeof message.data === 'string' && login.respond(message.data)
+          if (answer === true) ready()
+          else if (answer) this.socket.send(answer)
+          else this.close()
+        } catch { this.close() }
+        return
+      }
       if (this.messageHandlers.length === 0) this.early.hold(message.data)
       this.messageHandlers.forEach(handler => {
         handler(message.data)

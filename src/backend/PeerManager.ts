@@ -7,6 +7,7 @@ import type { Account } from './crypto/Account'
 import type { Repositories } from './db'
 import type MetadataManager from './metadata'
 import type { Ask } from './networking/http'
+import type { RtcOptions } from './networking/rtc/options'
 import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 // @ts-expect-error: This is supported by bun
@@ -23,6 +24,7 @@ import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
 import { PeerMessages } from './PeerMessages'
 import { type OwnAnswers, searchPeers } from './peerSearch'
+import { USER_AGENT } from './protocol/HIP1_Identity'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
 import { type Stranger, StrangerDials } from './StrangerDials'
@@ -84,9 +86,12 @@ export default class PeerManager {
     private readonly runtimeSettings: RuntimeSettingsManager,
     private readonly search: <T extends Request['type']>(type: T, query: string, searchPeers?: boolean) => Promise<Response<T>>,
     public readonly nodeConfig: Config['node'],
-    utpSocket: null | UTPSocket
+    utpSocket: null | UTPSocket,
+    readonly rtcOptions: RtcOptions = {},
   ) {
-    this.dialer = new PeerDialer(account, this.knownPeers, metadataManager, nodeConfig, this.peers, utpSocket)
+    const profile = { address: account.address, bio: nodeConfig.bio, plugins: metadataManager.installedPlugins.map(plugin => plugin.id), userAgent: USER_AGENT, username: nodeConfig.username }
+    const broker = rtcOptions.via ? { hostname: rtcOptions.via, profile } : undefined
+    this.dialer = new PeerDialer(account, this.knownPeers, metadataManager, nodeConfig, this.peers, utpSocket, broker)
     this.messages = new PeerMessages(account, this.peers)
     setInterval(() => {
       this.messages.dropExpired()
@@ -221,9 +226,11 @@ export default class PeerManager {
         trace.fail(err instanceof Error ? err.message : String(err))
       }
     }
-    await Promise.all(bootstrapPeers.map(hostname => connect(hostname as `${string}:${number}`, Trace.start(`[PEERS] Connecting to bootstrap peer ${hostname}`))))
+    const initial = new Set(bootstrapPeers)
+    if (this.rtcOptions.via) initial.add(this.rtcOptions.via)
+    await Promise.all([...initial].map(hostname => connect(hostname as `${string}:${number}`, Trace.start(`[PEERS] Connecting to bootstrap peer ${hostname}`))))
     // Older versions saved the API client as a peer.
-    for (const hostname of cachedPeers) if (hostname && hostname !== API_HOSTNAME && !bootstrapPeers.includes(hostname)) {
+    for (const hostname of cachedPeers) if (hostname && hostname !== API_HOSTNAME && !initial.has(hostname)) {
       await connect(hostname, Trace.start(`[PEERS] Connecting to cached peer ${hostname}`))
     }
   }
@@ -313,12 +320,16 @@ export default class PeerManager {
     this.peers.set(address, peer)
     if (address === '0x0') this.notifyApiConnected()
     else {
-      this.syncPeerAnnouncements(peer, trace)
+      if (!socket.accountOnly) this.syncPeerAnnouncements(peer, trace)
       this.notifyPeerConnected(peer)
       const connectTrace = Trace.start(`[PEERS] Sending connect message to ${username}`)
       this.createAndSendMessage(address, this.nodeConfig.connectMessage, connectTrace)
       connectTrace.success()
-      this.savePeers()
+      if (!socket.accountOnly) this.savePeers()
+    }
+    if (socket.accountOnly) {
+      this.messages.deliverTo(peer, history)
+      return
     }
     const normalizedHostname = normalizeHostname(hostname)
     this.knownPeers.add(normalizedHostname)
@@ -358,7 +369,7 @@ export default class PeerManager {
     trace.success()
 
     this.removePeer(peer)
-    if (peer.hostname !== API_HOSTNAME) this.reconnectAttempts.schedule(normalizeHostname(peer.hostname))
+    if (!peer.socket.accountOnly && peer.hostname !== API_HOSTNAME) this.reconnectAttempts.schedule(normalizeHostname(peer.hostname))
   }
 
   private hasSatisfiedConnection(normalizedHostname: `${string}:${number}`): boolean {
@@ -460,13 +471,13 @@ export default class PeerManager {
 
   /** Moves the connected peers to the end of the saved list, so the offline ones that connected longest ago are dropped first. */
   private savePeers(): void {
-    const connected = this.connectedPeers.map(({ hostname }) => hostname)
+    const connected = this.connectedPeers.filter(peer => !peer.socket.accountOnly).map(({ hostname }) => hostname)
     const offline = this.repos.wsServer.getAll().filter(hostname => hostname !== API_HOSTNAME && !connected.includes(hostname))
     this.repos.wsServer.replaceAll([...offline, ...connected].slice(-MAX_SAVED_PEERS))
   }
 
   private syncPeerAnnouncements(peer: Peer, trace: Trace): void {
-    const peersToSync = this.connectedPeers.filter(({ address }) => address !== peer.address)
+    const peersToSync = this.connectedPeers.filter(other => !other.socket.accountOnly && other.address !== peer.address)
     if (peersToSync.length === 0) return
 
     const syncTrace = trace.child(`[HIP3] Syncing ${peersToSync.length} peer announcement${peersToSync.length === 1 ? '' : 's'} for ${peer.username}`)

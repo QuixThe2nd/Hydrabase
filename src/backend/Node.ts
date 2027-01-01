@@ -18,6 +18,7 @@ import { createTMDB } from './metadata/plugins/TMDB'
 import { authenticatedPeers } from './networking/authenticatedPeers'
 import { DHT_Node } from './networking/dht'
 import { startServer } from './networking/http'
+import { rtcOptions } from './networking/rtc/options'
 import { requestPort } from './networking/upnp'
 import { UTPClient } from './networking/utp/client'
 import PeerManager from './PeerManager'
@@ -134,7 +135,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
     Trace.start('[UTP] Native UTP unavailable, falling back to TCP transport').softFail('UTP disabled for this runtime')
     CONFIG.node.preferTransport = 'TCP'
   }
-  const peerManager = new PeerManager(account, metadataManager, repos, runtimeSettings, (type, query, searchPeers) => node.search(type, query, searchPeers), CONFIG.node, utpSocket)
+  const peerManager = new PeerManager(account, metadataManager, repos, runtimeSettings, (type, query, searchPeers) => node.search(type, query, searchPeers), CONFIG.node, utpSocket, rtcOptions(process.env))
   peerManager.onApiConnected(() => {
     const {apiPeer} = peerManager
     if (!apiPeer) return
