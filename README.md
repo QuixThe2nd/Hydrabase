@@ -113,6 +113,14 @@ C sees subscriptions, timing and ordinary peer traffic on its own connections. W
 
 Limits: 32 simultaneous broker logins (5 seconds each), 256 subscriptions by connection, 32 control frames per connection per minute, 6 KiB per frame, 4 pending sessions per endpoint, 20 seconds per attempt. Keep clocks within 30 seconds; nodes remember up to 64 session IDs for 61 seconds. Each side shares at most 8 public IPv4 UDP candidates on ports 1024–65535, never LAN addresses, related addresses or DNS names. IPv6-only and UDP-blocked networks are unsupported. `HYDRABASE_RTC_LOOPBACK_ONLY=true` is for isolated tests only: both endpoints use only 127.0.0.1, C must be at 127.0.0.1 and no ICE servers may be configured. Oversized messages (over 4 MiB) or more than 8 MiB queued close the channel.
 
+**Optional Linux check** (separate from `bun test`): from the repo root with dependencies installed, Bun on `PATH`, Python 3.12+, `iproute2`, `nftables` and unprivileged user/network namespaces enabled, run:
+
+```sh
+unshare -rn /usr/bin/python3 -u scripts/check-webrtc.py
+```
+
+The harness creates an unrouted bridge and three fresh namespaces. It uses virtual IPv4 host candidates with production ICE filtering, loopback dashboard control and fake TMDB. Before launching nodes it drops non-loopback TCP and UDP to A and B on 4545. It checks the listeners and drop counters, then verifies a B-only search over RTC after C exits. Append `--no-firewall` for the negative control: the namespaces remain isolated but all four inbound paths should work and the check must fail. This does not test NAT traversal or TURN.
+
 ## API Documentation
 
 ### 1. Connection & Authentication
