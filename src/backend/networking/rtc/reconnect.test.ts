@@ -29,9 +29,9 @@ const setup = (alias = true) => {
   const advertised = `127.0.0.1:${config.port}` as const
   const peers = [new Account(generatePrivateKey()).address]
   const { address, peerManager, repos } = createTestNode({ rtc: { peers, via } })
-  const nextLogin = () => {
+  const nextLogin = (to = broker) => {
     const login = Promise.withResolvers<{ first: string; hostname: string }>()
-    broker.peerManager.onPeerConnected(peer => {
+    to.peerManager.onPeerConnected(peer => {
       peer.socket.onMessage(first => login.resolve({ first, hostname: peer.hostname }))
     })
     return login.promise
@@ -148,6 +148,31 @@ it('leaves a waiting broker retry in place when a peer announces the advertised 
   expect(peerManager.getAnnouncedHostnames(ANNOUNCER)).toEqual([advertised])
   vi.advanceTimersByTime(5000)
   expect(await retry).toEqual(subscription)
+}, 5000)
+
+it('logs in to the broker at once when a peer announces the configured address during the wait', async () => {
+  const { announce, disconnect, nextLogin, peerManager, subscription, via } = setup(false)
+  const first = nextLogin()
+  await peerManager.loadCache([], [])
+  await first
+  vi.useFakeTimers()
+  await disconnect()
+
+  const login = nextLogin()
+  await announce(via)
+  expect(await login).toEqual(subscription)
+}, 5000)
+
+it('retries an ordinary peer at its own address while logged in to the broker', async () => {
+  const { disconnect, nextLogin, peerManager } = setup()
+  const other = createTestNode()
+  await peerManager.loadCache([`127.0.0.1:${listen(other).port}`], [])
+  expect(peerManager.connectedPeers).toHaveLength(2)
+  vi.useFakeTimers()
+  await disconnect(other)
+  const retry = nextLogin(other)
+  vi.advanceTimersByTime(5000)
+  expect((await retry).hostname).toBe(`${peerManager.nodeConfig.hostname}:${peerManager.nodeConfig.port}`)
 }, 5000)
 
 it('dials an announced ordinary peer at once, even while it and the broker wait to be reconnected', async () => {
