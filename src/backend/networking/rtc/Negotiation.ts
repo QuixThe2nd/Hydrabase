@@ -33,8 +33,8 @@ interface Session {
   socket?: RtcSocket
   work: Promise<void>
 }
-const PREFIX = 'RTC1 '
-const send = (peer: RtcPeer, signal: Signal) => peer.socket.send(PREFIX + JSON.stringify(signal))
+export const SIGNAL_PREFIX = 'RTC1 '
+const send = (peer: RtcPeer, signal: Signal) => peer.socket.send(SIGNAL_PREFIX + JSON.stringify(signal))
 
 /** One owner per node. The broker matches explicit subscriptions and room members, and forwards control frames one hop only. */
 export class Negotiation {
@@ -85,7 +85,7 @@ export class Negotiation {
     const limit = this.rooms.has(peer) || this.introductions ? 96 : 32
     if (++budget.count > limit || message.length > 6144 || utf8Length(message) > 6144) return
     try {
-      const signal = Signal.parse(JSON.parse(message.slice(PREFIX.length)))
+      const signal = Signal.parse(JSON.parse(message.slice(SIGNAL_PREFIX.length)))
       if (peer.socket.rtcRole === 'client') this.forward(peer, signal)
       else this.endpoint(peer, signal)
     } catch { /* Untrusted control frames, including malformed signatures, are never logged. */ }
