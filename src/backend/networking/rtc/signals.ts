@@ -9,9 +9,15 @@ export type Route = z.infer<typeof Route>
 const Key = z.string().regex(/^04[0-9a-f]{128}$/u)
 const Hello = Route.extend({ at: z.int(), key: Key, kind: z.literal('hello'), reply: Key.optional(), signature: z.string().max(2048) })
 export type Hello = z.infer<typeof Hello>
+/** Anybody who knows the name can join. */
+export const RoomName = z.string().regex(/^[\x21-\x7E]{1,64}$/u, { message: 'A room name must be 1-64 printable ASCII characters without spaces' })
 export const Signal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('watch'), peers: z.array(Address).min(1).max(4) }),
+  z.strictObject({ kind: z.literal('join'), room: RoomName }),
+  z.strictObject({ kind: z.literal('joined'), room: RoomName }),
+  z.strictObject({ kind: z.literal('full'), room: RoomName }),
   z.strictObject({ address: Address, kind: z.literal('available') }),
+  z.strictObject({ address: Address, kind: z.literal('left') }),
   Hello,
   Route.extend({ body: z.string().min(40).max(4096).regex(/^[a-zA-Z0-9+/]+=*$/u), kind: z.literal('ice') }),
 ])

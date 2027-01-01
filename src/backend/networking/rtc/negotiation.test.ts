@@ -2,19 +2,8 @@ import { afterEach, expect, it, vi } from 'bun:test'
 
 import { Account, generatePrivateKey } from '../../crypto/Account'
 import { closeTestNodes, createApiClient, createRemotePeer, createTestNode } from '../../testing/peerManager'
-import { handshake, type Signal } from './signals'
-
-const wire = (signal: Signal) => `RTC1 ${JSON.stringify(signal)}`
-const remote = (name: string, role: 'broker' | 'client') => {
-  const peer = createRemotePeer(name)
-  const signals: Signal[] = []
-  const { send } = peer.socket
-  Object.assign(peer.socket, { rtcRole: role, send(text: string) {
-    if (text.startsWith('RTC1 ')) signals.push(JSON.parse(text.slice(5)))
-    else send(text)
-  } })
-  return { ...peer, signals }
-}
+import { remote, wire } from '../../testing/rtcPeers'
+import { handshake } from './signals'
 
 afterEach(async () => {
   vi.useRealTimers()
