@@ -198,6 +198,13 @@ export default class PeerManager {
         return
       }
 
+      // Any name but the configured one gets an ordinary login, which would take the place of the broker login.
+      if (announcedHostname !== this.rtcOptions.via && this.isRetryingBroker(normalizeHostname(announcedHostname))) {
+        trace.step(`[PEERS] Waiting to log in to broker ${announcedHostname} again; recorded announcement only`)
+        trace.success()
+        return
+      }
+
       const success = await this.add(announcedHostname, trace)
       const announcedPeer = this.findConnectedPeer(normalizeHostname(announcedHostname))
       if (announcedPeer) this.recordPeerAnnouncement(announcedPeer.address, announcerAddress)
@@ -270,9 +277,7 @@ export default class PeerManager {
   /** Whether this address is connected, being connected, or waiting to be reconnected, so nobody else should dial it. */
   public ownsConnection(hostname: `${string}:${number}`): boolean {
     const normalizedHostname = normalizeHostname(hostname)
-    const { via } = this.rtcOptions
-    if (via && normalizedHostname === this.brokerHostname && this.reconnectAttempts.has(via)) return true
-    return this.hasSatisfiedConnection(normalizedHostname) || this.reconnectAttempts.isScheduled(normalizedHostname)
+    return this.isRetryingBroker(normalizedHostname) || this.hasSatisfiedConnection(normalizedHostname) || this.reconnectAttempts.isScheduled(normalizedHostname)
   }
 
   public purgePeerCache(): void {
@@ -403,6 +408,12 @@ export default class PeerManager {
     if (this.connectingPeers.has(normalizedHostname)) return true
     const address = this.resolveKnownPeerAddress(normalizedHostname)
     return address !== undefined && this.has(address)
+  }
+
+  /** Whether the broker that advertises this address waits for its next login attempt, or for the result of one. */
+  private isRetryingBroker(normalizedHostname: `${string}:${number}`): boolean {
+    const { via } = this.rtcOptions
+    return via !== undefined && normalizedHostname === this.brokerHostname && this.reconnectAttempts.has(via)
   }
 
   private notifyApiConnected(): void {
