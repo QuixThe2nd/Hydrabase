@@ -8,7 +8,7 @@ interface FakeRtc {
   describeCertificate: (fingerprint: string) => string
   readonly find: (sdp: string) => FakeConnection | undefined
   isBlocked: boolean
-  readonly open: () => Promise<RtcConnection>
+  readonly open: () => RtcConnection
   readonly openedCount: number
 }
 
@@ -71,7 +71,7 @@ export const createFakeRtc = (): FakeRtc => {
     open: () => {
       const connection = new FakeConnection(rtc)
       connections.set(connection.fingerprint, connection)
-      return Promise.resolve(connection)
+      return connection
     },
     get openedCount() { return connections.size },
   }

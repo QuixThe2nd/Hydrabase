@@ -52,7 +52,7 @@ export class Negotiation {
     private readonly profile: Profile,
     private readonly options: Pick<RtcOptions, 'broker' | 'loopbackOnly' | 'peers'> & { room?: Room },
     private readonly peers: RtcPeers,
-    private readonly openConnection: () => Promise<RtcConnection>,
+    private readonly openConnection: () => Promise<RtcConnection> | RtcConnection,
     private readonly add: (socket: RtcSocket) => void,
   ) {
     if (options.room) this.introductions = new Introductions(options.room, send, (broker, address) => this.offer(broker, address))
