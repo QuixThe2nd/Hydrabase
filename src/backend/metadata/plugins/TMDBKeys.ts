@@ -31,7 +31,8 @@ export class OwnKey implements TMDBKeys {
   /** When TMDB accepts requests again. */
   private blockedUntil = 0
 
-  constructor(key: string) {
+  /** `name` says in errors which key it is, in terms of whoever can change it. */
+  constructor(key: string, private readonly name = 'the key in TMDB_API_KEY') {
     this.#key = key
   }
 
@@ -46,7 +47,7 @@ export class OwnKey implements TMDBKeys {
       if (ms > MAX_LIMIT_WAIT_MS) throw new Error(`TMDB is limiting requests (status 429) for another ${Math.ceil(ms / 1000)} s`)
       if (ms > 0) await wait(ms)
       const response = await send(this.#key)
-      if (response.status === 401) throw new Error('TMDB refused the key in TMDB_API_KEY (status 401)')
+      if (response.status === 401) throw new Error(`TMDB refused ${this.name} (status 401)`)
       if (response.status !== 429) return response
       this.blockedUntil = Math.max(this.blockedUntil, Date.now() + getRetryDelay(response))
       if (attempt === 2) throw new Error('TMDB is limiting requests (status 429), also after waiting as long as it asked')
