@@ -2,7 +2,7 @@ import z from 'zod'
 
 import type { MetadataPlugin, Response, SearchResult } from '../types/hydrabase-schemas'
 import type { Trace } from '../utils/trace'
-import type { Repositories } from './db'
+import type { SearchStore } from './SearchStore'
 
 import { MovieSearchResultSchema, ShowSearchResultSchema } from '../types/hydrabase-schemas'
 import { FILM_MAX_AGE_MS } from './filmExpiry'
@@ -24,7 +24,7 @@ export const canExchangeFilms = (ownPlugins: Pick<MetadataPlugin, 'id'>[], peerP
   ownPlugins.some(({ id }) => id === TMDB_PLUGIN_ID) && peerPlugins.includes(TMDB_PLUGIN_ID)
 
 /** Picks what a peer may get: films this node fetched itself, as they were saved, so that each has the time that belongs to it. */
-export const getFilmsToShare = (repos: Pick<Repositories, 'movie' | 'show'>, type: FilmType, results: Response): Response<FilmType> => {
+export const getFilmsToShare = (repos: Pick<SearchStore, 'movie' | 'show'>, type: FilmType, results: Response): Response<FilmType> => {
   const ids = [...new Set(results.filter(({ address, plugin_id }) => address === '0x0' && plugin_id === TMDB_PLUGIN_ID).map(({ id }) => id))]
   const saved = new Map(repos[type === 'movies' ? 'movie' : 'show'].lookupOwn(TMDB_PLUGIN_ID, ids).map(film => [film.id, film]))
   return ids.flatMap(id => saved.get(id) ?? [])
@@ -40,7 +40,7 @@ const readFilms = <T extends FilmType>(type: T, answer: unknown[]) => {
 }
 
 /** Saves the usable films of an answer and returns them without their time, which is only for nodes. */
-export const saveFilmsFromPeer = (repos: Pick<Repositories, 'movie' | 'show'>, type: FilmType, answer: unknown[], peerAddress: `0x${string}`, trace: Trace): Response<FilmType> => {
+export const saveFilmsFromPeer = (repos: Pick<SearchStore, 'movie' | 'show'>, type: FilmType, answer: unknown[], peerAddress: `0x${string}`, trace: Trace): Response<FilmType> => {
   const films = type === 'movies' ? readFilms('movies', answer) : readFilms('shows', answer)
   if (films.length < answer.length) trace.step(`[HIP2] Dropped ${answer.length - films.length} of ${answer.length} ${type} from ${peerAddress} that are of another kind or lack a usable fetch time`)
   if (type === 'movies') repos.movie.upsertAllFromPeer(films as z.infer<typeof SharedFilmSchemas['movies']>[], peerAddress)

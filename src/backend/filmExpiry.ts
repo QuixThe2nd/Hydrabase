@@ -1,4 +1,4 @@
-import type { Repositories } from './db'
+import type { SearchStore } from './SearchStore'
 
 import { error } from '../utils/log'
 
@@ -7,7 +7,7 @@ export const FILM_MAX_AGE_MS = 180 * 86_400_000
 const EXPIRY_INTERVAL_MS = 3_600_000
 
 /** Deletes films and TV shows that are too old to keep, now and then every hour. */
-export const startFilmExpiry = (repos: Pick<Repositories, 'movie' | 'show'>) => {
+export const startFilmExpiry = (repos: Pick<SearchStore, 'movie' | 'show'>) => {
   const deleteExpired = () => {
     for (const table of ['movie', 'show'] as const) {
       try {

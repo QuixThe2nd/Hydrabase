@@ -3,20 +3,18 @@
 import { spawn } from 'child_process'
 
 import type { ApiPeer, LogEvent, MessageReadState, NodeStats, PeerConnectionError, PeerStats, RuntimeConfigSnapshot, Socket, StatsPulseBundle, StatsVotesPayload } from '../types/hydrabase'
-import type { Album, Artist, MessageEnvelope, MetadataPlugin, Request, Response, SearchHistoryEntry, Track } from '../types/hydrabase-schemas'
+import type { MessageEnvelope, MetadataPlugin, Request, Response, SearchHistoryEntry } from '../types/hydrabase-schemas'
 import type { Repositories } from './db'
 import type PeerManager from './PeerManager'
 
-import { isFilmSearch, SearchResultSchemas } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
 import { Trace } from '../utils/trace'
-import { canExchangeFilms, getFilmsToShare, saveFilmsFromPeer } from './filmExchange'
 import { authenticatedPeers } from './networking/authenticatedPeers'
 import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
 import { type ConnectPeer, HIP2_Messaging, type MarkMessageRead, type MessageBatch, type MessagePacket, type Ping, type Pong, type SendMessage, type UpdateConfig } from './protocol/HIP2_Messaging'
 import { type Announce, HIP3_AnnouncePeers } from './protocol/HIP3_AnnouncePeers'
-import { RequestManager } from './RequestManager'
+import { SearchExchange } from './SearchExchange'
 
 export class Peer {
   private static readonly PING_INTERVAL_MS = 60_000
@@ -26,10 +24,8 @@ export class Peer {
   get address() { return this.socket.identity.address }
   get bio() { return this.socket.identity.bio }
   /** Whether this peer and this node ask each other for films and TV shows. */
-  get exchangesFilms(): boolean { return canExchangeFilms(this.ownPlugins, this.plugins) }
-  get historicConfidence(): number {
-    return this.repos.peer.getHistoricConfidence(this.address, this.ownPlugins)
-  }
+  get exchangesFilms(): boolean { return this.exchange.exchangesFilms }
+  get historicConfidence(): number { return this.exchange.historicConfidence }
   get hostname() { return this.socket.identity.hostname }
   get lastPongedPingSentAt(): number | undefined {
     return this.lastPongedPingSentAtMs
@@ -44,7 +40,7 @@ export class Peer {
     return this.persistedLifetimeStats.lifetimeUL + Math.max(0, this._ul - this.lastSavedUL)
   }
   get lookupTime(): number {
-    return this.requestManager.averageLatencyMs
+    return this.exchange.averageLatencyMs
   }
   get plugins(): string[] {
     return this.socket.identity.plugins
@@ -76,11 +72,10 @@ export class Peer {
 
   private _ul = 0
   private consecutivePingTimeouts = 0 
-  private readonly HIP2_Conn_Message: HIP2_Messaging
+  private readonly exchange: SearchExchange
   private readonly HIP4_Conn_Announce: HIP3_AnnouncePeers
   private lastPongedPingSentAtMs: number | undefined
   private pendingPings = new Map<number, { onPong: (() => void) | undefined; time: number; timeout: NodeJS.Timeout; trace: Trace }>()
-  private readonly requestManager: RequestManager
   private totalLatency = 0
   private totalPongs = 0
   private readonly handlers = {
@@ -158,17 +153,16 @@ export class Peer {
       this.send({ nonce, peer_cache_purged: true }, trace)
     },
 
-    request: async <T extends Request['type']>(request: Request & { type: T }, nonce: number, trace: Trace) => {
-      const isApiClient = this.address === '0x0'
-      let results: Response = []
-      if (isApiClient || !isFilmSearch(request.type)) results = await this.searchNode(request.type, request.query, isApiClient)
-      else if (this.exchangesFilms) results = getFilmsToShare(this.repos, request.type, await this.searchNode(request.type, request.query, false))
-      const answer = isApiClient ? results : results.filter(result => SearchResultSchemas[request.type].safeParse(result).success)
-      if (answer.length < results.length) trace.step(`[HIP2] Left out ${results.length - answer.length} of ${results.length} results that peers would reject`)
-      this.HIP2_Conn_Message.send.response(answer, nonce, trace)
-      if (isApiClient) this.repos.searchHistory.add(request.query, request.type, results.length)
+    request: async (request: Request, nonce: number, trace: Trace) => {
+      if (this.address !== '0x0') {
+        await this.exchange.answer(request, nonce, trace)
+        return
+      }
+      const response = await this.searchNode(request.type, request.query, true)
+      this.send({ nonce, response }, trace)
+      this.repos.searchHistory.add(request.query, request.type, response.length)
     },
-    response: (response: Response, nonce: number) => { if (!this.requestManager.resolve(nonce, response)) warn('DEVWARN:', `[HIP2] Unexpected response nonce ${nonce} from ${this.socket.identity.address}`)},
+    response: (response: Response, nonce: number) => this.exchange.receive(response, nonce),
     restart: (_data: true, nonce: number, trace: Trace) => {
       if (this.address !== '0x0') return
       trace.step('[PEER] API requested restart')
@@ -209,6 +203,7 @@ export class Peer {
       }
     },
   }
+  private readonly HIP2_Conn_Message: HIP2_Messaging
   private lastSavedDL = 0
   private lastSavedUL = 0
   private startTime?: number
@@ -225,8 +220,8 @@ export class Peer {
     private readonly ownPlugins: MetadataPlugin[],
     private readonly searchNode: <T extends Request['type']>(type: T, query: string, searchPeers: boolean) => Promise<Response<T>>
   ) {
-    this.requestManager = new RequestManager()
-    this.HIP2_Conn_Message = new HIP2_Messaging(this, this.requestManager)
+    this.exchange = new SearchExchange(socket, repos, ownPlugins, (type, query) => searchNode(type, query, false), (payload, trace) => this.send(payload, trace))
+    this.HIP2_Conn_Message = new HIP2_Messaging(this)
     this.HIP4_Conn_Announce = new HIP3_AnnouncePeers(this, this.peers)
     this.startTime = Number(new Date())
     
@@ -251,7 +246,7 @@ export class Peer {
       this.ping()
     }, Peer.PING_INTERVAL_MS)
     this.socket.onClose(() => {
-      this.requestManager.close()
+      this.exchange.close()
       if (id) clearInterval(id)
       if (statsSaveInterval) clearInterval(statsSaveInterval)
       // Final save on disconnect
@@ -370,14 +365,8 @@ export class Peer {
   }
 
   /** Saves the answer only once `ownLookup` has finished, because that may read what peers saved. If it fails, nothing is saved. */
-  public async search<T extends Request['type']>(type: T, query: string, trace: Trace, ownLookup?: Promise<unknown>): Promise<Response<T>> {
-    const response = await this.HIP2_Conn_Message.send.request({ query, type }, trace)
-    await ownLookup
-    if (type === 'tracks' || type === 'artist.tracks' || type === 'album.tracks') this.repos.track.upsertAllFromPeer(response as Track[], this.socket.identity.address)
-    else if (type === 'albums' || type === 'artist.albums') this.repos.album.upsertAllFromPeer(response as Album[], this.socket.identity.address)
-    else if (type === 'artists') this.repos.artist.upsertAllFromPeer(response as Artist[], this.socket.identity.address)
-    else if (isFilmSearch(type)) return saveFilmsFromPeer(this.repos, type, response, this.socket.identity.address, trace) as Response<T>
-    return response
+  public search<T extends Request['type']>(type: T, query: string, trace: Trace, ownLookup?: Promise<unknown>): Promise<Response<T>> {
+    return this.exchange.search(type, query, trace, ownLookup)
   }
 
   send(payload: ({ announce: Announce } | { config_error: string } | { connect_peer: ConnectPeer } | { connection_error: PeerConnectionError } | { log_event: LogEvent } | { message: MessagePacket } | { message_batch: Pick<MessageBatch, 'packets'> } | { message_history: MessageEnvelope[] } | { message_read_state: MessageReadState } | { peer_cache_purged: true } | { peer_stats: PeerStats } | { ping: Ping } | { pong: Pong } | { refresh_ui: string } | { request: Request } | { response: Response } | { restarting: true } | { runtime_config: RuntimeConfigSnapshot } | { runtime_config_updated: RuntimeConfigSnapshot } | { search_history: SearchHistoryEntry[] } | { stats: NodeStats } | { stats_dht_node_connected: string } | { stats_dht_nodes: NodeStats['dhtNodes'] } | { stats_peer_connected: ApiPeer } | { stats_peers: NodeStats['peers']['known'] } | { stats_pulse: StatsPulseBundle } | { stats_self: NodeStats['self'] } | { stats_votes: StatsVotesPayload }) & { nonce: number }, trace: Trace) {

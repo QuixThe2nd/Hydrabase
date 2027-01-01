@@ -4,7 +4,6 @@ import type { Config } from '../types/hydrabase'
 import type { Request, SearchResult } from '../types/hydrabase-schemas'
 import type { Trace } from '../utils/trace'
 import type { Peer } from './Peer'
-import type { PeerMap } from './PeerMap'
 
 import { isFilmSearch } from '../types/hydrabase-schemas'
 import { warn } from '../utils/log'
@@ -17,7 +16,16 @@ parser.functions.avg = (...args: number[]) => avg(args)
 /** What the node found itself, which decides how far a peer is right. */
 export interface OwnAnswers { confirmedHashes: Set<bigint>; installedPlugins: Set<string> }
 
-const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: Peer, ownAnswers: Promise<OwnAnswers>, trace: Trace) => {
+/** A connected peer, as a search sees it. */
+export type SearchPeer = Pick<Peer, 'address' | 'exchangesFilms' | 'historicConfidence' | 'hostname' | 'search' | 'username'>
+
+/** The peers that are connected right now. They can change while a search runs. */
+export interface SearchPeers { readonly addresses: SearchPeer['address'][]; readonly get: (address: SearchPeer['address']) => SearchPeer | undefined }
+
+/** Whether a search has to go through the peers. Music searches always do, even without any peer. */
+export const canAskPeers = (peers: SearchPeer[], type: Request['type']): boolean => !isFilmSearch(type) || peers.some(({ exchangesFilms }) => exchangesFilms)
+
+const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'], request: Request & { type: T }, peer: SearchPeer, ownAnswers: Promise<OwnAnswers>, trace: Trace) => {
   const response = await peer.search(request.type, request.query, trace, ownAnswers)
   if (response.length === 0) return []
   const { confirmedHashes, installedPlugins } = await ownAnswers
@@ -33,10 +41,11 @@ const searchPeer = async <T extends Request['type']>(formulas: Config['formulas'
 }
 
 /** Asks all peers that can answer at the same time and scores their answers once the own lookup has finished. Of equal answers, the one with the highest confidence is kept. A peer that fails is skipped. */
-export const searchPeers = async <T extends Request['type']>(peers: PeerMap, formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
+export const searchPeers = async <T extends Request['type']>(peers: SearchPeers, formulas: Config['formulas'], request: Request & { type: T }, ownAnswers: Promise<OwnAnswers>, trace: Trace): Promise<Map<bigint, SearchResult[T]>> => {
   const addresses = peers.addresses.filter(address => !isFilmSearch(request.type) || peers.get(address)?.exchangesFilms)
   trace.step(`[PEERS] Searching ${addresses.length} peer${addresses.length === 1 ? '' : 's'} for ${request.type}`)
   const searches = addresses.flatMap(address => {
+    // Looked up only now, because asking one peer can disconnect another. That one would not answer before its timeout.
     const peer = peers.get(address)
     if (!peer) {
       warn('DEVWARN:', `[PEERS] Peer not found ${address}`)

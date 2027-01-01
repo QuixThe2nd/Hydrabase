@@ -12,7 +12,6 @@ import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../VERSION' with { type: 'text' }
-import { isFilmSearch } from '../types/hydrabase-schemas'
 import { formatUptime, logContext, truncateAddress, warn } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { BRANCH } from './branch'
@@ -24,7 +23,7 @@ import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
 import { PeerMessages } from './PeerMessages'
-import { type OwnAnswers, searchPeers } from './peerSearch'
+import { canAskPeers, type OwnAnswers, searchPeers } from './peerSearch'
 import { USER_AGENT } from './protocol/HIP1_Identity'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
@@ -141,7 +140,7 @@ export default class PeerManager {
 
   /** Whether a search has to go through the peers. Music searches always do, even without any peer. */
   public canAsk(type: Request['type']): boolean {
-    return !isFilmSearch(type) || this.peers.connected.some(({ exchangesFilms }) => exchangesFilms)
+    return canAskPeers(this.peers.connected, type)
   }
 
   /**
