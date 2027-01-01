@@ -327,7 +327,7 @@ export default class PeerManager {
     if (address === '0x0') this.notifyApiConnected()
     else {
       this.rtc.connected(peer)
-      if (!socket.accountOnly) this.syncPeerAnnouncements(peer, trace)
+      if (!socket.rtcRole) this.syncPeerAnnouncements(peer, trace)
       this.notifyPeerConnected(peer)
       const connectTrace = Trace.start(`[PEERS] Sending connect message to ${username}`)
       this.createAndSendMessage(address, this.nodeConfig.connectMessage, connectTrace)
@@ -485,7 +485,7 @@ export default class PeerManager {
   }
 
   private syncPeerAnnouncements(peer: Peer, trace: Trace): void {
-    const peersToSync = this.connectedPeers.filter(other => !other.socket.accountOnly && other.address !== peer.address)
+    const peersToSync = this.connectedPeers.filter(other => !other.socket.rtcRole && other.address !== peer.address)
     if (peersToSync.length === 0) return
 
     const syncTrace = trace.child(`[HIP3] Syncing ${peersToSync.length} peer announcement${peersToSync.length === 1 ? '' : 's'} for ${peer.username}`)

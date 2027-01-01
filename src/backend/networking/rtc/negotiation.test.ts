@@ -21,6 +21,19 @@ afterEach(async () => {
   await closeTestNodes()
 })
 
+it.each(['client', 'broker', 'direct'] as const)('never dials hostnames from an RTC %s via legacy discovery', async role => {
+  const node = createTestNode()
+  const peer = createRemotePeer('Alice')
+  Object.assign(peer.socket, { accountOnly: role !== 'broker', rtcRole: role })
+  await node.connect(peer)
+  const dial = vi.spyOn(node.peerManager, 'add').mockResolvedValue(false)
+  peer.send({ announce: { hostname: '127.0.0.1:4111' } })
+  peer.send({ ping: { peers: ['127.0.0.1:4222'], time: Date.now() } })
+  expect(peer.take().some(frame => frame.pong)).toBe(true)
+  expect(dial).not.toHaveBeenCalled()
+  expect(node.peerManager.getAnnouncedHostnames(peer.socket.identity.address)).toEqual([])
+})
+
 it('only introduces mutually interested authenticated connections and refuses forged routes and oversized frames', async () => {
   const c = createTestNode({ rtc: { broker: true } })
   const a = remote('Alice', 'client')

@@ -84,7 +84,7 @@ export class Peer {
   private totalLatency = 0
   private totalPongs = 0
   private readonly handlers = {
-    announce: (announce: Announce) => this.HIP4_Conn_Announce.handleAnnounce(announce),
+    announce: (announce: Announce) => this.socket.rtcRole ? undefined : this.HIP4_Conn_Announce.handleAnnounce(announce),
     connect_peer: (data: ConnectPeer, nonce: number, trace: Trace) => {
       if (this.address !== '0x0') return
       this.peers.handleConnectPeerRequest(data.hostname, this, nonce, trace)
@@ -117,6 +117,11 @@ export class Peer {
       this.send({ nonce, peer_stats }, trace)
     },
     ping: (ping: Ping, nonce: number, trace: Trace) => {
+      // RTC connections establish account identity, not permission to initiate hostname dials.
+      if (this.socket.rtcRole) {
+        this.send({ nonce, pong: { peers: [], time: Date.now() } }, trace)
+        return
+      }
       const samplePeers = ping.peers.slice(0, 3)
       const peerSample = samplePeers.length < ping.peers.length ? `${samplePeers.join(', ')}, …` : samplePeers.join(', ')
       trace.step(`[HIP2] Received ping ${nonce} from ${this.address} containing ${ping.peers.length} peer hostname(s)${ping.peers.length > 0 ? `: ${peerSample}` : ''}`)
@@ -262,7 +267,7 @@ export class Peer {
       }, Peer.PING_TIMEOUT_MS)
       this.pendingPings.set(nonce, { time, timeout, trace })
       // Gather all connected peer hostnames except self
-      const peers = this.peers.connectedPeers
+      const peers = this.socket.rtcRole ? [] : this.peers.connectedPeers
         .filter(p => !p.socket.accountOnly && p.hostname !== this.hostname)
         .map(p => p.hostname)
       this.send({ nonce, ping: { peers, time } }, trace)
