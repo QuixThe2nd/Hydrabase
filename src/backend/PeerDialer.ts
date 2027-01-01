@@ -27,8 +27,7 @@ export class PeerDialer {
     private readonly broker?: { hostname: string; profile: Profile },
   ) {}
 
-  /** `stranger` is who named this host, unless this node chose to dial it by itself. */
-  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, stranger?: Stranger): Promise<false | Socket> {
+  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, login: 'configured' | 'ordinary' | Stranger): Promise<false | Socket> {
     trace.step(`[PEERS][CONNECT] Creating socket to ${hostname} (prefer ${preferTransport})`)
     const normalizedHostname = normalizeHostname(hostname)
     const refusal = this.refuseHostname(normalizedHostname)
@@ -38,6 +37,7 @@ export class PeerDialer {
     }
 
     trace.step(`[PEERS][CONNECT] Authenticating ${normalizedHostname} using ${preferTransport}`)
+    const stranger = typeof login === 'object' ? login : undefined
     const identity = await authenticatePeer(hostname, preferTransport, trace, stranger?.ask)
     if (Array.isArray(identity)) {
       trace.step(`[PEERS][CONNECT] Authentication failed for ${normalizedHostname} (${preferTransport}): ${identity[1]}`)
@@ -49,7 +49,7 @@ export class PeerDialer {
       return trace.softFail(identityRefusal)
     }
 
-    if (!stranger && this.broker?.hostname === hostname) {
+    if (login === 'configured' && this.broker?.hostname === hostname) {
       try {
         const socket = await WebSocketClient.init({ ...identity, bio: identity.bio }, this.account, this.nodeConfig, this.broker.profile.plugins, trace, this.broker.profile)
         trace.success()

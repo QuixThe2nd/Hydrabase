@@ -106,7 +106,7 @@ export default class PeerManager {
     }, SWEEP_MS).unref?.()
   }
 
-  public async add(_peer: `${string}:${number}` | Socket, trace: Trace, preferTransport = this.nodeConfig.preferTransport): Promise<boolean> {
+  public async add(_peer: `${string}:${number}` | Socket, trace: Trace, preferTransport = this.nodeConfig.preferTransport, login: 'configured' | 'ordinary' = 'configured'): Promise<boolean> {
     if (typeof _peer !== 'string') return this.addSocket(_peer, trace)
 
     const separatorIndex = _peer.lastIndexOf(':')
@@ -119,7 +119,7 @@ export default class PeerManager {
     // Keep discovery constrained while allowing local development/test ports.
     if (!isAllowedPeer(hostname, port)) return trace.silentFail('Invalid port range')
 
-    return await this.dialAndAdd(_peer, trace, preferTransport)
+    return await this.dialAndAdd(_peer, trace, preferTransport, login)
   }
 
   /** Asks hosts that an unproven connection from this IP address names, within the limits for all such connections. */
@@ -324,7 +324,7 @@ export default class PeerManager {
   private connectionHostnames(peer: Peer): [target: `${string}:${number}`, ...aliases: `${string}:${number}`[]] {
     const hostname = normalizeHostname(peer.hostname)
     const { via } = this.rtcOptions
-    return peer.socket.rtcRole === 'broker' && via && via !== hostname ? [via, hostname] : [hostname]
+    return via && via !== hostname && peer.socket.rtcRole === 'broker' ? [via, hostname] : [hostname]
   }
 
   private connectPeer(socket: Socket, trace: Trace): void {
@@ -360,13 +360,12 @@ export default class PeerManager {
     for (const hostname of hostnames) this.reconnectAttempts.cancel(hostname)
   }
 
-  /** `stranger` is who named this host, unless this node chose to dial it by itself. */
-  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', stranger?: Stranger): Promise<boolean> {
+  private async dialAndAdd(hostname: `${string}:${number}`, trace: Trace, preferTransport: 'TCP' | 'UTP', login: 'configured' | 'ordinary' | Stranger): Promise<boolean> {
     const connectionKey = normalizeHostname(hostname)
     if (this.connectingPeers.has(connectionKey)) return trace.softFail(`[PEERS] Already connecting to peer ${connectionKey}`)
     this.connectingPeers.add(connectionKey)
     try {
-      const socket = await this.dialer.dial(hostname, preferTransport, trace, stranger)
+      const socket = await this.dialer.dial(hostname, preferTransport, trace, login)
       return socket && this.addSocket(socket, trace)
     } finally {
       this.connectingPeers.delete(connectionKey)
@@ -390,8 +389,8 @@ export default class PeerManager {
 
     this.removePeer(peer)
     if (peer.socket.accountOnly || peer.hostname === API_HOSTNAME) return
-    const [target, advertised] = this.connectionHostnames(peer)
-    if (target === this.rtcOptions.via) this.brokerHostname = advertised
+    const [target] = this.connectionHostnames(peer)
+    if (target === this.rtcOptions.via) this.brokerHostname = peer.socket.rtcRole === 'broker' ? peer.hostname : undefined
     this.reconnectAttempts.schedule(target)
   }
 
@@ -432,7 +431,9 @@ export default class PeerManager {
     if (this.hasSatisfiedConnection(hostname)) trace.step(`[PEERS] Reconnect already satisfied for ${hostname}; skipping duplicate attempt`)
     else {
       this.knownPeers.delete(hostname)
-      const success = await this.add(hostname, trace)
+      // A callback can name the configured host without ever having logged in as a broker.
+      const login = hostname === this.rtcOptions.via && this.brokerHostname ? 'configured' : 'ordinary'
+      const success = await this.add(hostname, trace, this.nodeConfig.preferTransport, login)
       if (!success && !this.hasSatisfiedConnection(hostname)) {
         this.recordConnectionFailure(hostname, 'Reconnection failed', trace.getFullTrace())
         return trace.fail('Reconnection failed')

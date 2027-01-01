@@ -13,13 +13,13 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => server.stop(true)))
 })
 
-const setup = () => {
+const setup = (alias = true) => {
   const broker = createTestNode({ rtc: { broker: true } })
   const config = { ...broker.peerManager.nodeConfig, port: 0 }
   const server = startServer(broker.account, broker.peerManager, config, '')
   servers.push(server)
   config.port = Number(server.port)
-  const via = `localhost:${config.port}` as const
+  const via = `${alias ? 'localhost' : '127.0.0.1'}:${config.port}` as const
   const advertised = `127.0.0.1:${config.port}` as const
   const peers = [new Account(generatePrivateKey()).address]
   const { address, peerManager, repos } = createTestNode({ rtc: { peers, via } })
@@ -92,8 +92,8 @@ it('logs in once on restart from the saved alias and keeps other saved addresses
   expect(restarted.repos.wsServer.getAll()).toEqual([offline, via])
 }, 5000)
 
-it('does not promote a stranger callback through the alias or its retry to broker login', async () => {
-  const { advertised, disconnect, nextLogin, peerManager, repos, via } = setup()
+it.each([true, false])('does not promote a stranger callback or its retry to broker login (alias: %s)', async alias => {
+  const { advertised, disconnect, nextLogin, peerManager, repos, via } = setup(alias)
   const first = nextLogin()
   peerManager.connectBack(via, '127.0.0.1')
   const ordinary = `${peerManager.nodeConfig.hostname}:${peerManager.nodeConfig.port}`
