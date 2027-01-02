@@ -18,5 +18,10 @@ export const resetConnection = (conn: UTPConnection, utpSocket: UTPSocket): void
   // Nobody confirms a reset, and a peer up to version 0.1.10 that misses it stays cut off, so allow for lost packets.
   // All copies leave at once, before the peer can have dialled again.
   for (let i = 0; i < COPIES; i++) utpSocket.send(packet, 0, packet.length, conn.remotePort, conn.remoteAddress)
+  // utp-socket knows a connection by its host and `_recvId`, which every dial from this socket shares. So a later dial to
+  // another port of the same host takes the place of this connection, and would be forgotten together with it.
+  const key = `${conn.remoteAddress}:${conn._recvId}`
+  const newer = utpSocket._connections[key]
+  if (newer && newer !== conn) conn.once('close', () => { if (!newer._closed) utpSocket._connections[key] = newer })
   conn._closing()
 }

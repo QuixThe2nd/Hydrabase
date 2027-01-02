@@ -7,6 +7,8 @@ declare module 'utp-socket' {
     _closed: boolean;
     /** Private. Stops the timers, forgets the connection and emits `close`, once. */
     _closing(): void;
+    /** Private. The id by which this side knows this connection. */
+    _recvId: number;
     /** Private. The id by which the other side knows this connection. */
     _sendId: number;
     address(): AddressInfo;
@@ -22,6 +24,8 @@ declare module 'utp-socket' {
   }
 
   export interface UTPSocket extends EventEmitter {
+    /** Private. Every open connection, by the host of the other side and the `_recvId`. */
+    _connections: Record<string, undefined | UTPConnection>;
     address(): AddressInfo;
     bind(port?: number, host?: string, onlistening?: () => void): void;
     close(): void;
