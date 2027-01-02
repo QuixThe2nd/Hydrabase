@@ -128,7 +128,7 @@ const MetaChips = ({ peer }: { peer: PeerWithCountry }) => {
   ].filter(Boolean)
 
   return <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginLeft: 12, marginTop: 6 }}>
-    {meta.map((item) => <span key={item} style={{ background: '#161b22', border: `1px solid ${BORD}`, borderRadius: 999, color: MUTED, fontSize: 10, lineHeight: 1.3, padding: '2px 8px' }}>{item}</span>)}
+    {meta.map((item) => <span key={item} style={{ background: '#161b22', border: `1px solid ${BORD}`, borderRadius: 999, color: MUTED, fontSize: 10, lineHeight: 1.3, overflowWrap: 'anywhere', padding: '2px 8px' }}>{item}</span>)}
   </div>
 }
 
