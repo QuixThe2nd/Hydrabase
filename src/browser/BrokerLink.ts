@@ -116,7 +116,10 @@ export class BrokerLink {
   private receive(socket: WebSocket, login: ReturnType<typeof clientLogin>, message: unknown) {
     if (!this.peer) {
       const response = respond(login, message)
-      if (typeof response === 'string') socket.send(response)
+      if (typeof response === 'string') {
+        socket.send(response)
+        this.failAfter(LOGIN_TIMEOUT_MS)
+      }
       else if (response && login.broker) this.accept(socket, login.broker)
       else this.fail()
       return

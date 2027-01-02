@@ -34,10 +34,13 @@ const latest = () => {
   return socket
 }
 
+const startLogin = (socket: FakeSocket) => {
+  const [address, nonce] = socket.url.split('/').slice(-2)
+  return new BrokerLogin(broker, address as Account['address'], nonce ?? '')
+}
 /** Does what a broker does, up to where it lets the page in. */
 const challenge = (socket: FakeSocket) => {
-  const [address, nonce] = socket.url.split('/').slice(-2)
-  const login = new BrokerLogin(broker, address as Account['address'], nonce ?? '')
+  const login = startLogin(socket)
   socket.receive(login.request())
   socket.receive(login.respond(socket.sent.shift() ?? ''))
   return login.respond(socket.sent.shift() ?? '')
@@ -125,6 +128,38 @@ it('leaves a broker that does not log it in properly or in time', () => {
     expect(events).toEqual([['outage']])
     expect(socket.close).toHaveBeenCalledTimes(1)
   }
+})
+
+it('waits 10 seconds for each answer of a broker, so that it does not confirm a login just to leave', () => {
+  const { events } = open()
+  const socket = latest()
+  const login = startLogin(socket)
+  vi.advanceTimersByTime(9_000)
+  socket.receive(login.request())
+  vi.advanceTimersByTime(9_000)
+  socket.receive(login.respond(socket.sent.shift() ?? ''))
+  expect(login.respond(socket.sent.shift() ?? '')).toEqual(expect.objectContaining(profile))
+  vi.advanceTimersByTime(9_000)
+  socket.receive(READY)
+  expect(events).toEqual([['login', broker.address]])
+})
+
+it('leaves a broker that falls silent during the login, and confirms nothing after that', () => {
+  const unconfirmed = open()
+  const socket = latest()
+  const login = startLogin(socket)
+  socket.receive(login.request())
+  const accepted = login.respond(socket.sent.shift() ?? '')
+  const confirmed = open()
+  const other = latest()
+  challenge(other)
+  vi.advanceTimersByTime(10_000)
+  for (const { events } of [unconfirmed, confirmed]) expect(events).toEqual([['outage']])
+  for (const { close } of [socket, other]) expect(close).toHaveBeenCalledTimes(1)
+  socket.receive(accepted)
+  other.receive(READY)
+  expect([socket.sent, other.sent]).toEqual([[], []])
+  expect(confirmed.events).toEqual([['outage']])
 })
 
 it('tries again more and more slowly, and tells about an outage once', () => {
