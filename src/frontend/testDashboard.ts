@@ -19,33 +19,47 @@ import type { SearchTab } from './tabs/Search'
 import type { SettingsTab } from './tabs/Settings'
 import type { VotesTab } from './tabs/votes'
 
+export interface FakeNode {
+  [property: string]: unknown
+  childNodes: FakeNode[]
+  insertBefore: (child: FakeNode, before: FakeNode | null) => FakeNode
+  nodeValue: string
+  parentNode: FakeNode | null
+  removeChild: (child: FakeNode) => FakeNode
+  readonly textContent: string
+}
+
 export type Json = Record<string, unknown>
 
-export interface TestDashboard {
+/** What React has rendered, for a test that acts on it as a visitor would. */
+export interface RenderedView {
   advance: (ms: number) => Promise<void>
-  browser: FakeBrowser
   /** Clicks the first clickable element whose text includes `text`. */
   click: (text: string) => Promise<void>
-  close: (code?: number) => Promise<void>
   /** Props of the first matching rendered HTML element, or undefined if absent. */
   element: (tag: string, matches?: (props: Json) => boolean) => Json | undefined
-  /** Simulates Back/Forward: the browser changes the URL, then fires the event. */
-  goTo: (url: string, event?: 'hashchange' | 'popstate') => Promise<void>
-  /** Whether `App` is currently rendering the named component. */
+  /** Whether the named component is currently rendered. */
   isShown: (name: keyof Views) => boolean
-  /** Opens the socket and returns the requests sent on connect. */
-  open: () => Promise<Json[]>
   /** How many timers the page has set that are still running. Leaves out those of other code in the process. */
   pendingTimers: () => number
-  /** Props `App` last passed to the named component. */
+  /** Props last passed to the named component. */
   props: <Name extends keyof Views>(name: Name) => Views[Name]
-  /** Delivers a socket message: a string as is, anything else as JSON. */
-  receive: (data: unknown) => Promise<void>
   /** Runs `action`, then lets React and any already-resolved promises settle. */
   run: (action: () => unknown) => Promise<void>
+  text: () => string
+}
+
+export interface TestDashboard extends RenderedView {
+  browser: FakeBrowser
+  close: (code?: number) => Promise<void>
+  /** Simulates Back/Forward: the browser changes the URL, then fires the event. */
+  goTo: (url: string, event?: 'hashchange' | 'popstate') => Promise<void>
+  /** Opens the socket and returns the requests sent on connect. */
+  open: () => Promise<Json[]>
+  /** Delivers a socket message: a string as is, anything else as JSON. */
+  receive: (data: unknown) => Promise<void>
   /** The most recently opened socket. */
   socket: () => FakeSocket
-  text: () => string
   unmount: () => Promise<void>
   url: () => string
 }
@@ -73,16 +87,6 @@ interface FakeBrowser {
   reloads: number
   sockets: FakeSocket[]
   stored: Record<string, string>
-}
-
-interface FakeNode {
-  [property: string]: unknown
-  childNodes: FakeNode[]
-  insertBefore: (child: FakeNode, before: FakeNode | null) => FakeNode
-  nodeValue: string
-  parentNode: FakeNode | null
-  removeChild: (child: FakeNode) => FakeNode
-  readonly textContent: string
 }
 
 type Fetch = (url: string) => Promise<Response>
@@ -251,8 +255,8 @@ export const restoreGlobals = (): void => {
   jest.useRealTimers()
 }
 
-/** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
-export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
+/** Replaces what a browser provides with a fake one that is at `path`, and has a clock, sockets and a network that tests control. */
+export const startBrowser = (path: string, stored: Record<string, string> = {}, fetch = notFound): { browser: FakeBrowser; document: FakeNode } => {
   // Bun 1.5 replaces these when the fake clock starts. Set first, so that `restoreGlobals` puts the real ones back and no recorder wraps that of an earlier page.
   setGlobals(realTimers)
   jest.useFakeTimers({ now: NOW })
@@ -268,7 +272,6 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
     stored: { ...stored },
   }
   const document = createDocument()
-  const container = createNode('DIV', 1, document)
   const navigate = (mode: 'push' | 'replace') => (_state: null, _title: string, url: string) => {
     browser.history.push([mode, url])
     browser.location = new URL(url, browser.location)
@@ -310,13 +313,13 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       removeEventListener: (type: string, listener: () => void) => browser.listeners.get(type) === listener && browser.listeners.delete(type),
     },
   })
+  return { browser, document }
+}
 
-  // Dynamic imports: react-dom and App read window, fetch and VERSION while they load.
-  const { act, createElement } = await import('react')
-  const { createRoot } = await import('react-dom/client')
-  const { default: App } = await import('./App')
-  const root = createRoot(container as unknown as Element)
-
+/** Call this after `startBrowser`. `getContainer` returns the root that React renders into, once there is one. */
+export const createView = async (getContainer: () => FakeNode | undefined): Promise<RenderedView> => {
+  // Dynamic import: React reads window while it loads.
+  const { act } = await import('react')
   const timers: Timer[] = []
   // `act` has to be awaited in here: React renders and runs effects in the context that awaits it.
   const run = (action: () => unknown): Promise<void> => pageTimers.run(timers, async () => {
@@ -325,37 +328,67 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
     })
   })
+  const find = (matches: (fiber: Fiber) => boolean): Fiber | null => {
+    const container = getContainer()
+    const key = container && Object.keys(container).find(property => property.startsWith('__reactContainer$'))
+    if (!key) return null
+    // React's own root fiber, under a key that it makes up at runtime. It exports no type for this.
+    const root = container[key] as { stateNode: { current: Fiber } }
+    return findFiber(root.stateNode.current, matches)
+  }
+  const findView = (name: keyof Views) => find(({ type }) => typeof type === 'function' && type.name === name)
+
+  return {
+    // Outside the page's context, which any leftover timer that goes off would otherwise get. The page's own timers bring theirs.
+    advance: ms => run(() => pageTimers.exit(() => jest.advanceTimersByTime(ms))),
+    click: text => run(() => {
+      const fiber = find(candidate => isClickable(candidate) && candidate.stateNode.textContent.includes(text))
+      if (!fiber || !isClickable(fiber)) throw new Error(`Nothing clickable says "${text}"`)
+      fiber.memoizedProps.onClick({ stopPropagation: noop })
+    }),
+    element: (tag, matches) => find(({ memoizedProps, type }) => type === tag && (!matches || matches(memoizedProps as Json)))?.memoizedProps as Json | undefined,
+    isShown: name => findView(name) !== null,
+    pendingTimers: () => timers.filter(timer => !timer._destroyed).length,
+    props: <Name extends keyof Views>(name: Name) => {
+      const fiber = findView(name)
+      if (!fiber) throw new Error(`${name} is not rendered`)
+      return fiber.memoizedProps as Views[Name]
+    },
+    run,
+    text: () => getContainer()?.textContent ?? '',
+  }
+}
+
+/** Mounts the real `App` at `path` with a fake browser, clock, socket and network. */
+export const mountDashboard = async (path = '/', stored: Record<string, string> = { api_key: 'secret', socket: 'wss://node.test' }, fetch = notFound): Promise<TestDashboard> => {
+  const { browser, document } = startBrowser(path, stored, fetch)
+  const container = createNode('DIV', 1, document)
+  const view = await createView(() => container)
+  // Dynamic imports: react-dom and App read window, fetch and VERSION while they load.
+  const { createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { default: App } = await import('./App')
+  const root = createRoot(container as unknown as Element)
+
+  const { run } = view
   const socket = () => {
     const latest = browser.sockets.at(-1)
     if (!latest) throw new Error('No socket has been opened')
     return latest
   }
-  const find = (matches: (fiber: Fiber) => boolean): Fiber | null => {
-    const key = Object.keys(container).find(property => property.startsWith('__reactContainer$'))
-    return key ? findFiber((container[key] as { stateNode: { current: Fiber } }).stateNode.current, matches) : null
-  }
-  const findView = (name: keyof Views) => find(({ type }) => typeof type === 'function' && type.name === name)
   await run(() => root.render(createElement(App)))
 
   return {
-    // Outside the page's context, which any leftover timer that goes off would otherwise get. The page's own timers bring theirs.
-    advance: (ms: number) => run(() => pageTimers.exit(() => jest.advanceTimersByTime(ms))),
+    ...view,
     browser,
-    click: (text: string) => run(() => {
-      const fiber = find(candidate => isClickable(candidate) && candidate.stateNode.textContent.includes(text))
-      if (!fiber || !isClickable(fiber)) throw new Error(`Nothing clickable says "${text}"`)
-      fiber.memoizedProps.onClick({ stopPropagation: noop })
-    }),
     close: (code = 1006) => run(() => {
       socket().close()
       socket().onclose?.({ code })
     }),
-    element: (tag, matches) => find(({ memoizedProps, type }) => type === tag && (!matches || matches(memoizedProps as Json)))?.memoizedProps as Json | undefined,
     goTo: (url: string, event: 'hashchange' | 'popstate' = 'popstate') => run(() => {
       browser.location = new URL(url, browser.location)
       browser.listeners.get(event)?.()
     }),
-    isShown: (name: keyof Views) => findView(name) !== null,
     open: async () => {
       await run(() => {
         socket().readyState = 1
@@ -363,16 +396,8 @@ export const mountDashboard = async (path = '/', stored: Record<string, string> 
       })
       return socket().sent.splice(0)
     },
-    pendingTimers: () => timers.filter(timer => !timer._destroyed).length,
-    props: <Name extends keyof Views>(name: Name): Views[Name] => {
-      const fiber = findView(name)
-      if (!fiber) throw new Error(`${name} is not rendered`)
-      return fiber.memoizedProps as Views[Name]
-    },
     receive: (data: unknown) => run(() => socket().onmessage?.({ data: typeof data === 'string' ? data : JSON.stringify(data) })),
-    run,
     socket,
-    text: () => container.textContent,
     unmount: () => run(() => root.unmount()),
     url: () => browser.location.href.slice(browser.location.origin.length),
   }
