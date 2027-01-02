@@ -8,6 +8,7 @@ import { Identicon } from '../components/Identicon'
 import { StatusDot } from '../components/StatusDot'
 import { ACCENT, BORD, confColor, latColor, MUTED, panel } from '../theme'
 import { fmtBytes, fmtTimeAgo, fmtUptime, shortAddr, toEmoji } from '../utils'
+import { transportOrder as CONN_TYPE_ORDER, transports } from './connectionTypes'
 
 interface Props {
   connectionAttempts: PeerConnectionAttempt[];
@@ -21,29 +22,13 @@ interface Props {
 }
 
 const FILTERS = ['all', 'connected', 'disconnected'] as const
-const CONN_TYPE_ORDER = ['CLIENT', 'SERVER', 'UTP'] as const
 type ConnType = typeof CONN_TYPE_ORDER[number]
 
-const CONN_TYPE_COLORS: Record<ConnType, string> = {
-  CLIENT: '#79c0ff',
-  SERVER: '#3fb950',
-  UTP: '#a371f7',
-}
-
-const CONN_TYPE_LABELS: Record<ConnType, string> = {
-  CLIENT: 'Client (ws://)',
-  SERVER: 'Server (wsc://)',
-  UTP: 'UTP',
-}
-
-const isConnType = (type: string | undefined): type is ConnType =>
-  type === 'CLIENT' || type === 'SERVER' || type === 'UTP'
-
 const countPeerConnTypes = (sorted: PeerWithCountry[]) => {
-  const counts: Record<ConnType, number> = { CLIENT: 0, SERVER: 0, UTP: 0 }
+  const counts: Record<ConnType, number> = { CLIENT: 0, RTC: 0, SERVER: 0, UTP: 0 }
   sorted.forEach((peer) => {
     const type = peer.connection?.type
-    if (isConnType(type)) counts[type] += 1
+    if (type && CONN_TYPE_ORDER.includes(type)) counts[type] += 1
   })
   return counts
 }
@@ -56,7 +41,7 @@ const buildPieBackground = (counts: Record<ConnType, number>) => {
     .filter((type) => counts[type] > 0)
     .reduce<{ parts: string[]; startPct: number }>((acc, type) => {
       const endPct = acc.startPct + (counts[type] / typedConnected) * 100
-      const part = `${CONN_TYPE_COLORS[type]} ${acc.startPct}% ${endPct}%`
+      const part = `${transports[type].pie} ${acc.startPct}% ${endPct}%`
       return { parts: [...acc.parts, part], startPct: endPct }
     }, { parts: [], startPct: 0 })
 
@@ -99,13 +84,7 @@ const ConnectionTypePie = ({ counts }: { counts: Record<ConnType, number> }) => 
   </div>
 }
 
-const getConnectionPrefix = (type?: ConnectionType) => {
-  if (!type) return undefined
-  if (type === 'UTP') return 'utp://'
-  if (type === 'CLIENT') return 'ws://'
-  if (type === 'SERVER') return 'wsc://'
-  return undefined
-}
+const getConnectionPrefix = (type?: ConnectionType) => type && transports[type]?.prefix
 
 const PeersOverview = ({ sorted }: { sorted: PeerWithCountry[] }) => {
   const totalPeers = sorted.length
@@ -127,8 +106,8 @@ const PeersOverview = ({ sorted }: { sorted: PeerWithCountry[] }) => {
 
         <div style={{ display: 'grid', gap: 4 }}>
           {CONN_TYPE_ORDER.map((type) => <div key={type} style={{ alignItems: 'center', display: 'flex', fontSize: 10, gap: 6 }}>
-            <span style={{ background: CONN_TYPE_COLORS[type], borderRadius: 2, height: 8, width: 8 }} />
-            <span style={{ color: MUTED }}>{CONN_TYPE_LABELS[type]}</span>
+            <span style={{ background: transports[type].pie, borderRadius: 2, height: 8, width: 8 }} />
+            <span style={{ color: MUTED }}>{transports[type].legend}</span>
             <span style={{ color: '#c9d1d9', marginLeft: 'auto' }}>{connTypeCounts[type]}</span>
           </div>)}
         </div>

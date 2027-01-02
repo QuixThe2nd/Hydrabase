@@ -56,7 +56,7 @@ export interface Connection {
   plugins: string[]
   totalDL: number
   totalUL: number
-  type: 'CLIENT' | 'SERVER' | 'UTP'
+  type: 'CLIENT' | 'RTC' | 'SERVER' | 'UTP'
   uptime: number
   userAgent: string
   username: string
@@ -190,10 +190,12 @@ export interface RuntimeConfigUpdate {
 }
 
 export interface Socket {
+  readonly accountOnly?: boolean
   readonly close: () => void
   readonly identity: Identity
   readonly onClose: (handler: () => void) => void
   readonly onMessage: (handler: (message: string) => void) => void
+  readonly rtcRole?: 'broker' | 'client' | 'direct' | undefined
   readonly send: (message: string) => void
 }
 

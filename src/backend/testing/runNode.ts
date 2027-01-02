@@ -83,12 +83,13 @@ const parseEvents = (stdout: string): string[] => {
 
 /** Runs the real backend entrypoint in its own process and working directory, behind a scripted router. It listens on 127.0.0.1, whatever `hostname` it advertises. */
 // eslint-disable-next-line max-lines-per-function
-export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {}, hostname = '127.0.0.1', ip = '127.0.0.1', preferTransport = 'TCP', prepareDatabase = () => undefined, settings = {}, ...router }: RouterOptions & {
+export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {}, hostname = '127.0.0.1', ip = '127.0.0.1', port: fixedPort, preferTransport = 'TCP', prepareDatabase = () => undefined, settings = {}, ...router }: RouterOptions & {
   bootstrapPeers?: string[]
   cachedPeers?: Hostname[]
   env?: Record<string, string>
   hostname?: string
   ip?: string
+  port?: number
   preferTransport?: 'TCP' | 'UTP'
   /** Changes the database that the node starts with. */
   prepareDatabase?: (sqlite: Database) => void
@@ -96,7 +97,7 @@ export const runNode = async ({ bootstrapPeers = [], cachedPeers = [], env = {},
   settings?: RuntimeConfigPatch
 }) => {
   const cwd = createWorkDir(cachedPeers, settings, prepareDatabase)
-  const port = await getFreePort()
+  const port = fixedPort ?? await getFreePort()
   const child = Bun.spawn([process.execPath, '--preload', path.join(import.meta.dir, 'scriptedRouter.ts'), 'src/backend/index.ts'], {
     cwd,
     env: {

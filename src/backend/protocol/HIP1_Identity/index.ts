@@ -15,6 +15,7 @@ import { recoverProofSigner } from './loginProof'
 import { getOwnHostnames } from './ownHostnames'
 
 const VERSION_WITH_HASH = `${VERSION.trim()}+${GIT_HASH}`
+export const USER_AGENT = `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`
 
 export const IdentitySchema = z.object({
   address: z.string().regex(/^0x/iu, { message: 'Address must start with 0x' }).transform(val => val as `0x${string}`),
@@ -52,7 +53,7 @@ export const proveServer = async (account: Account, node: Config['node'], trace:
     hostname: `${hostname}:${node.port}`,
     plugins,
     signature: account.sign(`I am ${hostname}:${node.port}`, trace, `server proof for ${hostname}:${node.port}`).toString(),
-    userAgent: `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`,
+    userAgent: USER_AGENT,
     username: node.username
   }
 }
@@ -74,7 +75,7 @@ export function proveClient(account: Account, node: Config['node'], hostname: `$
     hostname: `${node.hostname}:${node.port}` as `${string}:${number}`,
     plugins,
     signature: account.sign(`I am connecting to ${hostname}`, trace, `client proof for ${hostname}`).toString(),
-    userAgent: `Hydrabase/${BRANCH}-${VERSION_WITH_HASH}`,
+    userAgent: USER_AGENT,
     username: node.username
   }
   if (!x) return result

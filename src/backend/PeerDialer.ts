@@ -4,18 +4,28 @@ import type { Config, Identity as SharedIdentity, Socket } from '../types/hydrab
 import type { Trace } from '../utils/trace'
 import type { Account } from './crypto/Account'
 import type MetadataManager from './metadata'
+import type { Broker } from './networking/rtc/login'
 import type { PeerMap } from './PeerMap'
 import type { Identity } from './protocol/HIP1_Identity'
 import type { Stranger } from './StrangerDials'
 
-import { normalizeHostname } from './networking/authenticatedPeers'
-import { authenticatePeer } from './networking/http'
+import { authenticatedPeers, normalizeHostname } from './networking/authenticatedPeers'
+import { askHost, authenticatePeer } from './networking/http'
 import { UTPClient } from './networking/utp/client'
 import WebSocketClient from './networking/ws/client'
+import { verifyServer } from './protocol/HIP1_Identity'
 import { signLoginProof } from './protocol/HIP1_Identity/loginProof'
+import { RecentDials } from './RecentDials'
 
 /** Opens connections to peers: checks that a peer should be dialled, authenticates it, and tries both transports. */
 export class PeerDialer {
+  /** The account that the configured broker address proved to be when it last answered: `null` if it was asked but never did, `undefined` if it was not asked yet. */
+  public brokerAddress: `0x${string}` | null | undefined
+  public isLoggingIn = false
+
+  /** Any number of hosts can repeat the signed answer of the broker, but together they must not cause more than one login at a time and one a minute. */
+  private readonly aliasLogins = new RecentDials(1)
+
   constructor(
     private readonly account: Account,
     private readonly knownPeers: ReadonlySet<`${string}:${number}`>,
@@ -23,23 +33,32 @@ export class PeerDialer {
     private readonly nodeConfig: Config['node'],
     private readonly peers: PeerMap,
     private readonly utpSocket: null | UTPSocket,
+    private readonly broker?: Broker,
   ) {}
 
-  /** `stranger` is who named this host, unless this node chose to dial it by itself. */
-  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, stranger?: Stranger): Promise<false | Socket> {
+  /** `configured` and `retry` log in to the broker at its configured address, also beside an ordinary connection. If that fails, only `retry` opens an ordinary one there, so that announcements do not cause more requests. `configured` also logs in if another address leads to the broker. */
+  public async dial(hostname: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace, login: 'configured' | 'ordinary' | 'retry' | Stranger): Promise<false | Socket> {
     trace.step(`[PEERS][CONNECT] Creating socket to ${hostname} (prefer ${preferTransport})`)
     const normalizedHostname = normalizeHostname(hostname)
-    const refusal = this.refuseHostname(normalizedHostname)
+    const isBroker = (login === 'configured' || login === 'retry') && hostname === this.broker?.hostname && !this.peers.broker
+    const refusal = isBroker ? undefined : this.refuseHostname(normalizedHostname)
     if (refusal) {
       trace.step(`[PEERS][CONNECT] ${refusal}`)
       return trace.softFail(refusal)
     }
 
     trace.step(`[PEERS][CONNECT] Authenticating ${normalizedHostname} using ${preferTransport}`)
-    const identity = await authenticatePeer(hostname, preferTransport, trace, stranger?.ask)
+    const stranger = typeof login === 'object' ? login : undefined
+    const identity = isBroker ? await this.askBroker(hostname, preferTransport, trace) : await authenticatePeer(hostname, preferTransport, trace, stranger?.ask)
     if (Array.isArray(identity)) {
       trace.step(`[PEERS][CONNECT] Authentication failed for ${normalizedHostname} (${preferTransport}): ${identity[1]}`)
       return trace.softFail(identity[1])
+    }
+
+    if (isBroker || (login === 'configured' && identity.address === this.brokerAddress && !this.peers.has(identity.address))) {
+      if (this.isLoggingIn || (!isBroker && !this.aliasLogins.take(normalizedHostname))) return trace.softFail('[PEERS] Already logging in to the RTC broker, or did so for another address within the last minute')
+      const socket = await this.logInToBroker(identity, trace)
+      if (socket || (isBroker && login !== 'retry')) return socket ?? trace.softFail('RTC broker handshake failed')
     }
     const identityRefusal = this.refuseIdentity(normalizedHostname, identity, stranger)
     if (identityRefusal) {
@@ -68,9 +87,45 @@ export class PeerDialer {
     return trace.softFail(fallbackSocket)
   }
 
+  /**
+   * Asks the configured address which account the broker is. Nothing else decides that, and no earlier answer is used, because another account can take the address over.
+   * The broker goes by the hostname that it advertises only if that leads to the same account, because it could advertise the one of another peer.
+   */
+  private async askBroker(via: `${string}:${number}`, preferTransport: 'TCP' | 'UTP', trace: Trace): Promise<[number, string] | Identity> {
+    this.brokerAddress ??= null
+    const answer = await askHost(via, trace)
+    if (Array.isArray(answer)) return answer
+    try {
+      const proof = verifyServer(answer, answer.hostname, trace)
+      if (proof !== true) return proof
+    } catch { return [500, 'Malformed signature'] }
+    if (answer.address === this.account.address) return [500, 'Not connecting to self']
+    this.brokerAddress = answer.address
+    authenticatedPeers.delete(via)
+    const identity = await authenticatePeer(via, preferTransport, trace, async (host, hostTrace) => host === via ? answer : await askHost(host, hostTrace))
+    return Array.isArray(identity) || identity.address !== answer.address ? { ...answer, hostname: via } : identity
+  }
+
   private isOwnHostname(hostname: `${string}:${number}`): boolean {
     const { hostname: ownHostname, ip, port } = this.nodeConfig
     return hostname === `${ownHostname}:${port}` || hostname === `${ip}:${port}`
+  }
+
+  /** Logs in at the configured address, whatever address led to the broker. The login fails if another account answers there. */
+  private async logInToBroker(identity: Identity, trace: Trace): Promise<Socket | undefined> {
+    if (!this.broker) return undefined
+    const loginTrace = trace.child(`[PEERS] RTC broker login to ${identity.address} at ${this.broker.hostname}`)
+    this.isLoggingIn = true
+    try {
+      const socket = await WebSocketClient.init({ ...identity, bio: identity.bio }, this.account, this.nodeConfig, this.broker.profile.plugins, loginTrace, this.broker)
+      trace.success()
+      return socket
+    } catch {
+      loginTrace.softFail('RTC broker handshake failed')
+      return undefined
+    } finally {
+      this.isLoggingIn = false
+    }
   }
 
   /** Returns why this address should not be dialled, if so. */

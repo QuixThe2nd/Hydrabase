@@ -8,6 +8,7 @@ import type { Config, Identity, Socket } from '../../types/hydrabase'
 import type { MetadataPlugin, Request } from '../../types/hydrabase-schemas'
 import type { HydrabaseGlobal } from '../../utils/log'
 import type { Repositories } from '../db'
+import type { RtcOptions } from '../networking/rtc/options'
 import type { MessagePacket } from '../protocol/HIP2_Messaging'
 import type { RuntimeSettingsManager } from '../RuntimeSettingsManager'
 
@@ -28,6 +29,7 @@ import { Node } from '../Node'
 import PeerManager from '../PeerManager'
 
 export interface TestNode {
+  account: Account
   address: Account['address']
   connect: (peer: { socket: Socket }) => Promise<boolean>
   node: Node
@@ -86,7 +88,7 @@ export const captureLogs = () => {
 }
 
 /** A real node on its own in-memory database, without any network of its own. */
-export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [] }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[] } = {}): TestNode => {
+export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfidence: 'x' }, plugins = [], rtc = {} }: { formulas?: Config['formulas']; plugins?: MetadataPlugin[]; rtc?: RtcOptions } = {}): TestNode => {
   const sqlite = new Database(':memory:')
   const db = drizzle(sqlite, { schema })
   migrate(db, { migrationsFolder: path.join(import.meta.dir, '../../../drizzle') })
@@ -105,9 +107,10 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
   const node = new Node(metadataManager, formulas)
   const nodeConfig: Config['node'] = { connectMessage: 'Hello!', hostname: '127.0.0.1', ip: '127.0.0.1', listenAddress: '127.0.0.1', port: 14545, preferTransport: 'TCP', username: 'TestNode' }
   const account = new Account(generatePrivateKey())
-  const peerManager = new PeerManager(account, metadataManager, repos, {} as RuntimeSettingsManager, node.search, nodeConfig, null)
+  const peerManager = new PeerManager(account, metadataManager, repos, {} as RuntimeSettingsManager, node.search, nodeConfig, null, rtc)
   node.setPeerContext(peerManager, address => peerManager.getConfidence(address))
   cleanups.push(async () => {
+    peerManager.rtc.shutdown()
     await Promise.all([...peerManager.peers.values()].map(({ socket }) => close(socket)))
     peerManager.purgePeerCache()
     sqlite.close()
@@ -119,7 +122,7 @@ export const createTestNode = ({ formulas = { finalConfidence: 'y', pluginConfid
     if (added) trace.success()
     return added
   }
-  return { address: account.address, connect, node, peerManager, repos, sqlite }
+  return { account, address: account.address, connect, node, peerManager, repos, sqlite }
 }
 
 /** Makes adding a peer fail once it is listed and greeted, until the returned function is called. */

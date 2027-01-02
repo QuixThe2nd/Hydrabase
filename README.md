@@ -28,7 +28,7 @@ Hydrabase creates a shared knowledge base that doesn't need finality. Without fi
 
 ## Install
 
-All config is listed in the docker compose file. Hydrabase works out of the box with 0 config. Though consider setting a username and enabling Spotify, and TMDB if you want films and TV shows.
+The Docker Compose file lists common settings. Hydrabase works out of the box with 0 config. Though consider setting a username and enabling Spotify, and TMDB if you want films and TV shows.
 
 ### Opt 1: Docker
 
@@ -74,7 +74,7 @@ bun install
 
 ## Networking
 
-Manually forward port 4545 (TCP & UDP) if you can. Without port forwarding, you won't be able to connect to connect to other peers who don't port forward.
+Manually forward port 4545 (TCP & UDP) if you can. If neither peer can accept inbound connections, you can opt into WebRTC through a mutual peer.
 
 When setting `PREFER_TRANSPORT`, you only change the transport for connections you initiate, not on ones initiated by other peers. Available transports are TCP and UTP.
 
@@ -85,6 +85,43 @@ Unverified incoming peers share a one-minute budget for checking claimed hosts a
 Equivalent spellings of an IP address or hostname share a limit. Different DNS names are not resolved and grouped by IP.
 
 When the node asks a peer for its identity or for the reason of a refused connection, it follows up to 3 HTTP(S) redirects. They must stay on the same hostname and port, except that a redirect may switch between the default ports of HTTP (80) and HTTPS (443). Redirects with credentials are refused. The whole chain must finish within 10 seconds.
+
+### WebRTC for two outbound-only nodes
+
+Use three upgraded nodes. C must be reachable over TCP at its advertised Hydrabase address. A and B need outbound WebSocket access to C and UDP for ICE, not incoming Hydrabase ports. Exchange A's and B's **public account addresses** out of band; never share private keys. Use persistent accounts. Set these environment variables at startup (or under `services.hydrabase.environment` in Compose), then restart:
+
+```sh
+# On C only:
+HYDRABASE_RTC_BROKER=true
+
+# On A and B: replace with C's actual hostname:port (4000–5000).
+HYDRABASE_RTC_VIA=broker.example:4545
+# On A use B's address; on B use A's. Replace this example.
+HYDRABASE_RTC_PEERS=0x0123456789abcdef0123456789abcdef01234567
+
+# On A and B behind NAT: supply your own STUN server.
+HYDRABASE_RTC_STUN=stun.example:3478
+# For restrictive NAT optionally also configure TURN over UDP:
+HYDRABASE_RTC_TURN=turn.example:3478
+```
+
+For TURN, inject `HYDRABASE_RTC_TURN_USER` and `HYDRABASE_RTC_TURN_PASSWORD` from a private `.env` into each endpoint. Use dedicated short-lived credentials. There are no default ICE servers. Without one, each side needs a usable public IPv4 host candidate. Endpoints need the `node-datachannel` native package for their platform; don't omit optional platform packages on install. C needs no ICE service or WebRTC listener.
+
+Each endpoint dials C automatically, proves its account without a callback, and subscribes to up to four comma-separated lowercase addresses (no spaces). C only introduces reciprocal subscribers. The lower address starts negotiation unless already connected; this is not a DHT-wide or per-failed-host retry. Check **Peers** for `RTC` alongside the WebSocket connection to C. `address:0` identifies an account, not a dialable host. If a negotiation times out or a direct link drops, reconnect to C or restart an endpoint to trigger a new introduction. Unset the RTC variables and restart to disable. Ordinary WebSocket/uTP login and fallback remain separate; an old node cannot serve as C.
+
+The endpoint recognises C by the account that answers at `HYDRABASE_RTC_VIA`, whatever hostname C goes by. If C advertises a different hostname that leads to the same account, **Peers** shows that one, or possibly the configured address if that is a loopback or private one. After its first broker login, the endpoint saves the configured address. While it is not logged in to C, it retries the login up to 10 times with growing delays: after a failed first login, whenever its connection to C is lost, and while it only has an ordinary connection to C. Losing a connection to C starts a new set of retries, unless that happens during a login attempt. The login replaces an ordinary connection only once both sides know that it is complete. If C refuses RTC logins or the link is too slow for them, the ordinary connection stays, or the first retry opens one. Each broker login renews its subscriptions, which an ordinary connection does not.
+
+C sees subscriptions, timing and ordinary peer traffic on its own connections. WebSocket signalling is not a private tunnel: use a trusted network to protect this metadata. Signed ephemeral keys encrypt ICE details end to end. Both accounts sign the session and DTLS fingerprints on the ordered, reliable data channel. C cannot substitute a peer, but can prevent a connection. C never relays the data channel and can leave once it opens. TURN can relay encrypted packets; it does not hide public addresses from the other endpoint. Only allow peers and ICE servers you trust.
+
+Limits: 32 simultaneous broker logins (5 seconds each), 256 subscriptions by connection, 32 control frames per connection per minute, 6 KiB per frame, 4 pending sessions per endpoint, 20 seconds per attempt. Keep clocks within 30 seconds; nodes remember up to 64 session IDs for 61 seconds. Each side shares at most 8 public IPv4 UDP candidates on ports 1024–65535, never LAN addresses, related addresses or DNS names. IPv6-only and UDP-blocked networks are unsupported. `HYDRABASE_RTC_LOOPBACK_ONLY=true` is for isolated tests only: both endpoints use only 127.0.0.1, C must be at 127.0.0.1 and no ICE servers may be configured. Oversized messages (over 4 MiB) or more than 8 MiB queued close the channel.
+
+**Optional Linux check** (separate from `bun test`): from the repo root with dependencies installed, Bun on `PATH`, Python 3.12+, `iproute2`, `nftables` and unprivileged user/network namespaces enabled, run:
+
+```sh
+unshare -rn /usr/bin/python3 -u scripts/check-webrtc.py
+```
+
+The harness creates an unrouted bridge and three fresh namespaces. It uses virtual IPv4 host candidates with production ICE filtering, loopback dashboard control and fake TMDB. Before launching nodes it drops non-loopback TCP and UDP to A and B on 4545. It checks the listeners and drop counters, then verifies a B-only search over RTC after C exits. Append `--no-firewall` for the negative control: the namespaces remain isolated but all four inbound paths should work and the check must fail. This does not test NAT traversal or TURN.
 
 ## API Documentation
 
@@ -211,7 +248,7 @@ Metadata discovered via API lookups and other peers is stored in a database. Whe
 
 ### Transport Layer
 
-Hydrabase connections are made via either a WebSocket connection (TCP) or UTP. TCP is the default, and Hydrabase can fallback between TCP and UTP when needed.
+TCP (WebSocket) is the default, with fallback between TCP and uTP. [WebRTC](#webrtc-for-two-outbound-only-nodes) is a separate, opt-in data channel for mutually selected accounts.
 
 ### Future Plans
 

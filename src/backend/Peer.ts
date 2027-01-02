@@ -52,7 +52,9 @@ export class Peer {
   get totalDL() { return this._dl }
 
   get totalUL() { return this._ul }
+  get transport() { return this.type === 'CLIENT' || this.type === 'SERVER' ? 'WS' : this.type }
   get type() {
+    if (this.socket.rtcRole === 'direct') return 'RTC'
     return this.socket instanceof UTPClient ? 'UTP' : this.socket instanceof WebSocketClient ? 'CLIENT' : 'SERVER'
   }
 
@@ -77,12 +79,12 @@ export class Peer {
   private readonly HIP2_Conn_Message: HIP2_Messaging
   private readonly HIP4_Conn_Announce: HIP3_AnnouncePeers
   private lastPongedPingSentAtMs: number | undefined
-  private pendingPings = new Map<number, { time: number; timeout: NodeJS.Timeout; trace: Trace }>()
+  private pendingPings = new Map<number, { onPong: (() => void) | undefined; time: number; timeout: NodeJS.Timeout; trace: Trace }>()
   private readonly requestManager: RequestManager
   private totalLatency = 0
   private totalPongs = 0
   private readonly handlers = {
-    announce: (announce: Announce) => this.HIP4_Conn_Announce.handleAnnounce(announce),
+    announce: (announce: Announce) => this.socket.rtcRole ? undefined : this.HIP4_Conn_Announce.handleAnnounce(announce),
     connect_peer: (data: ConnectPeer, nonce: number, trace: Trace) => {
       if (this.address !== '0x0') return
       this.peers.handleConnectPeerRequest(data.hostname, this, nonce, trace)
@@ -115,6 +117,11 @@ export class Peer {
       this.send({ nonce, peer_stats }, trace)
     },
     ping: (ping: Ping, nonce: number, trace: Trace) => {
+      // RTC connections establish account identity, not permission to initiate hostname dials.
+      if (this.socket.rtcRole) {
+        this.send({ nonce, pong: { peers: [], time: Date.now() } }, trace)
+        return
+      }
       const samplePeers = ping.peers.slice(0, 3)
       const peerSample = samplePeers.length < ping.peers.length ? `${samplePeers.join(', ')}, …` : samplePeers.join(', ')
       trace.step(`[HIP2] Received ping ${nonce} from ${this.address} containing ${ping.peers.length} peer hostname(s)${ping.peers.length > 0 ? `: ${peerSample}` : ''}`)
@@ -143,6 +150,7 @@ export class Peer {
       pendingPing.trace.step(`[HIP2] Received pong ${nonce} in ${latency}ms`)
       pendingPing.trace.success()
       this.pendingPings.delete(nonce)
+      pendingPing.onPong?.()
     },
     purge_peer_cache: (_data: true, nonce: number, trace: Trace) => {
       if (this.address !== '0x0') return
@@ -234,37 +242,13 @@ export class Peer {
     }, 30_000)
     
     const id = setInterval(() => {
-      if (this.pendingPings.size > 0) {
+      if (this.pendingPings.values().some(({ onPong }) => !onPong)) {
         const trace = Trace.start(`Pinging ${socket.identity.hostname}`)
         trace.step('[HIP2] Skipping ping while previous ping is still pending')
         trace.success()
         return
       }
-      const nonce = this.nonce++
-      const time = Number(new Date())
-      const trace = Trace.start(`Pinging ${socket.identity.hostname}`)
-      const timeout = setTimeout(() => {
-        if (!this.pendingPings.has(nonce)) return
-        this.pendingPings.delete(nonce)
-        const timeoutThreshold = 2
-        this.consecutivePingTimeouts = Math.min(timeoutThreshold, this.consecutivePingTimeouts + 1)
-        if (this.consecutivePingTimeouts < timeoutThreshold) {
-          trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; keeping peer connected (${this.type} transport, hostname: ${this.hostname}, strike ${this.consecutivePingTimeouts}/${timeoutThreshold})`)
-          warn('WARN:', `[PEER][TIMEOUT] Missed pong from peer ${this.username} (${this.address}) on ${this.hostname} via ${this.type}; keeping connection (${this.consecutivePingTimeouts}/${timeoutThreshold}).`)
-          return
-        }
-
-        trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; disconnecting peer (${this.type} transport, hostname: ${this.hostname}, strikes ${this.consecutivePingTimeouts}/${timeoutThreshold})`)
-        warn('WARN:', `[PEER][TIMEOUT] Ping timeout threshold reached for peer ${this.username} (${this.address}) on ${this.hostname} via ${this.type}. Disconnecting.`)
-        this.socket.close()
-      }, Peer.PING_TIMEOUT_MS)
-      this.pendingPings.set(nonce, { time, timeout, trace })
-      // Gather all connected peer hostnames except self
-      const peers = this.peers.connectedPeers
-        .filter(p => p.hostname !== this.hostname)
-        .map(p => p.hostname)
-      this.send({ nonce, ping: { peers, time } }, trace)
-      trace.step(`[HIP2] Waiting for pong ${nonce}`)
+      this.ping()
     }, Peer.PING_INTERVAL_MS)
     this.socket.onClose(() => {
       this.requestManager.close()
@@ -286,6 +270,10 @@ export class Peer {
     this.socket.onMessage(async message => {
       if (this.address !== '0x0') this._dl += message.length
       this.peers.notifyDataTransfer()
+      if (typeof message === 'string' && message.startsWith('RTC1 ')) {
+        this.peers.rtc.receive(this, message)
+        return
+      }
       let parsedMessage: unknown
       try {
         parsedMessage = JSON.parse(message)
@@ -343,6 +331,42 @@ export class Peer {
       else warn('DEVWARN:', `[PEER] Unexpected message ${type}`)
       if (!matchedPongTrace) trace.success()
     })
+  }
+
+  /**
+   * Asks whether the peer is still there. Two of these in a row without an answer end the connection.
+   * One with `onPong` is extra: it reports its own answer, but it does not count if there is none, and the regular ones do not wait for it.
+   */
+  public ping(onPong?: () => void): void {
+    const nonce = this.nonce++
+    const time = Number(new Date())
+    const trace = Trace.start(`Pinging ${this.hostname}`)
+    const timeout = setTimeout(() => {
+      if (!this.pendingPings.has(nonce)) return
+      this.pendingPings.delete(nonce)
+      if (onPong) {
+        trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; not counting it, because this was an extra ping`)
+        return
+      }
+      const timeoutThreshold = 2
+      this.consecutivePingTimeouts = Math.min(timeoutThreshold, this.consecutivePingTimeouts + 1)
+      if (this.consecutivePingTimeouts < timeoutThreshold) {
+        trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; keeping peer connected (${this.type} transport, hostname: ${this.hostname}, strike ${this.consecutivePingTimeouts}/${timeoutThreshold})`)
+        warn('WARN:', `[PEER][TIMEOUT] Missed pong from peer ${this.username} (${this.address}) on ${this.hostname} via ${this.type}; keeping connection (${this.consecutivePingTimeouts}/${timeoutThreshold}).`)
+        return
+      }
+
+      trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; disconnecting peer (${this.type} transport, hostname: ${this.hostname}, strikes ${this.consecutivePingTimeouts}/${timeoutThreshold})`)
+      warn('WARN:', `[PEER][TIMEOUT] Ping timeout threshold reached for peer ${this.username} (${this.address}) on ${this.hostname} via ${this.type}. Disconnecting.`)
+      this.socket.close()
+    }, Peer.PING_TIMEOUT_MS)
+    this.pendingPings.set(nonce, { onPong, time, timeout, trace })
+    // Gather all connected peer hostnames except self
+    const peers = this.socket.rtcRole ? [] : this.peers.connectedPeers
+      .filter(p => !p.socket.accountOnly && p.hostname !== this.hostname)
+      .map(p => p.hostname)
+    this.send({ nonce, ping: { peers, time } }, trace)
+    trace.step(`[HIP2] Waiting for pong ${nonce}`)
   }
 
   /** Saves the answer only once `ownLookup` has finished, because that may read what peers saved. If it fails, nothing is saved. */

@@ -6,6 +6,7 @@ import { NetworkPulseCanvas } from '../components/Pulse'
 import { StatCard } from '../components/StatCard'
 import { ACCENT, ACCENT2, BG2, BORD, confColor, DIM, GREEN, MUTED, ORANGE, PURPLE, TEXT, YELLOW } from '../theme'
 import { fmtPercent, fmtTimeAgo, fmtUptime, parseEndpoint, shortAddr, toEmoji } from '../utils'
+import { transports } from './connectionTypes'
 
 interface Props {
   bwHistory: BwPoint[]
@@ -49,21 +50,10 @@ const formatBytes = (bytes: number): string => {
   return `${(bytes / (k ** i)).toFixed(1)} ${sizes[i]}`
 }
 
-const formatConnectionType = (type: ConnectionType | undefined): string => {
-  if (type === 'CLIENT') return 'Client'
-  if (type === 'SERVER') return 'Server'
-  if (type === 'UTP') return 'UTP'
-  return 'Unknown'
+const ConnectionTypeLabel = ({ type }: { type: ConnectionType | undefined }) => {
+  const transport = type && transports[type]
+  return <span style={{ color: transport?.color ?? MUTED, fontSize: 10, fontWeight: 600 }}>{transport?.label ?? 'Unknown'}</span>
 }
-
-const getConnectionTypeColor = (type: ConnectionType | undefined): string => {
-  if (type === 'SERVER') return GREEN
-  if (type === 'CLIENT') return ACCENT
-  if (type === 'UTP') return PURPLE
-  return MUTED
-}
-
-const ConnectionTypeLabel = ({ type }: { type: ConnectionType | undefined }) => <span style={{ color: getConnectionTypeColor(type), fontSize: 10, fontWeight: 600 }}>{formatConnectionType(type)}</span>
 
 const ConfidenceCell = ({ confidence, peerAddress }: { confidence: number; peerAddress: `0x${string}` }) => {
   const confidenceColor = confColor(confidence)
