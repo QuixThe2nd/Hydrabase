@@ -24,19 +24,24 @@ const Ice = z.strictObject({
 })
 export type Ice = z.infer<typeof Ice>
 
-/** Extract only the data-channel parameters from our own, fully gathered description. */
-export const describeIce = (sdp: string, local: boolean): Ice => {
-  const lines = sdp.split(/\r?\n/u)
-  const value = (prefix: string) => lines.find(line => line.startsWith(prefix))?.slice(prefix.length)
+/** All addresses in a description that the other side may get. */
+export const findCandidates = (sdp: string, local: boolean) => {
   const candidates = []
-  for (const line of lines) {
+  for (const line of sdp.split(/\r?\n/u)) {
     if (!line.startsWith('a=candidate:')) continue
     const [, component, protocol, priority, ip, port, , type] = line.split(' ')
     if (component !== '1' || protocol?.toUpperCase() !== 'UDP' || !ip || !allowed(ip, local)) continue
     const candidate = Candidate.safeParse({ ip, port: Number(port), priority: Number(priority), type })
     if (candidate.success) candidates.push(candidate.data)
   }
-  return Ice.parse({ candidates: candidates.slice(0, 8), fingerprint: value('a=fingerprint:sha-256 '), password: value('a=ice-pwd:'), ufrag: value('a=ice-ufrag:') })
+  return candidates
+}
+
+/** Extract only the data-channel parameters from our own, fully gathered description. */
+export const describeIce = (sdp: string, local: boolean): Ice => {
+  const lines = sdp.split(/\r?\n/u)
+  const value = (prefix: string) => lines.find(line => line.startsWith(prefix))?.slice(prefix.length)
+  return Ice.parse({ candidates: findCandidates(sdp, local).slice(0, 8), fingerprint: value('a=fingerprint:sha-256 '), password: value('a=ice-pwd:'), ufrag: value('a=ice-ufrag:') })
 }
 
 /** Never give a remote SDP string to the native parser. */
