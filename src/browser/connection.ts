@@ -1,9 +1,12 @@
 import type { RtcConnection } from '../backend/networking/rtc/connection'
 
 import { CHANNEL } from '../backend/networking/rtc/connection'
+import { findCandidates } from '../backend/networking/rtc/ice'
 
-/** A STUN server that does not answer would otherwise hold up addresses that are known already. */
+/** A server that does not answer would otherwise hold up addresses that are known already. */
 const GATHERING_TIMEOUT_MS = 4_000
+/** How long more may follow once there is an address of each kind, such as one for IPv6 or of a second network. */
+const GRACE_PERIOD_MS = 150
 
 const toFingerprint = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(':')
 
@@ -15,20 +18,38 @@ const readRemoteFingerprint = async (pc: RTCPeerConnection): Promise<string | un
   return /^a=fingerprint:sha-256 (?<value>\S+)/mu.exec(pc.currentRemoteDescription?.sdp ?? '')?.groups?.['value']
 }
 
-const gatherCandidates = async (pc: RTCPeerConnection) => {
+/**
+ * Waits for the addresses that the servers give out: a public one for STUN and a relayed one for TURN. Browsers can go on looking long after those.
+ * Only counts what the other side may get, because an IPv6 address that comes first is of no use without one for IPv4.
+ */
+const gatherCandidates = async (pc: RTCPeerConnection, iceServers: RTCIceServer[], closing: AbortSignal) => {
+  const expected = iceServers.flatMap(({ urls }) => urls).map(url => /^turns?:/iu.test(url) ? 'relay' : 'srflx')
   const { promise, resolve } = Promise.withResolvers<undefined>()
-  const check = () => { if (pc.iceGatheringState === 'complete') resolve(undefined) }
-  const timer = setTimeout(() => resolve(undefined), GATHERING_TIMEOUT_MS)
-  pc.addEventListener('icegatheringstatechange', check)
+  const end = () => resolve(undefined)
+  const limit = setTimeout(end, GATHERING_TIMEOUT_MS)
+  let grace: NodeJS.Timeout | undefined
+  const check = () => {
+    if (closing.aborted || pc.iceGatheringState === 'complete') end()
+    else if (!grace && expected.length > 0) {
+      const found = findCandidates(pc.localDescription?.sdp ?? '', false).map(({ type }) => type)
+      if (expected.every(type => found.includes(type))) grace = setTimeout(end, GRACE_PERIOD_MS)
+    }
+  }
+  const ended = new AbortController()
+  for (const type of ['icecandidate', 'icegatheringstatechange']) pc.addEventListener(type, check, { signal: ended.signal })
+  closing.addEventListener('abort', check, { signal: ended.signal })
   check()
   await promise
-  clearTimeout(timer)
+  ended.abort()
+  clearTimeout(limit)
+  clearTimeout(grace)
 }
 
 /** The WebRTC of the browser. */
 export const openPageConnection = (iceServers: RTCIceServer[]): RtcConnection => {
   const pc = new RTCPeerConnection({ iceServers })
   const channel = pc.createDataChannel(CHANNEL.label, { id: CHANNEL.id, negotiated: true, ordered: true })
+  const closing = new AbortController()
   const messageHandlers: ((message: unknown) => void)[] = []
   const openHandlers: ((remoteFingerprint: string | undefined) => void)[] = []
   /** What arrives before the handlers of `onOpen` have run. */
@@ -51,13 +72,14 @@ export const openPageConnection = (iceServers: RTCIceServer[]): RtcConnection =>
     accept: answer => pc.setRemoteDescription({ sdp: answer, type: 'answer' }),
     buffered: () => channel.bufferedAmount,
     close: () => {
+      closing.abort()
       channel.close()
       pc.close()
     },
     describe: async offer => {
       if (offer !== undefined) await pc.setRemoteDescription({ sdp: offer, type: 'offer' })
       await pc.setLocalDescription()
-      await gatherCandidates(pc)
+      await gatherCandidates(pc, iceServers, closing.signal)
       return pc.localDescription?.sdp ?? ''
     },
     isOpen: () => channel.readyState === 'open',
