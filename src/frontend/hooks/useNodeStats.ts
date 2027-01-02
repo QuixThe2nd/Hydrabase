@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { ApiPeer, NodeStats, PartialNodeStats, PeerWithCountry, StatsPulseBundle, StatsPulsePayload } from '../../types/hydrabase'
 import type { BwPoint } from '../types'
 
+import { getCountryForHost } from '../country'
 import { keepRecentPulsePoints, toPulsePoint } from '../pulse'
-import { getCountryForHost, mergePartialStats } from '../utils'
+import { mergePartialStats } from '../utils'
 
 /** How many DHT node counts the chart shows. */
 export const DHT_SAMPLES = 60
