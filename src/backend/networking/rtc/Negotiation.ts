@@ -24,16 +24,22 @@ interface RtcPeers {
 
 interface Session {
   broker: RtcPeer
-  deadline: NodeJS.Timeout
+  deadline?: NodeJS.Timeout
   exchange?: Exchange
   /** Whether the other side began this session, so that it makes the offer. */
   isAnswering: boolean
   key?: CryptoKey
   route: Route
   socket?: RtcSocket
+  readonly steps: Set<Step>
   work: Promise<void>
 }
+/** What brings a session closer to a connection. Each is something that the other side has to do its part for, except for `description`. */
+type Step = 'answer' | 'channel' | 'description' | 'key' | 'offer' | 'route'
+
 export const SIGNAL_PREFIX = 'RTC1 '
+/** How long a session may take to get one step further. */
+const STEP_TIMEOUT_MS = 20_000
 const send = (peer: RtcPeer, signal: Signal) => peer.socket.send(SIGNAL_PREFIX + JSON.stringify(signal))
 
 /** One owner per node. The broker matches explicit subscriptions and room members, and forwards control frames one hop only. */
@@ -101,11 +107,19 @@ export class Negotiation {
     for (const peer of this.peers.values()) if (peer.socket.rtcRole === 'direct') peer.socket.close()
   }
 
+  /** Gives a session that got further the time for another step. Each step counts once, so nobody can keep a session going by repeating one. */
+  private advance(session: Session, step: Step) {
+    if (!this.isLive(session) || session.steps.has(step)) return
+    session.steps.add(step)
+    this.limit(session)
+  }
+
   private async agree(session: Session, reply: Hello) {
     if (session.key || !session.exchange) return
     const key = await session.exchange.finish(reply)
     if (!this.isLive(session)) return
     session.key = key
+    this.advance(session, 'key')
     await this.open(session)
   }
 
@@ -117,7 +131,8 @@ export class Negotiation {
     if (this.introductions?.has(broker, route.to) && !this.introductions.attempt(broker, route.to)) return
     if (abandoned) this.drop(abandoned)
     this.seen.set(route.id, now + 61000)
-    const session: Session = { broker, deadline: setTimeout(() => this.cancel(session), 20000), isAnswering: Boolean(incoming), route, work: Promise.resolve() }
+    const session: Session = { broker, isAnswering: Boolean(incoming), route, steps: new Set(), work: Promise.resolve() }
+    this.limit(session)
     this.pending.set(route.to, session)
     this.queue(session, async () => {
       try {
@@ -174,8 +189,13 @@ export class Negotiation {
     if (!session.key) return
     const ice = await openIce(session.key, signal, signal.body)
     if (!ice || !this.isLive(session)) return
-    if (!session.isAnswering) await session.socket?.accept(ice)
-    else if (!session.socket) await this.open(session, ice)
+    if (!session.isAnswering) {
+      await session.socket?.accept(ice)
+      this.advance(session, 'answer')
+    } else if (!session.socket) {
+      this.advance(session, 'offer')
+      await this.open(session, ice)
+    }
   }
 
   private forward(peer: RtcPeer, signal: Signal) {
@@ -213,6 +233,12 @@ export class Negotiation {
 
   private isLive(session: Session) { return this.pending.get(session.route.to) === session }
 
+  /** Ends a session unless it gets further in time. */
+  private limit(session: Session) {
+    clearTimeout(session.deadline)
+    session.deadline = setTimeout(() => this.cancel(session), STEP_TIMEOUT_MS)
+  }
+
   /** Only the lower address offers, so that two sides never offer at the same time. */
   private offer(broker: RtcPeer, to: Address) {
     if (this.account.address >= to || this.pending.has(to) || this.peers.has(to)) return
@@ -235,11 +261,13 @@ export class Negotiation {
         this.pending.delete(route.to)
         clearTimeout(session.deadline)
         this.add(socket)
-      })
+      }, step => this.advance(session, step))
       const ice = await socket.describe(offer)
       if (!ice) return
       const body = await sealIce(key, route, ice)
-      if (this.isLive(session)) send(session.broker, { ...route, body, kind: 'ice' })
+      if (!this.isLive(session)) return
+      send(session.broker, { ...route, body, kind: 'ice' })
+      this.advance(session, 'description')
     } catch {
       this.cancel(session)
       warn('WARN:', 'RTC negotiation failed')

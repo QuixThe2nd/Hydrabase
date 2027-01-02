@@ -23,6 +23,7 @@ class FakeConnection extends EventTarget {
   readonly close = vi.fn()
   connectionState = 'new'
   currentRemoteDescription = { sdp: 'v=0\r\na=fingerprint:sha-256 AA:BB\r\na=mid:0\r\n' }
+  iceConnectionState = 'new'
   iceGatheringState = 'gathering'
   localDescription = { sdp: 'own description' }
   sctp: unknown = { transport: { getRemoteCertificates: () => [CERTIFICATE.buffer] } }
@@ -241,6 +242,20 @@ it('does not begin to wait if it was closed before', async () => {
   })
   expect(await after(0)).toBe('own description')
   expect(countTimers()).toBe(0)
+})
+
+it('tells that there is a route before the channel opens, whichever state the browser shows for it', () => {
+  for (const state of ['connected', 'completed']) {
+    const { connection, pc } = open()
+    const onRoute = vi.fn()
+    connection.onRoute(onRoute)
+    pc.iceConnectionState = 'checking'
+    pc.dispatchEvent(new Event('iceconnectionstatechange'))
+    expect(onRoute).not.toHaveBeenCalled()
+    pc.iceConnectionState = state
+    pc.dispatchEvent(new Event('iceconnectionstatechange'))
+    expect(onRoute).toHaveBeenCalled()
+  }
 })
 
 it('ends when the connection breaks, and when the other side opens a channel of its own', () => {

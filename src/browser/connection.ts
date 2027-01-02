@@ -91,6 +91,7 @@ export const openPageConnection = (iceServers: RTCIceServer[]): RtcConnection =>
     },
     onMessage: handler => { messageHandlers.push(handler) },
     onOpen: handler => { openHandlers.push(handler) },
+    onRoute: handler => { pc.addEventListener('iceconnectionstatechange', () => { if (['completed', 'connected'].includes(pc.iceConnectionState)) handler() }) },
     send: text => { channel.send(text) },
   }
 }

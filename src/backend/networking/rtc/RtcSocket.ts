@@ -68,8 +68,12 @@ export class RtcSocket implements Socket {
     } catch { this.close() }
   }
 
-  /** Call this before `describe`. `accept` runs once the other side has proved its account on this very channel. */
-  start(account: Account, own: Profile, accept: () => void) {
+  /**
+   * Call this before `describe`. `accept` runs once the other side has proved its account on this very channel.
+   * `progress` runs whenever this gets closer to that.
+   */
+  start(account: Account, own: Profile, accept: () => void, progress: (step: 'channel' | 'route') => void) {
+    this.connection.onRoute(() => progress('route'))
     this.connection.onOpen(remoteFingerprint => {
       if (this.closed) return
       try {
@@ -77,6 +81,7 @@ export class RtcSocket implements Socket {
           this.close()
           return
         }
+        progress('channel')
         const profile = Profile.parse(own)
         const text = channelText(this.route, this.localFingerprint, remoteFingerprint, profile)
         this.send(JSON.stringify({ profile, signature: sign(account, text) }))
