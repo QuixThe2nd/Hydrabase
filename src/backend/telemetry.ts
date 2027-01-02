@@ -5,6 +5,7 @@ import type { HydrabaseTelemetryContext } from '../utils/log'
 
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../VERSION' with { type: 'text' }
+import { hash64 } from '../utils/hash64'
 import { log } from '../utils/log'
 import { makeSentryRelease } from '../utils/sentryRelease'
 import { BRANCH } from './branch'
@@ -13,6 +14,11 @@ const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'sec-websocket-protocol',
 const HEADER_ATTRIBUTE = 'http.request.header.'
 /** The key in the URL of a request to a service that takes it there, or in only the query of that URL. */
 const URL_KEY = /(?<=(?:^|[?&])api_key=)[^&#\s]+/giu
+/** How often a node sends the same error while it runs. The Sentry plan only allows so many errors a month, for all nodes together. */
+const MAX_REPORTS_PER_ERROR = 5
+const MAX_REMEMBERED_ERRORS = 200
+/** What may differ between two reports of the same error: an IP address, a host with a port, an account address or a number. */
+const VARIABLE = /(?<![\w.:-])(?:\[?(?:[\da-f]*:){2,}[\da-f.]*\]?(?::\d+)?|[\w.-]+:\d+)|0x[\da-f]+|\d+(?:\.\d+)*/giu
 
 const redactUrlKeys = (record: object) => {
   for (const [name, value] of Object.entries(record)) if (typeof value === 'string') Reflect.set(record, name, value.replace(URL_KEY, '[Filtered]'))
@@ -38,6 +44,21 @@ const redactCredentials = (event: Sentry.Event): Sentry.Event => {
     for (const key in data) if (key.startsWith(`${HEADER_ATTRIBUTE}cookie.`)) Reflect.deleteProperty(data, key)
   }
   return event
+}
+
+/** Returns whether an error may still be sent. Remembers only the errors that occurred last, so that memory stays bounded. */
+const createRepeatLimit = () => {
+  const counts = new Map<bigint, number>()
+  return ({ exception, message = '' }: Sentry.ErrorEvent): boolean => {
+    const text = exception?.values?.map(({ type, value }) => `${type}: ${value}`).join('\n') ?? message
+    const key = hash64(text.replace(VARIABLE, '#'))
+    const count = (counts.get(key) ?? 0) + 1
+    counts.delete(key)
+    counts.set(key, count)
+    const [oldest] = counts.keys()
+    if (counts.size > MAX_REMEMBERED_ERRORS && oldest !== undefined) counts.delete(oldest)
+    return count <= MAX_REPORTS_PER_ERROR
+  }
 }
 
 const applyTelemetryScope = (scope: {
@@ -79,8 +100,10 @@ export const initTelemetry = (enabled: boolean, destination: Pick<Sentry.BunOpti
     runtime: 'bun',
   }
 
+  const mayReport = createRepeatLimit()
   Sentry.init({
     beforeSend(event) {
+      if (!mayReport(event)) return null
       event.tags = {
         ...defaultTags,
         ...(event.tags ?? {}),

@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test'
 import type PeerManager from './PeerManager'
 
 import { Trace } from '../utils/trace'
-import { breakSaving, closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type RemotePeer, type TestNode } from './testing/peerManager'
-import { startPeer, stopAll } from './testing/runNode'
+import { authenticatedPeers } from './networking/authenticatedPeers'
+import { breakSaving, type CapturedLog, captureLogs, closeTestNodes, createApiClient, createRemotePeer, createTestNode, recordLogs, type RemotePeer, type TestNode } from './testing/peerManager'
+import { getUnusedHostname, startPeer, stopAll } from './testing/runNode'
 
 type Hostname = `${string}:${number}`
 
@@ -34,8 +35,11 @@ const advance = async (ms: number) => {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
 
+const getExceptions = (logs: CapturedLog[]) => logs.filter(({ sink }) => sink === 'exception').map(({ text }) => text)
+
 afterEach(async () => {
   await closeTestNodes()
+  authenticatedPeers.clear()
   jest.useRealTimers()
   await stopAll()
 })
@@ -542,6 +546,43 @@ it('logs an announced peer that cannot be added, without an unhandled rejection'
 
   expect(JSON.stringify(logs)).toContain('disk is full')
   expect(peerManager.connectedPeers).toHaveLength(1)
+})
+
+it.each<{ how: string; prepare: (hostname: Hostname) => void }>([
+  { how: 'nothing answers there', prepare: () => undefined },
+  { how: 'it answered a moment ago', prepare: hostname => { authenticatedPeers.set(hostname, createRemotePeer('announced', undefined, { hostname }).socket.identity) } },
+])('logs an announced peer that cannot be reached, but sends only unexpected errors to Sentry: $how', async ({ prepare }) => {
+  const { connect, peerManager } = createTestNode()
+  const announcer = createRemotePeer('announcer')
+  const { address } = announcer.socket.identity
+  await connect(announcer)
+  const hostname = await getUnusedHostname()
+  prepare(hostname)
+  const logs = captureLogs()
+
+  await peerManager.handleDiscoveredHostname(address, hostname, Trace.start('Discovered peer'))
+
+  expect(logs).toContainEqual({ sink: 'console', text: expect.stringContaining(`✗ Failed: Failed to connect to discovered hostname ${hostname}`) })
+  expect(getExceptions(logs)).toEqual([])
+
+  spyOn(peerManager, 'add').mockRejectedValueOnce(new Error('disk is full'))
+  await expect(peerManager.handleDiscoveredHostname(address, hostname, Trace.start('Discovered peer'))).rejects.toThrow('disk is full')
+  expect(getExceptions(logs)).toEqual([expect.stringContaining('disk is full')])
+})
+
+it('does not send a peer that goes offline to Sentry', async () => {
+  const { peerManager } = createTestNode()
+  const peer = startPeer()
+  await peerManager.add(peer.hostname, quietTrace())
+  await peer.connected
+  const lost = Promise.withResolvers<undefined>()
+  peerManager.onPeerDisconnected(() => lost.resolve(undefined))
+  const logs = captureLogs()
+
+  peer.disconnect()
+  await lost.promise
+
+  expect(getExceptions(logs)).toEqual([])
 })
 
 it('remembers which peers announced which, until the announced peer or the announcer is lost', async () => {

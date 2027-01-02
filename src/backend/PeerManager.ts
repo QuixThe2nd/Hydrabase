@@ -215,7 +215,7 @@ export default class PeerManager {
       if (announcedPeer) this.recordPeerAnnouncement(announcedPeer.address, announcerAddress)
 
       if (!success && !announcedPeer) {
-        trace.fail(`Failed to connect to discovered hostname ${announcedHostname}`)
+        trace.softFail(`Failed to connect to discovered hostname ${announcedHostname}`)
         return
       }
 

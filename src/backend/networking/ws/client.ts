@@ -87,7 +87,7 @@ export default class WebSocketClient implements Socket {
     const openTimeout = setTimeout(() => {
       if (!this.isOpened) {
         this.trace.step(`Connection timed out after ${timeout / 1000}s`)
-        this.trace.fail('Connection timed out')
+        this.trace.softFail('Connection timed out')
         this.socket.close()
         this.onFail(new Error(`WebSocket connection timeout after ${timeout}ms`))
       }
@@ -106,7 +106,7 @@ export default class WebSocketClient implements Socket {
       const reason = ev.reason ?? 'Connection closed'
       const codeInfo = ev.code === 1000 ? '' : ` (code: ${ev.code})`
       this.trace.step(`Connection closed: ${reason}${codeInfo}`)
-      this.trace.fail(`${reason}${codeInfo}`)
+      this.trace.softFail(`${reason}${codeInfo}`)
       this.isOpened = false
       this.early.drop()
       if (ev.code !== 1000 || login) this.onFail(new Error(`${reason}${codeInfo}`))
@@ -116,7 +116,7 @@ export default class WebSocketClient implements Socket {
       clearTimeout(openTimeout)
       const errorMsg = (err as unknown as { message: string }).message
       this.trace.step(`Connection failed: ${errorMsg}`)
-      this.trace.fail(errorMsg)
+      this.trace.softFail(errorMsg)
       
       if (!login && (errorMsg.includes('Expected 101 status code') || errorMsg.includes('status code'))) {
         this._fetchRejectionReason()

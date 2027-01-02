@@ -296,6 +296,41 @@ describe('Sentry reports', () => {
   })
 })
 
+describe('an error that repeats', () => {
+  /** Sentry drops what is sent while 64 reports wait, so this waits for each. */
+  const report = async (message: string) => {
+    Sentry.captureException(new Error(message))
+    await Sentry.flush()
+  }
+
+  const getReported = () => envelopes.filter(({ kind }) => kind === 'event').map(({ payload }) => (payload as Sentry.Event).exception?.values?.[0]?.value)
+
+  it('is sent 5 times, whatever address, port or number it contains, and other errors still are', async () => {
+    const repeated = ['69.254.139.153:4545', '10.0.0.1:80', 'peer-1.example.com:4545', '[2001:db8::1]:4545', '0x73ae2be83ea47b862ffbabd9820f90757e31b562', '192.168.0.1', '::1', '12.5'].map(value => `Failed to reach ${value}`)
+
+    for (const message of [...repeated, 'Failed to save', ...repeated, 'Failed to read']) await report(message)
+
+    expect(getReported()).toEqual([...repeated.slice(0, 5), 'Failed to save', 'Failed to read'])
+  })
+
+  it('is sent again only after 200 others', async () => {
+    let others = 0
+    const reportOthers = async (count: number) => {
+      // Without digits, because errors that differ only in those are the same.
+      for (const end = others + count; others < end; others++) await report(`Other ${others.toString(2).replaceAll('0', 'x').replaceAll('1', 'y')}`)
+    }
+
+    for (let i = 0; i < 6; i++) await report('Failed to save')
+    await reportOthers(199)
+    await report('Failed to save')
+    expect(getReported().filter(message => message === 'Failed to save')).toHaveLength(5)
+
+    await reportOthers(200)
+    await report('Failed to save')
+    expect(getReported().filter(message => message === 'Failed to save')).toHaveLength(6)
+  })
+})
+
 describe('on a machine with an offline CPU', () => {
   // Bun throws once a field of an entry of os.cpus() is read there, and Sentry then drops every error and transaction.
   beforeAll(() => { cpus = () => [{ get model(): string { throw new Error('Failed to get CPU information') } } as os.CpuInfo] })
