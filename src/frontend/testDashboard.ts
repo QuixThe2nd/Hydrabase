@@ -255,9 +255,10 @@ const setGlobals = (globals: Json): void => {
 /** Call once per test file, after all dashboards are unmounted. */
 export const restoreGlobals = (): void => {
   // App and the modules it loads keep state and saw the fake fetch; drop them so later test files load their own copies.
+  // This module stays: a helper outside this folder keeps using it, and a second copy would not know the real globals.
   const library = Bun.resolveSync('@iplookup/country', import.meta.dir)
   for (const path of Object.keys(require.cache)) {
-    if (path === library || path.startsWith(`${import.meta.dir}/`)) Reflect.deleteProperty(require.cache, path)
+    if (path === library || (path.startsWith(`${import.meta.dir}/`) && path !== import.meta.path)) Reflect.deleteProperty(require.cache, path)
   }
   for (const [name, descriptor] of realGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor)
