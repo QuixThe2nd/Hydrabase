@@ -1,62 +1,12 @@
 import { afterEach, expect, it, vi } from 'bun:test'
 
-import type { RtcSocket } from './RtcSocket'
-
 import { Account, generatePrivateKey } from '../../crypto/Account'
-import { createFakeRtc } from '../../testing/fakeRtc'
 import { wire } from '../../testing/rtcPeers'
+import { createRoomNetwork as createNetwork } from '../../testing/rtcRoom'
 import { settle, until } from '../../testing/settle'
-import { Negotiation, type RtcPeer } from './Negotiation'
 import { handshake } from './signals'
 
-type Address = Account['address']
-
 afterEach(() => { vi.useRealTimers() })
-
-/** A broker and the pages that are connected to it, with the real handshake between them. */
-const createNetwork = ({ knowsRooms = true } = {}) => {
-  const rtc = createFakeRtc()
-  const account = new Account(generatePrivateKey())
-  const clients = new Map<Address, RtcPeer>()
-  const profile = (address: Address) => ({ address, plugins: [], userAgent: 'Hydrabase/test', username: 'Visitor' })
-  const broker = new Negotiation(account, profile(account.address), { broker: knowsRooms }, clients, rtc.open, () => undefined)
-
-  const createPage = (room: string) => {
-    const own = new Account(generatePrivateKey())
-    const peers = new Map<Address, RtcPeer>()
-    const direct = new Map<Address, RtcSocket>()
-    const problems: string[] = []
-    const negotiation: Negotiation = new Negotiation(own, profile(own.address), { room: { name: room, onProblem: problem => { problems.push(problem) } } }, peers, rtc.open, socket => {
-      const peer = { address: socket.identity.address as Address, socket }
-      peers.set(peer.address, peer)
-      direct.set(peer.address, socket)
-      socket.onClose(() => {
-        peers.delete(peer.address)
-        direct.delete(peer.address)
-        negotiation.disconnected(peer)
-      })
-    })
-    const sendToBroker = (text: string) => {
-      const client = clients.get(own.address)
-      if (client) broker.receive(client, text)
-    }
-    const brokerPeer: RtcPeer = { address: account.address, socket: { close: () => undefined, rtcRole: 'broker', send: sendToBroker } }
-    const client: RtcPeer = { address: own.address, socket: { close: () => undefined, rtcRole: 'client', send: text => { negotiation.receive(brokerPeer, text) } } }
-    const enter = () => {
-      peers.set(account.address, brokerPeer)
-      clients.set(own.address, client)
-      negotiation.connected(brokerPeer)
-    }
-    const leaveBroker = () => {
-      clients.delete(own.address)
-      peers.delete(account.address)
-      broker.disconnected(client)
-      negotiation.disconnected(brokerPeer)
-    }
-    return { account: own, brokerPeer, direct, enter, leaveBroker, negotiation, problems }
-  }
-  return { account, createPage, rtc }
-}
 
 it('connects the pages of a room directly, and keeps them connected without the broker', async () => {
   const { createPage } = createNetwork()
