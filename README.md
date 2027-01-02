@@ -148,6 +148,7 @@ Importing the library does nothing until you call `createHydrabase`. Only `plugi
 
 - `db.search(type, query)` returns the results of your plugins, merged with those of connected pages. It waits up to 5 seconds for a page that does not answer. `type` is `movies`, `shows`, `tracks`, `artists`, `albums`, `artist.albums`, `artist.tracks` or `album.tracks`.
 - `db.peerCount` is the number of pages this one is connected to. It starts at 0, because `createHydrabase` does not wait for other pages.
+- `db.status()` returns what the page measures right now: its address, its connected pages with their plugins, traffic and uptime, and the types of search that your plugins answer. What a page says about itself, such as its name, can be anything.
 - `onWarning: message => {}` is an option that receives everything that goes wrong without failing a search, such as a server that is down or a plugin that fails. It also recommends a TMDB key if you set none. By default, warnings go to the console.
 
 **Set your own TMDB key** before you rely on this. `new TMDB()` works without one by using the public keys that [freekeys](https://github.com/rickylawson/freekeys) collected. Those belong to others. They may be rate limited or withdrawn at any time, and nobody promises that they work. Each page starts with a random one. If TMDB refuses or limits that, the page moves on to another, at most twice per search. [Get a key from TMDB](https://www.themoviedb.org/settings/api) and pass it as `new TMDB('your TMDB key')`. The page then uses only that one, never a shared one.
@@ -170,6 +171,23 @@ There is no default list, because public servers come and go. `bun scripts/check
 
 **ICE servers** are needed in practice, because browsers hide their local addresses. There is no default. STUN is enough for most visitors. Some networks need TURN, and so may visitors who share a router. Only public IPv4 addresses are used.
 
+**The dashboard of a node** is there for a page too, as a second module, `dist/browser/ui.js`. It brings its own copy of React, and only websites that import it load that:
+
+```js
+import { openHydrabaseUI } from 'hydrabase/browser/ui'
+
+const ui = openHydrabaseUI(document.querySelector('#hydrabase'), db)
+ui.log('Sharing is on')
+ui.close()
+```
+
+- `openHydrabaseUI(element, db)` adds the dashboard to `element` and fills it, so give that a height. It shows an overview, a search and the connected pages, and leaves out what only a node has. It adapts to the width of the element, down to that of a phone.
+- `ui.log(text)` adds a short line to the activity feed, as text and never as HTML.
+- `ui.show(db)` shows another Hydrabase object from now on, for example after the visitor changed a setting and you called `createHydrabase` again. The open screen and the activity feed stay.
+- `ui.close()` removes everything that was added. The Hydrabase object stays connected until you close it yourself.
+
+The dashboard shares no styles with your website, and changes neither the address, the history nor the storage of the page. While somebody types in it, your website only receives Tab, Escape and keys pressed with Ctrl, Alt or Meta. A Content-Security-Policy needs no exception for its styles, but pictures need their servers in `img-src`, which is `https://image.tmdb.org` for films. Without that, films appear without pictures.
+
 Before you put this on a website, know that:
 
 - **Your TMDB key is public.** Every visitor can read any key that you pass to the library. Searches by other visitors also use it, at most 60 a minute per page.
@@ -184,7 +202,7 @@ Before you put this on a website, know that:
 unshare -rn bun scripts/check-browser.ts
 ```
 
-It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through nothing but a local tracker, then nothing but a local relay, and then a real broker, each with a small STUN server and fake TMDB answers. It checks searches between pages with and without each server, and that pages in different rooms, or without STUN, do not connect. It also checks that a page without a TMDB key moves past keys that TMDB refuses. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
+It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through nothing but a local tracker, then nothing but a local relay, and then a real broker, each with a small STUN server and fake TMDB answers. It checks searches between pages with and without each server, and that pages in different rooms, or without STUN, do not connect. It also checks that a page without a TMDB key moves past keys that TMDB refuses, and that the dashboard shows another page and one of its films, works with the keyboard and in a narrow element, and leaves the website as it was. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
 
 **Optional check between two networks:** `scripts/check-internet.ts` is one of two sides that meet through real public servers, each in its own Chromium. Each side passes once it has a film that only the other one knows, and then stays for up to a minute until the other one has its film too. Run both with the same room, method and servers, within the `--timeout` of whichever starts first. It prints no IP addresses. If it fails, it says whether the sides were never introduced, or were introduced but could not connect directly.
 
