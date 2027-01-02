@@ -23,6 +23,8 @@ export interface FakeNode {
   [property: string]: unknown
   childNodes: FakeNode[]
   insertBefore: (child: FakeNode, before: FakeNode | null) => FakeNode
+  /** What listens to it, in the order of their start. */
+  listeners: { listener: (event: Json) => void; type: string }[]
   nodeValue: string
   parentNode: FakeNode | null
   removeChild: (child: FakeNode) => FakeNode
@@ -115,14 +117,22 @@ interface Views {
 
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
 const TEXT_NODE = 3
+const FRAGMENT_NODE = 11
 const noop = () => undefined
 const notFound: Fetch = () => Promise.resolve(new Response(null, { status: 404 }))
 
 /** The few DOM features react-dom needs to mount the dashboard and run its effects. */
 const createNode = (nodeName: string, nodeType: number, ownerDocument?: FakeNode): FakeNode => {
   const node: FakeNode = {
-    addEventListener: noop,
+    addEventListener: (type: string, listener: (event: Json) => void) => { node.listeners.push({ listener, type }) },
     appendChild: (child: FakeNode) => node.insertBefore(child, null),
+    attachShadow: () => {
+      const root = createNode('#document-fragment', FRAGMENT_NODE)
+      Reflect.deleteProperty(root, 'ownerDocument')
+      // In a browser this is no property of the node itself either, so one that is set and deleted again brings it back
+      node['shadowRoot'] = Object.setPrototypeOf(Object.assign(root, { adoptedStyleSheets: [] }), { ownerDocument })
+      return node['shadowRoot']
+    },
     childNodes: [],
     get firstChild() { return node.childNodes[0] ?? null },
     focus: noop,
@@ -134,6 +144,7 @@ const createNode = (nodeName: string, nodeType: number, ownerDocument?: FakeNode
       return child
     },
     get lastChild() { return node.childNodes.at(-1) ?? null },
+    listeners: [],
     namespaceURI: 'http://www.w3.org/1999/xhtml',
     get nextSibling() { return node.parentNode?.childNodes[node.parentNode.childNodes.indexOf(node) + 1] ?? null },
     nodeName,
@@ -142,6 +153,7 @@ const createNode = (nodeName: string, nodeType: number, ownerDocument?: FakeNode
     get options() { return node.childNodes },
     ownerDocument,
     parentNode: null,
+    remove: () => node.parentNode?.removeChild(node),
     removeAttribute: noop,
     removeChild: (child) => {
       node.childNodes.splice(node.childNodes.indexOf(child), 1)
@@ -284,6 +296,12 @@ export const startBrowser = (path: string, stored: Record<string, string> = {}, 
         const audio = createAudio(url)
         browser.audio.push(audio)
         return audio
+      },
+    }),
+    CSSStyleSheet: new Proxy(Object, {
+      construct: () => {
+        const sheet = { css: '', replaceSync: (css: string) => { sheet.css = css } }
+        return sheet
       },
     }),
     document,
