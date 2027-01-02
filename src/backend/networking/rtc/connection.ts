@@ -8,7 +8,7 @@ export interface RtcConnection {
   /** How many bytes wait to be sent. */
   readonly buffered: () => number
   readonly close: () => void
-  /** The own description once all its candidates are known: an answer to `offer`, or an offer without one. */
+  /** The own description with its candidates, except for some that a page would have to wait long for: an answer to `offer`, or an offer without one. */
   readonly describe: (offer?: string) => Promise<string>
   readonly isOpen: () => boolean
   readonly onClose: (handler: () => void) => void
