@@ -59,3 +59,8 @@ export const handshake = async (account: Account, route: Route, reply?: string):
 
 export const sealIce = (key: CryptoKey, route: Route, input: unknown) => seal(key, context(route), input)
 export const openIce = (key: CryptoKey, route: Route, body: string) => unseal(key, context(route), body)
+
+const Goodbye = z.strictObject({ end: z.literal(true) })
+/** Goes out instead of a description, and is sealed like one, so that no server can end a session. Peers that do not know it ignore what is no description. */
+export const GOODBYE: z.infer<typeof Goodbye> = { end: true }
+export const isGoodbye = (input: unknown) => Goodbye.safeParse(input).success

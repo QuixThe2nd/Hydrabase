@@ -16,6 +16,8 @@ export interface RtcConnection {
   readonly onMessage: (handler: (message: unknown) => void) => void
   /** `remoteFingerprint` is the SHA-256 fingerprint of the certificate that the other side has proved to own. */
   readonly onOpen: (handler: (remoteFingerprint: string | undefined) => void) => void
+  /** Runs once the other side has answered on a direct way, which is before the channel opens. May run more than once. */
+  readonly onRoute: (handler: () => void) => void
   readonly send: (text: string) => void
 }
 

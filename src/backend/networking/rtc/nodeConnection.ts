@@ -34,6 +34,7 @@ const connect = (pc: PeerConnection): RtcConnection => {
       const { algorithm, value } = pc.remoteFingerprint()
       handler(algorithm === 'sha-256' ? value : undefined)
     }),
+    onRoute: handler => pc.onIceStateChange(state => { if (['completed', 'connected'].includes(state)) handler() }),
     send: text => { channel.sendMessage(text) },
   }
 }
