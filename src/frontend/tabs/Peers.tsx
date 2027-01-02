@@ -1,11 +1,13 @@
 /* eslint-disable max-lines */
 import { useState } from 'react'
 
-import type { ApiPeer, ConnectionType, FilterState, PeerConnectionAttempt, PeerWithCountry } from '../../types/hydrabase'
+import type { ConnectionType, FilterState, PeerConnectionAttempt, PeerWithCountry } from '../../types/hydrabase'
 
 import ConnectPeerDialog from '../components/ConnectPeerDialog'
 import { Identicon } from '../components/Identicon'
 import { StatusDot } from '../components/StatusDot'
+import { useClickable } from '../hooks/useClickable'
+import { usePage } from '../page'
 import { ACCENT, BORD, confColor, latColor, MUTED, panel } from '../theme'
 import { fmtBytes, fmtTimeAgo, fmtUptime, shortAddr, toEmoji } from '../utils'
 import { transportOrder as CONN_TYPE_ORDER, transports } from './connectionTypes'
@@ -15,7 +17,7 @@ interface Props {
   filter: FilterState;
   onRequestConnect?: (hostname: `${string}:${number}`) => void;
   peers: PeerWithCountry[];
-  sel: ApiPeer | null;
+  sel: null | PeerWithCountry;
   setFilter: (f: FilterState) => void;
   setSel: (p: null | PeerWithCountry) => void;
   sorted: PeerWithCountry[];
@@ -200,15 +202,20 @@ const AnnouncementOverview = ({ peer, peers }: { peer: PeerWithCountry; peers: P
 }
 
 const PeerStats = ({ peer }: { peer: PeerWithCountry }) => {
+  const page = usePage()
   const uptime = peer.connection?.uptime ?? 0
   const uptimeColor = uptime / 1_000 > 90 ? '#3fb950' : uptime / 1_000 > 60 ? '#d29922' : '#f85149'
   const stats = [
-    ['Latency', peer.connection?.latency ? `${Math.round(peer.connection?.latency * 10) / 10}ms` : '—', peer.connection?.latency ? latColor(peer.connection?.latency) : MUTED],
-    ['Last Ponged Ping', fmtTimeAgo(peer.connection?.lastPongedPingSentAt), '#a5d6ff'],
+    ...page ? [] : [
+      ['Latency', peer.connection?.latency ? `${Math.round(peer.connection?.latency * 10) / 10}ms` : '—', peer.connection?.latency ? latColor(peer.connection?.latency) : MUTED],
+      ['Last Ponged Ping', fmtTimeAgo(peer.connection?.lastPongedPingSentAt), '#a5d6ff'],
+    ],
     ['↑ UL (Session)', fmtBytes(peer.connection?.totalUL ?? 0), ACCENT],
     ['↓ DL (Session)', fmtBytes(peer.connection?.totalDL ?? 0), '#f0883e'],
-    ['↑ UL (Lifetime)', fmtBytes(peer.connection?.lifetimeUL ?? 0), ACCENT],
-    ['↓ DL (Lifetime)', fmtBytes(peer.connection?.lifetimeDL ?? 0), '#f0883e'],
+    ...page ? [] : [
+      ['↑ UL (Lifetime)', fmtBytes(peer.connection?.lifetimeUL ?? 0), ACCENT],
+      ['↓ DL (Lifetime)', fmtBytes(peer.connection?.lifetimeDL ?? 0), '#f0883e'],
+    ],
     ['Uptime', fmtUptime(uptime), uptimeColor],
   ] as [string, string, string][]
 
@@ -237,10 +244,12 @@ const ConfidenceBar = ({ peer }: { peer: PeerWithCountry }) => {
 }
 
 const PeerCard = ({ peer, peers, selected, setSel }: { peer: PeerWithCountry; peers: PeerWithCountry[]; selected: boolean; setSel: (p: null | PeerWithCountry) => void }) => {
+  const page = usePage()
+  const clickable = useClickable(() => setSel(selected ? null : peer))
   const displayName = peer.connection?.username || peer.auth?.username || peer.address
   const bio = peer.connection?.bio || peer.auth?.bio
 
-  return <div onClick={() => setSel(selected ? null : peer)} style={{ ...panel(), borderColor: selected ? '#58a6ff55' : BORD, cursor: 'pointer', transition: 'border-color .15s' }}>
+  return <div {...clickable} style={{ ...panel(), borderColor: selected ? '#58a6ff55' : BORD, cursor: 'pointer', transition: 'border-color .15s' }}>
     <div style={{ padding: '12px 16px' }}>
       <div style={{ alignItems: 'flex-start', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', marginBottom: 12 }}>
         <div>
@@ -256,11 +265,16 @@ const PeerCard = ({ peer, peers, selected, setSel }: { peer: PeerWithCountry; pe
         <PluginChips peer={peer} />
       </div>
       <PeerStats peer={peer} />
-      <AnnouncementOverview peer={peer} peers={peers} />
-      <ConfidenceBar peer={peer} />
+      {!page && <>
+        <AnnouncementOverview peer={peer} peers={peers} />
+        <ConfidenceBar peer={peer} />
+      </>}
     </div>
   </div>
 }
+
+export const PeerCards = ({ peers, sel, setSel, sorted }: Pick<Props, 'peers' | 'sel' | 'setSel' | 'sorted'>) =>
+  sorted.map((peer) => <PeerCard key={peer.address} peer={peer} peers={peers} selected={sel?.address === peer.address} setSel={setSel} />)
 
 export const PeersTab = ({ connectionAttempts, filter, onRequestConnect, peers, sel, setFilter, setSel, sorted }: Props) => {
   const [showConnectDialog, setShowConnectDialog] = useState(false)
@@ -287,7 +301,7 @@ export const PeersTab = ({ connectionAttempts, filter, onRequestConnect, peers, 
         + Connect
       </button>
     </div>
-    {sorted.map((peer) => <PeerCard key={peer.address} peer={peer} peers={peers} selected={sel?.address === peer.address} setSel={setSel} />)}
+    <PeerCards peers={peers} sel={sel} setSel={setSel} sorted={sorted} />
     {showConnectDialog && (
       <ConnectPeerDialog
         connectionAttempts={connectionAttempts}

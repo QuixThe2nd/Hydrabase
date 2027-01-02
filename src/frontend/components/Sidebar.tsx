@@ -4,9 +4,12 @@ import { BarChart3, GitBranch, ListChecks, MessageSquare, Search, Settings, Shie
 
 import type { NodeStats, PeerWithCountry } from '../../types/hydrabase'
 
+import { useTraffic } from '../hooks/useTraffic'
+import { useHasTab, usePage } from '../page'
 import { ACCENT, BORD, MUTED, TEXT } from '../theme'
 import { fmtBytes, fmtClock, shortAddr, toEmoji } from '../utils'
 import { Identicon } from './Identicon'
+import { PublicImage } from './PublicImage'
 
 export type Tab = 'dht' | 'messages' | 'next-steps' | 'overview' | 'peers' | 'search' | 'settings' | 'votes'
 
@@ -27,8 +30,8 @@ const getPeerLabel = (peer: PeerWithCountry): string => peer.connection?.usernam
 
 const sortSidebarPeers = (peers: PeerWithCountry[]): PeerWithCountry[] => [...peers].sort((left, right) => left.address.localeCompare(right.address))
 
-const SidebarNav = ({ setTab, tab, unreadMessages }: { setTab: React.Dispatch<React.SetStateAction<Tab>>; tab: ActiveTab; unreadMessages: number }) => <nav style={{ padding: '8px 6px 6px' }}>
-  {NAV_ITEMS.map(({ icon: Icon, label, tab: t }) => <button key={t} onClick={() => setTab(t)} style={{ alignItems: 'center', background: tab === t ? 'rgba(88,166,255,.1)' : 'none', border: 'none', borderLeft: `2px solid ${tab === t ? ACCENT : 'transparent'}`, borderRadius: '0 6px 6px 0', color: tab === t ? TEXT : MUTED, cursor: 'pointer', display: 'flex', fontFamily: 'inherit', fontSize: 13, fontWeight: tab === t ? 600 : 400, gap: 9, marginBottom: 2, padding: '7px 12px', transition: 'all .15s', width: '100%' }}>
+const SidebarNav = ({ hasTab, setTab, tab, unreadMessages }: { hasTab: (tab: Tab) => boolean; setTab: (tab: Tab) => void; tab: ActiveTab; unreadMessages: number }) => <nav style={{ padding: '8px 6px 6px' }}>
+  {NAV_ITEMS.filter(({ tab: t }) => hasTab(t)).map(({ icon: Icon, label, tab: t }) => <button key={t} onClick={() => setTab(t)} style={{ alignItems: 'center', background: tab === t ? 'rgba(88,166,255,.1)' : 'none', border: 'none', borderLeft: `2px solid ${tab === t ? ACCENT : 'transparent'}`, borderRadius: '0 6px 6px 0', color: tab === t ? TEXT : MUTED, cursor: 'pointer', display: 'flex', fontFamily: 'inherit', fontSize: 13, fontWeight: tab === t ? 600 : 400, gap: 9, marginBottom: 2, padding: '7px 12px', transition: 'all .15s', width: '100%' }}>
     <Icon size={20} strokeWidth={tab === t ? 2.2 : 1.8} style={{ flexShrink: 0, opacity: tab === t ? 1 : .8 }} />
     {label}
     {t === 'messages' && unreadMessages > 0 && <span style={{ background: '#ff4a5e', borderRadius: 99, color: '#fff', fontSize: 9, fontWeight: 700, marginLeft: 'auto', padding: '1px 5px' }}>{unreadMessages}</span>}
@@ -49,7 +52,7 @@ const SidebarPeerButton = ({ isActive, onSelectPeer, peer }: { isActive: boolean
   </div>
 </button>
 
-const SidebarPeers = ({ onSelectPeer, peerCount, peers, selectedPeerAddress, setTab, tab }: { onSelectPeer: (peer: PeerWithCountry) => void; peerCount: number; peers: PeerWithCountry[]; selectedPeerAddress: null | string; setTab: React.Dispatch<React.SetStateAction<Tab>>; tab: ActiveTab }) => <div style={{ borderTop: `1px solid ${BORD}`, display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0, padding: '10px 6px 12px' }}>
+const SidebarPeers = ({ onSelectPeer, peerCount, peers, selectedPeerAddress, setTab, tab }: { onSelectPeer: (peer: PeerWithCountry) => void; peerCount: number; peers: PeerWithCountry[]; selectedPeerAddress: null | string; setTab: (tab: Tab) => void; tab: ActiveTab }) => <div style={{ borderTop: `1px solid ${BORD}`, display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0, padding: '10px 6px 12px' }}>
   <button onClick={() => setTab('peers')} style={{ alignItems: 'center', background: 'none', border: 'none', color: tab === 'peers' ? TEXT : MUTED, cursor: 'pointer', display: 'flex', fontFamily: 'inherit', fontSize: 10, fontWeight: 700, justifyContent: 'space-between', letterSpacing: '.08em', padding: '0 10px 8px', textTransform: 'uppercase', width: '100%' }}>
     <span>Peers</span>
     <span style={{ color: ACCENT, fontFamily: 'monospace', fontSize: 10 }}>{peerCount}</span>
@@ -61,25 +64,30 @@ const SidebarPeers = ({ onSelectPeer, peerCount, peers, selectedPeerAddress, set
   </div>
 </div>
 
-export const Sidebar = ({ onSelectPeer, peers, selectedPeerAddress, setTab, stats, tab, unreadMessages, uptime }: { onSelectPeer: (peer: PeerWithCountry) => void; peers: PeerWithCountry[]; selectedPeerAddress: null | string; setTab: React.Dispatch<React.SetStateAction<Tab>>; stats: NodeStats | null; tab: ActiveTab; unreadMessages: number; uptime: number }) => {
-  const connectedPeers = sortSidebarPeers(peers.filter(peer => peer.connection !== undefined && peer.address !== '0x0'))
-  const totalRx = connectedPeers.reduce((a, p) => a + (p.connection?.totalDL ?? 0), 0)
-  const totalTx = connectedPeers.reduce((a, p) => a + (p.connection?.totalUL ?? 0), 0)
-  const connectedPeerCount = connectedPeers.length
+/** The height of the window, which a node has for itself. */
+const nodeStyle: React.CSSProperties = { height: 'calc(100vh - 48px - var(--status-wrap))', position: 'sticky', top: 0 }
 
-  return <div className={tab === 'search' ? 'search-sidebar' : undefined} style={{ background: '#010409', borderRight: `1px solid ${BORD}`, display: 'flex', flexDirection: 'column', flexShrink: 0, height: 'calc(100vh - 48px - var(--status-wrap))', position: 'sticky', top: 0, width: 196 }}>
+export const Sidebar = ({ onSelectPeer, peers, selectedPeerAddress, setTab, stats, tab, unreadMessages, uptime }: { onSelectPeer: (peer: PeerWithCountry) => void; peers: PeerWithCountry[]; selectedPeerAddress: null | string; setTab: (tab: Tab) => void; stats: NodeStats | null; tab: ActiveTab; unreadMessages: number; uptime: number }) => {
+  const page = usePage()
+  const hasTab = useHasTab()
+  const connectedPeers = sortSidebarPeers(peers.filter(peer => peer.connection !== undefined && peer.address !== '0x0'))
+  const { totalDL, totalUL } = useTraffic(connectedPeers)
+  const connectedPeerCount = connectedPeers.length
+  const address = page ? page.status.address : stats?.self.address
+  const hasPeers = !page || address !== undefined
+
+  return <div className={page || tab === 'search' ? 'search-sidebar' : undefined} style={{ background: '#010409', borderRight: `1px solid ${BORD}`, display: 'flex', flexDirection: 'column', flexShrink: 0, ...page ? { minHeight: 0 } : nodeStyle, width: 196 }}>
     <div style={{ borderBottom: `1px solid ${BORD}`, padding: '16px 16px 14px' }}>
-      <img src="/logo-white.svg" style={{ marginRight: '4px', width: '16px' }} />
+      <PublicImage name="logo-white" style={{ marginRight: '4px', width: '16px' }} />
       <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: '.06em', marginBottom: 4 }}>HYDRABASE</span>
     </div>
     <div style={{ display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
-      <SidebarNav setTab={setTab} tab={tab} unreadMessages={unreadMessages} />
-      <SidebarPeers onSelectPeer={onSelectPeer} peerCount={connectedPeerCount} peers={connectedPeers} selectedPeerAddress={selectedPeerAddress} setTab={setTab} tab={tab} />
+      <SidebarNav hasTab={hasTab} setTab={setTab} tab={tab} unreadMessages={unreadMessages} />
+      {hasTab('peers') && <SidebarPeers onSelectPeer={onSelectPeer} peerCount={connectedPeerCount} peers={connectedPeers} selectedPeerAddress={selectedPeerAddress} setTab={setTab} tab={tab} />}
     </div>
     <div style={{ borderTop: `1px solid ${BORD}`, padding: '12px 16px' }}>
       {([
-        ['↑ UL', fmtBytes(totalTx), ACCENT],
-        ['↓ DL', fmtBytes(totalRx), '#f0883e'],
+        ...hasPeers ? [['↑ UL', fmtBytes(totalUL), ACCENT], ['↓ DL', fmtBytes(totalDL), '#f0883e']] : [],
         ['uptime', fmtClock(uptime), MUTED],
       ] as [string, string, string][]).map(([l, v, c]) => (
         <div key={l} style={{ alignItems: 'center', display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
@@ -87,7 +95,7 @@ export const Sidebar = ({ onSelectPeer, peers, selectedPeerAddress, setTab, stat
           <span style={{ color: c, fontFamily: 'monospace', fontSize: 10, fontWeight: 600 }}>{v}</span>
         </div>
       ))}
-      <div style={{ borderTop: `1px solid ${BORD}`, color: MUTED, fontFamily: 'monospace', fontSize: 9, marginTop: 8, paddingTop: 8, wordBreak: 'break-all' }}>{shortAddr(stats?.self.address)}</div>
+      {hasPeers && <div style={{ borderTop: `1px solid ${BORD}`, color: MUTED, fontFamily: 'monospace', fontSize: 9, marginTop: 8, paddingTop: 8, wordBreak: 'break-all' }}>{shortAddr(address)}</div>}
     </div>
   </div>
 }

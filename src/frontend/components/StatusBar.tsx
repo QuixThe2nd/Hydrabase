@@ -1,5 +1,8 @@
+import type { HydrabaseStatus } from '../../browser/status'
 import type { PeerWithCountry, WsState } from '../../types/hydrabase'
 
+import { useTraffic } from '../hooks/useTraffic'
+import { usePage } from '../page'
 import { ACCENT, BORD, MUTED, TEXT } from '../theme'
 import { fmtBytes, fmtUptime } from '../utils'
 import { SocketStatus } from './SocketStatus'
@@ -20,29 +23,43 @@ const Item = ({ label, value, valueColor }: { label: string; value: string; valu
   <span style={{ color: valueColor ?? TEXT, fontFamily: 'monospace', fontSize: 11, fontWeight: 600 }}>{value}</span>
 </span>
 
-export const StatusBar = ({ dhtNodes, peers, uptime, wsState }: Props) => {
-  const connectedPeers = peers.filter(p => p.connection !== undefined && p.address !== '0x0')
-  const knownPeers = peers.filter(p => p.address !== '0x0')
-  const connCount = connectedPeers.length
-  const peerCount = `${connCount}/${knownPeers.length}`
-  const totalUL = connectedPeers.reduce((a, p) => a + (p.connection?.totalUL ?? 0), 0)
-  const totalDL = connectedPeers.reduce((a, p) => a + (p.connection?.totalDL ?? 0), 0)
+const describePage = ({ address, isClosed, peers }: HydrabaseStatus): string => {
+  if (isClosed) return 'Closed'
+  if (!address) return 'Searches on its own'
+  return peers.length > 0 ? 'Connected' : 'Looking for peers'
+}
+
+const NodeState = ({ peers, wsState }: Pick<Props, 'peers' | 'wsState'>) => {
   const hasGithubNode = peers.some((p) => p.connection?.address?.toLowerCase() === '0x26cc08d7f906b2e55a06af561f870ec427d0caf7')
   const hasConnectedNonApiPeer = peers.some((p) => p.connection !== undefined && p.address !== '0x0')
   const connectability = hasGithubNode ? 'Connectable' : hasConnectedNonApiPeer ? 'Limited Connectivity' : 'Not Connectable'
   const connectabilityColor = hasGithubNode ? '#3fb950' : hasConnectedNonApiPeer ? '#d29922' : '#f85149'
-  return <div style={{ alignItems: 'center', background: '#010409', borderTop: `1px solid ${BORD}`, display: 'flex', flexWrap: 'wrap', gap: '4px 12px', minHeight: 28, padding: '4px 14px' }}>
+  return <>
     <SocketStatus state={wsState} />
     <Sep />
     <Item label="" value={connectability} valueColor={connectabilityColor} />
-    <Sep />
-    <Item label="peers" value={peerCount} valueColor="#3fb950" />
-    <Sep />
-    <Item label="DHT" value={String(dhtNodes.length)} valueColor={ACCENT} />
-    <Sep />
-    <Item label="↑" value={fmtBytes(totalUL)} valueColor="#58a6ff" />
-    <Sep />
-    <Item label="↓" value={fmtBytes(totalDL)} valueColor="#f0883e" />
+  </>
+}
+
+export const StatusBar = ({ dhtNodes, peers, uptime, wsState }: Props) => {
+  const page = usePage()
+  const connectedPeers = peers.filter(p => p.connection !== undefined && p.address !== '0x0')
+  const knownPeers = peers.filter(p => p.address !== '0x0')
+  const { totalDL, totalUL } = useTraffic(connectedPeers)
+  return <div style={{ alignItems: 'center', background: '#010409', borderTop: `1px solid ${BORD}`, display: 'flex', flexWrap: 'wrap', gap: '4px 12px', minHeight: 28, padding: '4px 14px' }}>
+    {page ? <Item label="" value={describePage(page.status)} /> : <NodeState peers={peers} wsState={wsState} />}
+    {(!page || page.status.address) && <>
+      <Sep />
+      <Item label="peers" value={page ? String(connectedPeers.length) : `${connectedPeers.length}/${knownPeers.length}`} valueColor="#3fb950" />
+      {!page && <>
+        <Sep />
+        <Item label="DHT" value={String(dhtNodes.length)} valueColor={ACCENT} />
+      </>}
+      <Sep />
+      <Item label="↑" value={fmtBytes(totalUL)} valueColor="#58a6ff" />
+      <Sep />
+      <Item label="↓" value={fmtBytes(totalDL)} valueColor="#f0883e" />
+    </>}
     <Sep />
     <Item label="uptime" value={fmtUptime(uptime * 1_000)} />
     <span style={{ background: '#21262d', border: `1px solid ${BORD}`, borderRadius: 3, color: MUTED, fontSize: 9, letterSpacing: '.05em', marginLeft: 'auto', padding: '1px 5px' }}>v{VERSION}</span>

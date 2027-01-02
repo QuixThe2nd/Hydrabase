@@ -7,6 +7,7 @@ import type { MessageEnvelope, SearchHistoryEntry } from '../../types/hydrabase-
 import type { ConversationReadState, SearchType } from '../types'
 
 import { error, warn } from '../../utils/log'
+import { addEvent } from '../eventLog'
 import { countUnreadMessages } from '../messages'
 import { useConnectionAttempts } from './useConnectionAttempts'
 import { useMessages } from './useMessages'
@@ -63,10 +64,7 @@ export const useNode = ({ apiKey, onPeers, searchType, setSearchType, socket }: 
   const { send, wsRef } = useSend()
   const [eventLog, setEventLog] = useState<EventEntry[]>([])
   const onPeerStatsRef = useRef<OnPeerStats>(() => warn('DEVWARN:', '[WEBUI] onPeerStatsRef not initialised'))
-  const addLog: AddLog = (lv, m, stack) => {
-    const entry: EventEntry = { lv, m, t: new Date().toISOString().slice(11, 19), ...(stack === undefined ? {} : { stack }) }
-    setEventLog(current => [...current.slice(-199), entry])
-  }
+  const addLog: AddLog = (lv, m, stack) => setEventLog(current => addEvent(current, lv, m, stack))
   const attempts = useConnectionAttempts(send, addLog)
   const config = useRuntimeConfig(send)
   const messages = useMessages(send)

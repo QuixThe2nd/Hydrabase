@@ -70,7 +70,8 @@ export const fmtClock = (totalSeconds: number): string => {
 
   return [hours, minutes, secs].map((value) => String(value).padStart(2, '0')).join(':')
 }
-export const toEmoji = (country: string): string => country === 'N/A' || country === '-' ? '🌐' : countryCodeEmoji(country)
+/** Nothing if the country is unknowable, as in a web page. */
+export const toEmoji = (country?: string): string => country === undefined ? '' : country === 'N/A' || country === '-' ? '🌐' : countryCodeEmoji(country)
 
 export const normalizeHostname = (hostname: string): string => hostname.replace(/^\[(?<host>[^\]]+)\]$/u, '$<host>').replace(/\.$/u, '').toLowerCase()
 

@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PeerStats, PeerWithCountry } from '../../types/hydrabase'
 import type { MessageEnvelope } from '../../types/hydrabase-schemas'
 
+import { usePage } from '../page'
 import { ACCENT, BG, BG2, BG3, BORD, confColor, latColor, MUTED, SURF, TEXT } from '../theme'
 import { fmtBytes, fmtTimeAgo, fmtUptime, shortAddr, toEmoji } from '../utils'
+import { CopyableAddress } from './CopyableAddress'
 import { Identicon } from './Identicon'
 import { StatusDot } from './StatusDot'
 
@@ -40,14 +42,8 @@ const ConfBar = ({ label, value }: { label: string; value: number; }) => <div st
 </div>
 
 const Header = ({ onClose, peer }: { onClose: () => void; peer: PeerWithCountry }) => {
+  const page = usePage()
   const peerIdentity = peer.connection ?? peer.auth
-  const [copied, setCopied] = useState(false)
-  const copyAddr = () => {
-    navigator.clipboard.writeText(peer.address).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }
   return <div style={{ background: BG3, borderBottom: `1px solid ${BORD}`, padding: '16px 20px' }}>
     <div style={{ marginBottom: 14 }}>
       <button onClick={onClose} style={{ alignItems: 'center', background: 'none', border: 'none', color: MUTED, cursor: 'pointer', display: 'flex', fontSize: 12, gap: 6, padding: 0 }}>
@@ -62,14 +58,11 @@ const Header = ({ onClose, peer }: { onClose: () => void; peer: PeerWithCountry 
           <span style={{ color: peer.connection === undefined ? '#f85149' : '#3fb950', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>{peer.connection !== undefined}</span>
           <span style={{ fontSize: 14 }}>{toEmoji(peer.country)}</span>
         </div>
-        <div onClick={copyAddr} style={{ color: ACCENT, cursor: 'pointer', fontFamily: 'monospace', fontSize: 12, overflowWrap: 'break-word', wordBreak: 'break-all' }} title="Click to copy">
-          {peer.address}
-          <span style={{ color: MUTED, fontSize: 10, marginLeft: 8 }}>{copied ? '✓ copied' : '⎘'}</span>
-        </div>
+        <CopyableAddress address={peer.address} key={peer.address} />
         {peerIdentity?.hostname && <div style={{ color: MUTED, fontSize: 11, marginTop: 3 }}>ws://{peerIdentity.hostname}</div>}
       </div>
     </div>
-    <ConfBar label="Historic Confidence" value={peer.connection?.confidence ?? 0} />
+    {!page && <ConfBar label="Historic Confidence" value={peer.connection?.confidence ?? 0} />}
   </div>
 }
 
@@ -79,17 +72,22 @@ const Section = ({ children, label }: { children: React.ReactNode; label: string
 </div>
 
 const Statistics = ({ peer }: { peer: PeerWithCountry }) => {
+  const page = usePage()
   const {connection} = peer
   return <div style={{ display: 'grid', gap: 8, gridTemplateColumns: '1fr 1fr', marginBottom: 20 }}>
     {([
-      ['Connections', String(connection?.connectionCount ?? 0), '#79c0ff'],
-      ['Latency', connection?.latency ? `${(connection.latency).toFixed(1)}ms` : '—', connection?.latency ? latColor(connection.latency) : MUTED],
-      ['Last Ponged Ping', fmtTimeAgo(connection?.lastPongedPingSentAt), '#a5d6ff'],
+      ...page ? [] : [
+        ['Connections', String(connection?.connectionCount ?? 0), '#79c0ff'],
+        ['Latency', connection?.latency ? `${(connection.latency).toFixed(1)}ms` : '—', connection?.latency ? latColor(connection.latency) : MUTED],
+        ['Last Ponged Ping', fmtTimeAgo(connection?.lastPongedPingSentAt), '#a5d6ff'],
+      ],
       ['Uptime', fmtUptime(connection?.uptime ?? 0), '#a5d6ff'],
       ['↑ Session UL', fmtBytes(connection?.totalUL ?? 0), ACCENT],
       ['↓ Session DL', fmtBytes(connection?.totalDL ?? 0), '#f0883e'],
-      ['↑ Lifetime UL', fmtBytes(connection?.lifetimeUL ?? 0), '#79c0ff'],
-      ['↓ Lifetime DL', fmtBytes(connection?.lifetimeDL ?? 0), '#ffa657'],
+      ...page ? [] : [
+        ['↑ Lifetime UL', fmtBytes(connection?.lifetimeUL ?? 0), '#79c0ff'],
+        ['↓ Lifetime DL', fmtBytes(connection?.lifetimeDL ?? 0), '#ffa657'],
+      ],
     ] as [string, string, string][]).map(([l, v, c]) => <div key={l} style={{ background: BG, borderRadius: 7, padding: '10px 12px' }}>
     <div style={{ color: MUTED, fontSize: 9, letterSpacing: '.1em', marginBottom: 5, textTransform: 'uppercase' }}>{l}</div>
     <div style={{ color: c, fontSize: 18, fontWeight: 700 }}>{v}</div>
@@ -184,27 +182,22 @@ const PeerMiniList = ({ addresses, onSelectPeer, peers }: { addresses: `0x${stri
   {addresses.map(addr => <PeerMiniCard address={addr} key={addr} onSelectPeer={onSelectPeer} peers={peers} />)}
 </div>
 
-const Peer = ({ data, loading, messages, onClose, onSelectPeer, onSend, ownAddress, peer, peers, wsError }: { data: null | PeerStats; loading: boolean, messages: MessageEnvelope[]; onClose: () => void, onSelectPeer: ((p: PeerWithCountry) => void) | undefined, onSend: (payload: string) => void; ownAddress: `0x${string}` | undefined; peer: PeerWithCountry, peers: PeerWithCountry[]; wsError: null | string }) => <div style={{ background: BG2, border: `1px solid ${BORD}`, borderRadius: 10, overflow: 'hidden' }}>
+/** What is known about a peer without asking it. `messages` and `children` go to where a node shows more. */
+export const PeerInfo = ({ children, messages, onClose, onSelectPeer, peer, peers }: { children?: React.ReactNode; messages?: React.ReactNode; onClose: () => void; onSelectPeer: ((p: PeerWithCountry) => void) | undefined; peer: PeerWithCountry; peers: PeerWithCountry[] }) => <div style={{ background: BG2, border: `1px solid ${BORD}`, borderRadius: 10, overflow: 'hidden' }}>
   <Header onClose={onClose} peer={peer} />
   <div style={{ padding: '16px 20px' }}>
-    <MessagePanel messages={messages} onSend={onSend} ownAddress={ownAddress} peerAddress={peer.address} />
+    {messages}
     <Statistics peer={peer} />
     <Section label="Plugins"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{(peer.connection?.plugins.length ?? 0) > 0 ? peer.connection?.plugins.map((pl) => <Tag active key={pl} label={pl} />) : <span style={{ color: MUTED, fontSize: 11 }}>No plugins reported</span>}</div></Section>
     {peer.announcedBy && peer.announcedBy.length > 0 && <Section label="Announced By"><PeerMiniList addresses={peer.announcedBy} onSelectPeer={onSelectPeer} peers={peers} /></Section>}
     {peer.connection?.connections && peer.connection.connections.length > 0 && <Section label="Announced"><PeerMiniList addresses={peer.connection.connections} onSelectPeer={onSelectPeer} peers={peers} /></Section>}
-    {loading && <div style={{ color: MUTED, fontSize: 11, padding: '20px 0', textAlign: 'center' }}>Loading peer stats…</div>}
-    {wsError && !loading && <div style={{ color: '#f85149', fontSize: 11, padding: '20px 0', textAlign: 'center' }}>{wsError}</div>}
-    {data && !loading && <>
-      <Reputation data={data} peer={peer} />
-      {data.sharedPlugins.length > 0 && <Section label="Shared Plugins"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{data.sharedPlugins.map((pl) => <Tag active key={pl} label={pl} />)}</div></Section>}
-      {data.peerPlugins.length > 0 && <Section label="Peer Plugins"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{data.peerPlugins.map((pl) => <Tag active key={pl} label={pl} />)}</div></Section>}
-    </>}
+    {children}
     <Section label="Identity">
       <Row color={MUTED} label="Full Address" value={shortAddr(peer.address)} />
       <Row label="Username" value={peer.connection?.username ?? peer.auth?.username ?? 'Unknown'} />
       <Row label="User Agent" value={peer.connection?.userAgent ?? peer.auth?.userAgent ?? 'Unknown'} />
       {(peer.connection?.bio ?? peer.auth?.bio) && <Row label="Bio" value={peer.connection?.bio ?? peer.auth?.bio ?? ''} />}
-      <Row label="Country" value={`${toEmoji(peer.country)} ${peer.country}`} />
+      {peer.country !== undefined && <Row label="Country" value={`${toEmoji(peer.country)} ${peer.country}`} />}
     </Section>
   </div>
 </div>
@@ -256,5 +249,19 @@ export const PeerDetail = ({ callback, messages, onClose, onSelectPeer, ownAddre
 
   const handleSend = (payload: string) => sendMessage(peer.address, payload)
 
-  return <Peer data={data} loading={loading} messages={messages} onClose={onClose} onSelectPeer={onSelectPeer} onSend={handleSend} ownAddress={ownAddress} peer={peer} peers={peers} wsError={wsError}/>
+  return <PeerInfo
+    messages={<MessagePanel messages={messages} onSend={handleSend} ownAddress={ownAddress} peerAddress={peer.address} />}
+    onClose={onClose}
+    onSelectPeer={onSelectPeer}
+    peer={peer}
+    peers={peers}
+  >
+    {loading && <div style={{ color: MUTED, fontSize: 11, padding: '20px 0', textAlign: 'center' }}>Loading peer stats…</div>}
+    {wsError && !loading && <div style={{ color: '#f85149', fontSize: 11, padding: '20px 0', textAlign: 'center' }}>{wsError}</div>}
+    {data && !loading && <>
+      <Reputation data={data} peer={peer} />
+      {data.sharedPlugins.length > 0 && <Section label="Shared Plugins"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{data.sharedPlugins.map((pl) => <Tag active key={pl} label={pl} />)}</div></Section>}
+      {data.peerPlugins.length > 0 && <Section label="Peer Plugins"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{data.peerPlugins.map((pl) => <Tag active key={pl} label={pl} />)}</div></Section>}
+    </>}
+  </PeerInfo>
 }

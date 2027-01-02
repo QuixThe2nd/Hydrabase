@@ -3,6 +3,9 @@ import { useId, useState } from 'react'
 
 import type { Movie, Show } from '../../types/hydrabase-schemas'
 
+import { PublicImage } from '../components/PublicImage'
+import { Styles } from '../components/Styles'
+import { usePage } from '../page'
 import { ACCENT, BG3, BORD, confColor, panel, TEXT } from '../theme'
 import { fmtFound, fmtPercent, webAddress } from '../utils'
 
@@ -69,11 +72,12 @@ const FilmRow = ({ expanded, film, toggle }: { expanded: boolean; film: Film; to
 }
 
 export const FilmResults = ({ elapsed, films, type }: { elapsed: null | number; films: Film[]; type: 'movies' | 'shows' }) => {
+  const page = usePage()
   const [selected, setSelected] = useState<Film | null>(null)
   const [first] = films
   if (!first) return <div style={panel({ lineHeight: 1.6, padding: 14 })}>
     <strong>No {type} found.</strong>
-    <p style={{ color: secondary }}>The node needs TMDB_API_KEY to search for movies and shows.</p>
+    {!page && <p style={{ color: secondary }}>The node needs TMDB_API_KEY to search for movies and shows.</p>}
   </div>
   const columns = ['Poster', 'Title', type === 'movies' ? 'Release date' : 'First aired', 'Genres', 'Rating', ...technical(first).map(([label]) => label)]
   const avg = films.reduce((sum, film) => sum + film.confidence, 0) / films.length
@@ -138,10 +142,10 @@ const filmStyles = `
 `
 
 export const FilmNotice = ({ status }: { status: null | string }) => <>
-  <style>{filmStyles}</style>
+  <Styles css={filmStyles} />
   <div role="status" style={{ clipPath: 'inset(50%)', height: 1, overflow: 'hidden', position: 'absolute', width: 1 }}>{status}</div>
   <div style={{ alignItems: 'center', display: 'flex', gap: 10 }}>
-    <img alt="TMDB" src="/tmdb-logo.svg" style={{ flexShrink: 0, height: 8 }} />
+    <PublicImage alt="TMDB" name="tmdb-logo" style={{ flexShrink: 0, height: 8 }} />
     <p style={{ color: secondary, fontSize: 12, lineHeight: 1.5 }}>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
   </div>
 </>
