@@ -1,3 +1,4 @@
+/* eslint-disable max-lines-per-function */
 import type { UTPConnection, UTPSocket } from 'utp-socket'
 
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
@@ -62,6 +63,20 @@ describe('resetting a UTP connection', () => {
     const closed = once(dialled, 'close')
     resetConnection(inbound, node)
     await closed
+  })
+
+  it('leaves a newer connection to another port of the same host alone', async () => {
+    const [node, lost, peer] = [await createSocket(), await createSocket(), await createSocket()]
+    const { dialled: older } = await connect(node, lost)
+    const { dialled: newer, inbound } = await connect(node, peer)
+
+    const closed = once(older, 'close')
+    resetConnection(older, node)
+    await closed
+
+    const received = once(newer, 'data').then(String)
+    inbound.write('still connected')
+    expect(await received).toBe('still connected')
   })
 
   it('leaves the next connection of the same peer alone if the first one ended before it was refused', async () => {

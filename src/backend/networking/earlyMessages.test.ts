@@ -53,7 +53,7 @@ const greet = () => {
     remotePort: 1,
     setTimeout: () => undefined,
   }) as unknown as UTPConnection
-  const login = UTPClient.authenticateConnectedPeer(connection, { send: () => undefined } as unknown as UTPSocket, address, () => undefined)
+  const login = UTPClient.authenticateConnectedPeer(connection, { _connections: {}, send: () => undefined } as unknown as UTPSocket, address, () => undefined)
   const send = (message: string) => emitter.emit('data', Buffer.from(`${message}\n`))
   send(JSON.stringify({ hello: peer.hostname, proof: signLoginProof(peer.account, peer.hostname, address, Trace.start('Test greeting', true, true)) }))
   /** Lets the node finish the login, which must succeed. */

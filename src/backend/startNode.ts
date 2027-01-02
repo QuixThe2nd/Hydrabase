@@ -21,6 +21,7 @@ import { startServer } from './networking/http'
 import { rtcOptions } from './networking/rtc/options'
 import { requestPort } from './networking/upnp'
 import { UTPClient } from './networking/utp/client'
+import { endConnection } from './networking/utp/reset'
 import { Node } from './Node'
 import PeerManager from './PeerManager'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
@@ -106,7 +107,7 @@ export const startNode = async (CONFIG: Config, envLockedPaths: string[] = []): 
       } catch (err) {
         const trace = inboundTrace ?? Trace.start(`[UTP] Inbound connection error from ${conn.remoteAddress}`)
         trace.fail(err instanceof Error ? err.message : String(err))
-        conn.destroy()
+        endConnection(conn, utpSocket)
       }
     })
   }
