@@ -58,12 +58,16 @@ interface Gathering {
   /** Lets time pass, and returns the description, or nothing as long as the wait goes on. */
   after: (ms: number) => Promise<string>
   connection: RtcConnection
+  /** Counts timers that were started and not cleared. `vi.getTimerCount` also counts timers that do not belong to the page. */
+  countTimers: () => number
   pc: FakeConnection
 }
 
 /** Stops the clock and begins to describe the page. `prepare` runs before that. */
-const gather = async (iceServers: readonly RTCIceServer[], prepare?: (page: Omit<Gathering, 'after'>) => void): Promise<Gathering> => {
+const gather = async (iceServers: readonly RTCIceServer[], prepare?: (page: Pick<Gathering, 'connection' | 'pc'>) => void): Promise<Gathering> => {
   vi.useFakeTimers()
+  const started = vi.spyOn(globalThis, 'setTimeout')
+  const cleared = vi.spyOn(globalThis, 'clearTimeout')
   const { connection, pc } = open([...iceServers])
   prepare?.({ connection, pc })
   let description = ''
@@ -74,10 +78,15 @@ const gather = async (iceServers: readonly RTCIceServer[], prepare?: (page: Omit
     await settle()
     return description
   }
-  return { after, connection, pc }
+  const countTimers = () => {
+    const over = new Set<unknown>(cleared.mock.calls.map(([timer]) => timer))
+    return started.mock.results.filter(({ value }) => !over.has(value)).length
+  }
+  return { after, connection, countTimers, pc }
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
 })
@@ -204,34 +213,34 @@ it.each([
   { end: ({ connection }: Gathering) => { connection.close() }, reason: 'the connection is closed' },
 ])('leaves nothing running once $reason', async ({ end }) => {
   const page = await gather([STUN])
-  const { after, pc } = page
+  const { after, countTimers, pc } = page
   const countListeners = () => ['icecandidate', 'icegatheringstatechange'].map(type => getEventListeners(pc, type).length)
   pc.find(PUBLIC)
   expect(await after(100)).toBe('')
-  expect(vi.getTimerCount()).toBeGreaterThan(0)
+  expect(countTimers()).toBeGreaterThan(0)
   expect(countListeners()).not.toEqual([0, 0])
   end(page)
   expect(await after(0)).toContain(PUBLIC)
-  expect(vi.getTimerCount()).toBe(0)
+  expect(countTimers()).toBe(0)
   expect(countListeners()).toEqual([0, 0])
 })
 
 it('starts nothing anymore once 4 seconds have passed', async () => {
-  const { after, pc } = await gather([STUN])
+  const { after, countTimers, pc } = await gather([STUN])
   expect(await after(4_000)).toBe('own description')
   pc.find(PUBLIC)
-  expect(vi.getTimerCount()).toBe(0)
+  expect(countTimers()).toBe(0)
 })
 
 it('does not begin to wait if it was closed before', async () => {
-  const { after } = await gather([STUN], ({ connection, pc }) => {
+  const { after, countTimers } = await gather([STUN], ({ connection, pc }) => {
     pc.setLocalDescription.mockImplementation(() => {
       connection.close()
       return Promise.resolve()
     })
   })
   expect(await after(0)).toBe('own description')
-  expect(vi.getTimerCount()).toBe(0)
+  expect(countTimers()).toBe(0)
 })
 
 it('ends when the connection breaks, and when the other side opens a channel of its own', () => {
