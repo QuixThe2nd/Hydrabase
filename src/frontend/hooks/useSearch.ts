@@ -1,6 +1,6 @@
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { SearchHistoryEntry } from '../../types/hydrabase-schemas'
 import type { SearchType } from '../types'
@@ -12,6 +12,7 @@ const SEARCH_TIMEOUT_MS = 30_000
 const usePreviewPlayer = () => {
   const [playingId, setPlayingId] = useState<null | string>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  useEffect(() => () => audioRef.current?.pause(), [])
 
   const onTogglePlay = (id: string, previewUrl: string) => {
     audioRef.current?.pause()

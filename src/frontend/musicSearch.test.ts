@@ -60,17 +60,18 @@ describe('the link of a music result', () => {
   })
 })
 
+const audio = (index: number) => {
+  const created = app.browser.audio[index]
+  if (!created) throw new Error(`Preview ${index} was not started`)
+  return created
+}
+
 describe('the preview of a track', () => {
   const first = { ...track, preview_url: 'https://music.test/first.mp3' }
   const second = { ...track, id: 'id-2', name: 'Aerodynamic', preview_url: 'https://music.test/second.mp3', soul_id: 'soul-2' }
   /** What the button in the details says, then those of the two results. */
   const buttons = (): null | string[] => app.text().match(/⏸ Pause|▶ Preview|⏸|▶/gu)
   const STOPPED = ['▶ Preview', '▶', '▶']
-  const audio = (index: number) => {
-    const created = app.browser.audio[index]
-    if (!created) throw new Error(`Preview ${index} was not started`)
-    return created
-  }
 
   beforeEach(async () => {
     await openDetails('/search/tracks', first, second)
@@ -106,6 +107,11 @@ describe('the preview of a track', () => {
     await app.run(() => audio(0).onerror?.())
     expect(buttons()).toEqual(playing)
     expect(audio(1).playing).toBe(true)
+  })
+
+  it('stops when the dashboard is closed', async () => {
+    await app.unmount()
+    expect(audio(0).playing).toBe(false)
   })
 })
 
