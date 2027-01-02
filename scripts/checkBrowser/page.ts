@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as z from 'zod'
 
@@ -7,6 +6,10 @@ import type { HydrabaseOptions } from '../../src/browser/page'
 
 import { answerGenres, FIGHT_CLUB, page as toResults } from '../../src/backend/testing/fakeTMDB'
 import { type Browser, openTab } from './chromium'
+
+/** A picture of one pixel. */
+const POSTER = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+const JAVASCRIPT = { headers: { 'content-type': 'text/javascript' } }
 
 interface Website {
   /** Its TMDB knows only these. */
@@ -19,17 +22,23 @@ interface Website {
   readonly servers: string[]
 }
 
+/** Answers everything but the API of TMDB. */
+const answerFile = ({ href, origin }: URL, library: string, csp: string) => {
+  if (href === 'http://localhost/') return new Response('<!doctype html><title>Films</title>', { headers: { 'content-security-policy': csp, 'content-type': 'text/html' } })
+  if (href === 'http://localhost/hydrabase.js') return new Response(Bun.file(join(library, 'index.js')), JAVASCRIPT)
+  if (href === 'http://localhost/ui.js') return new Response(Bun.file(join(library, 'ui.js')), JAVASCRIPT)
+  if (origin === 'https://image.tmdb.org') return new Response(POSTER, { headers: { 'content-type': 'image/png' } })
+  return new Response(null, { status: 404 })
+}
+
 /** Opens a website with the built library. */
 export const openPage = async (browser: Browser, { films, library, refusedKeys, servers }: Website) => {
   // Nothing that evaluates text as code, which strict websites forbid
-  const csp = `default-src 'none'; script-src 'self'; connect-src https://api.themoviedb.org ${servers.join(' ')}`
-  const script = await readFile(join(library, 'index.js'), 'utf8')
+  const csp = `default-src 'none'; script-src 'self'; img-src https://image.tmdb.org; connect-src https://api.themoviedb.org ${servers.join(' ')}`
   const keys: string[] = []
   const queries: string[] = []
-  const { evaluate, logs } = await openTab(browser, 'http://localhost/', url => {
-    if (url.href === 'http://localhost/') return new Response('<!doctype html><title>Films</title>', { headers: { 'content-security-policy': csp, 'content-type': 'text/html' } })
-    if (url.href === 'http://localhost/hydrabase.js') return new Response(script, { headers: { 'content-type': 'text/javascript' } })
-    if (url.origin !== 'https://api.themoviedb.org') return new Response(null, { status: 404 })
+  const { evaluate, logs, press } = await openTab(browser, 'http://localhost/', url => {
+    if (url.origin !== 'https://api.themoviedb.org') return answerFile(url, library, csp)
     keys.push(url.searchParams.get('api_key') ?? '')
     if (keys.length <= (refusedKeys ?? 0)) return Response.json({ status_code: 7, status_message: 'Invalid API key: You must be granted a valid key.', success: false }, { status: 401 })
     if (url.pathname.startsWith('/3/genre/')) return answerGenres(url)
@@ -60,6 +69,7 @@ export const openPage = async (browser: Browser, { films, library, refusedKeys, 
     leave: () => evaluate('db.close()'),
     logs,
     peerCount: async () => z.number().parse(await evaluate('db.peerCount')),
+    press,
     /** All that its TMDB was asked, by this page for itself and for others. */
     queries,
     /** What its TMDB plugin gets for a request of the website itself. */

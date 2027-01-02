@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, it } from 'bun:test'
 
+import { drawSeries } from './components/Pulse'
 import { keepRecentPulsePoints } from './pulse'
 
 const HOUR = 3_600_000
@@ -26,4 +27,25 @@ describe('keepRecentPulsePoints', () => {
   it('keeps everything when no point falls inside the window', () => {
     expect(keepRecentPulsePoints(points(0, 1), 100 * HOUR, 30_000)).toEqual(points(0, 1))
   })
+})
+
+it.each([[[8, 4]], [[8, 4, 2, 6]]])('fills the whole area between the line of %j and the bottom', (data) => {
+  let path: string[] = []
+  const filled: string[][] = []
+  const ctx = {
+    arc: () => path.push('arc'),
+    beginPath: () => { path = [] },
+    closePath: () => path.push('close'),
+    createLinearGradient: () => ({ addColorStop: () => undefined }),
+    fill: () => filled.push(path),
+    lineTo: (x: number, y: number) => path.push(`line ${x},${y}`),
+    moveTo: (x: number, y: number) => path.push(`move ${x},${y}`),
+    quadraticCurveTo: () => path.push('curve'),
+    stroke: () => undefined,
+  }
+  drawSeries(data, '#ffffff', '#ffffff', 8, 300, 100, ctx as unknown as CanvasRenderingContext2D)
+  const [area] = filled
+  // A second move would start another shape, which closes at the first value instead of at the bottom
+  expect(area?.filter(step => step.startsWith('move'))).toEqual(['move 0,100'])
+  expect(area?.slice(-2)).toEqual(['line 300,100', 'close'])
 })

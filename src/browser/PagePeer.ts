@@ -6,6 +6,7 @@ import type { SearchStore } from '../backend/SearchStore'
 import type { Socket } from '../types/hydrabase'
 import type { MetadataPlugin, Request, Response } from '../types/hydrabase-schemas'
 import type { Limit } from './limit'
+import type { HydrabasePeer } from './status'
 
 import { SearchExchange } from '../backend/SearchExchange'
 import { isFilmSearch, RequestSchema, SearchResultSchemas } from '../types/hydrabase-schemas'
@@ -44,13 +45,30 @@ export class PagePeer implements RtcPeer, SearchPeer {
   get exchangesFilms() { return this.exchange.exchangesFilms }
   get historicConfidence() { return this.exchange.historicConfidence }
   get hostname() { return this.socket.identity.hostname }
+  get status(): HydrabasePeer {
+    const { address, plugins, userAgent, username } = this.socket.identity
+    const { averageLatencyMs } = this.exchange
+    return {
+      address,
+      ...averageLatencyMs > 0 && { answerMs: averageLatencyMs },
+      plugins: [...plugins],
+      totalDL: this.totalDL,
+      totalUL: this.totalUL,
+      uptimeMs: Date.now() - this.connectedAt,
+      userAgent,
+      username,
+    }
+  }
   get username() { return this.socket.identity.username }
+  private readonly connectedAt = Date.now()
   private readonly exchange: SearchExchange
   private lastRequest = 0
   private readonly mayReceive = createLimit(MAX_MESSAGES_PER_MINUTE)
   private readonly maySearch = createLimit(MAX_SEARCHES_PER_MINUTE)
   /** What the page waits for, by nonce. */
   private readonly requested = new Map<number, Request['type']>()
+  private totalDL = 0
+  private totalUL = 0
 
   /** `maySearchForAnyone` is the limit that all strangers share. */
   constructor(
@@ -91,6 +109,7 @@ export class PagePeer implements RtcPeer, SearchPeer {
   }
 
   private receive(text: string) {
+    this.totalDL += utf8Length(text)
     if (!this.mayReceive()) {
       this.socket.close()
       return
@@ -103,7 +122,7 @@ export class PagePeer implements RtcPeer, SearchPeer {
     if (!message) return
     if ('request' in message) this.answer(message.request, message.nonce)
     else if ('response' in message) this.receiveAnswer(message.response, message.nonce)
-    else this.socket.send(JSON.stringify({ nonce: message.nonce, pong: { peers: [], time: Date.now() } }))
+    else this.transmit({ nonce: message.nonce, pong: { peers: [], time: Date.now() } })
   }
 
   private receiveAnswer(answer: unknown[], nonce: number) {
@@ -120,7 +139,7 @@ export class PagePeer implements RtcPeer, SearchPeer {
     if ('request' in payload) {
       this.lastRequest = payload.nonce
       this.requested.set(payload.nonce, payload.request.type)
-      this.socket.send(JSON.stringify(payload))
+      this.transmit(payload)
       return
     }
     let bytes = 0
@@ -128,6 +147,12 @@ export class PagePeer implements RtcPeer, SearchPeer {
       bytes += utf8Length(JSON.stringify(row)) + 1
       return bytes <= MAX_ANSWER_BYTES
     })
-    this.socket.send(JSON.stringify({ nonce: payload.nonce, response }))
+    this.transmit({ nonce: payload.nonce, response })
+  }
+
+  private transmit(message: object) {
+    const text = JSON.stringify(message)
+    this.socket.send(text)
+    this.totalUL += utf8Length(text)
   }
 }

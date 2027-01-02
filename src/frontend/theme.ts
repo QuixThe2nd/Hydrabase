@@ -33,8 +33,19 @@ export const panel = (overrides: CSSProperties = {}): CSSProperties => ({
 export const latColor  = (ms: number): string => ms < 100 ? GREEN : ms < 250 ? YELLOW : ms < 500 ? ORANGE : RED
 export const confColor = (c: number):  string => c > 0.8 ? GREEN : c > 0.5 ? YELLOW : RED
 
+/** Only for the window of a node. In a web page it would tell Google about each visitor. */
+export const FONT_STYLES = `
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap');`
+
+/** For narrow screens. Has to override inline styles. */
+export const NARROW_SIDEBAR_STYLES = `.search-sidebar { width: 76px !important; overflow-y: auto; }
+    .search-sidebar > :first-child { padding: 12px 0 !important; text-align: center; }
+    .search-sidebar > :first-child span { display: inline-block; line-height: 1.1; width: 6ch; word-break: break-all; }
+    .search-sidebar > :first-child img, .search-sidebar > :last-child, .search-sidebar nav + div { display: none !important; }
+    .search-sidebar nav button { flex-direction: column; font-size: 11px !important; gap: 4px !important; padding: 8px 0 !important; }
+    .search-sidebar nav span { margin-left: 0 !important; }`
+
 export const GLOBAL_STYLES = `
-  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap');
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   /* The space that the page leaves for a second line of the status bar, which can need one below 900px. */
   :root { --status-wrap: 0px; }

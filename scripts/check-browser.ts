@@ -14,21 +14,13 @@ import { type Browser, getVersion, startBrowser } from './checkBrowser/chromium'
 import { cleanUp } from './checkBrowser/cleanUp'
 import { createHome, PUBLIC_IP, startInternet, startStun, STUN } from './checkBrowser/network'
 import { openPage as openWebsite } from './checkBrowser/page'
+import { report, until } from './checkBrowser/progress'
+import { checkUI } from './checkBrowser/ui'
 
 const BROKER_PORT = 4545
 const BROKER = `ws://${PUBLIC_IP}:${BROKER_PORT}`
 const LIBRARY = join(import.meta.dir, '../dist/browser')
 const TIMEOUT_MS = 200_000
-
-const report = (text: string) => process.stdout.write(`${text}\n`)
-
-const until = async (what: string, isDone: () => Promise<boolean>) => {
-  const deadline = Date.now() + 45_000
-  while (!await isDone()) {
-    assert(Date.now() < deadline, `Gave up waiting until ${what}`)
-    await Bun.sleep(100)
-  }
-}
 
 const openPage = async (browser: Browser, id: number) => {
   const { join, queries, search, ...page } = await openWebsite(browser, { films: [{ id }], library: LIBRARY, servers: [`ws://${PUBLIC_IP}:*`] })
@@ -168,6 +160,7 @@ const check = async () => {
     const broker = await startBroker()
     await checkWithoutStun(alice, bob)
     await checkRooms(alice, bob, other)
+    await checkUI(alice, bob)
     for (const { logs, warnings } of pages) assert.deepEqual({ logs, warnings: await warnings() }, { logs: [], warnings: [] })
     assert.equal(await broker.terminate(), 0)
     await checkWithoutBroker(alice, bob, other)

@@ -18,6 +18,10 @@ const METHODS = Object.keys(TYPES) as (keyof typeof TYPES)[]
 /** What the page adds to each result itself. The checks need some value. */
 const ADDED = { address: '0x0', soul_id: '' }
 
+/** The types of search that at least one of the plugins answers. */
+export const findSearchTypes = (plugins: MetadataPlugin[]): Request['type'][] =>
+  METHODS.filter(method => plugins.some(plugin => typeof plugin[method] === 'function')).map(method => TYPES[method])
+
 /**
  * Plugins come from the website, so types say little about what they return. One unusable row would make other pages
  * refuse all others with it. Nothing is logged, so `onWarning` is how the website learns that a plugin fails.

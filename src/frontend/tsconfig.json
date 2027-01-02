@@ -7,6 +7,7 @@
 		"composite": true,
 		"noEmit": true
 	},
+	"files": ["../browser/status.ts"],
 	"include": ["../**/*"],
 	"exclude": ["../backend/*", "../browser/*"]
 }

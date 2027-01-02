@@ -147,10 +147,13 @@ export interface PeerStats {
   votes: Votes
 }
 
-export type PeerWithCountry = ApiPeer & {
+export interface PeerWithCountry extends Omit<ApiPeer, 'connection'> {
   activity: number[]
-  country: string
-};
+  /** A web page measures only part of what a node does. */
+  connection: (Partial<Connection> & Pick<Connection, 'address' | 'lookupTime' | 'plugins' | 'totalDL' | 'totalUL' | 'type' | 'uptime' | 'userAgent' | 'username'>) | undefined
+  /** Missing in a web page, which would have to ask an outside service about its peers. */
+  country?: string
+}
 
 export interface PluginAccuracy {
   match: number

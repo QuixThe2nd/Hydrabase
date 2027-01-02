@@ -2,6 +2,8 @@ import { useState } from 'react'
 
 import type { EventEntry } from '../../types/hydrabase'
 
+import { useClickable } from '../hooks/useClickable'
+import { usePage } from '../page'
 import { ACCENT, BORD, MUTED, TEXT } from '../theme'
 
 interface Props {
@@ -47,6 +49,7 @@ const ActivityTabs = ({
   tab: 'logs' | 'traces'
   traceCount: number
 }) => {
+  const page = usePage()
   const tabBtn = (id: 'logs' | 'traces', label: string, count: number) => (
     <button
       onClick={e => { e.stopPropagation(); onTabSelect(id) }}
@@ -70,7 +73,7 @@ const ActivityTabs = ({
   return (
     <div style={{ alignItems: 'center', borderBottom: `1px solid ${BORD}`, display: 'flex', padding: '0 6px' }}>
       {tabBtn('logs', 'LOGS', eventLogCount)}
-      {tabBtn('traces', 'TRACES', traceCount)}
+      {!page && tabBtn('traces', 'TRACES', traceCount)}
     </div>
   )
 }
@@ -90,6 +93,7 @@ const ActivityStatusRow = ({ expanded, latest }: { expanded: boolean, latest: Ev
 export const ActivityFeed = ({ eventLog }: Props) => {
   const [expanded, setExpanded] = useState(false)
   const [tab, setTab] = useState<'logs' | 'traces'>('logs')
+  const clickable = useClickable(() => setExpanded(e => !e))
 
   const traces = eventLog.filter(e => e.stack !== undefined)
   const latest = eventLog[eventLog.length - 1]
@@ -115,7 +119,7 @@ export const ActivityFeed = ({ eventLog }: Props) => {
           </div>
         </div>
       )}
-      <div onClick={() => setExpanded(e => !e)} style={{ alignItems: 'center', cursor: 'pointer', display: 'flex', gap: 10, height: 24, padding: '0 14px', userSelect: 'none' }}>
+      <div {...clickable} style={{ alignItems: 'center', cursor: 'pointer', display: 'flex', gap: 10, height: 24, padding: '0 14px', userSelect: 'none' }}>
         <ActivityStatusRow expanded={expanded} latest={latest} />
       </div>
     </div>

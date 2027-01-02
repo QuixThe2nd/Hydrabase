@@ -2,7 +2,11 @@ import { type JSX, useState } from 'react'
 
 import type { Album, Artist, Request, SearchHistoryEntry, SearchResult, Track } from '../../types/hydrabase-schemas'
 
-import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
+import { Styles } from '../components/Styles'
+import { useClickable } from '../hooks/useClickable'
+import { usePage } from '../page'
+import { SEARCH_TYPES } from '../searchTypes'
+import { BORD, confColor, MUTED, NARROW_SIDEBAR_STYLES, panel, SURF, TEXT } from '../theme'
 import { fmtCount, fmtFound, fmtPercent, webAddress } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
 
@@ -55,11 +59,11 @@ const DetailPanel = ({ onClose, onTogglePlay, playingId, r, type }: { onClose: (
   const link = Object.values(r.external_urls ?? {}).map(address => webAddress(address)).find(Boolean)
   const isPlaying = playingId === r.id
   const artStyle = isArtist(r, type) ? { borderRadius: '50%' } : { borderRadius: 6 }
-  const previewUrl = isTrack(r, type) ? r.preview_url : undefined
+  const previewUrl = isTrack(r, type) ? webAddress(r.preview_url) : undefined
 
   return <div className="music-detail" style={{ ...panel(), display: 'flex', flexDirection: 'column', gap: 12, padding: '16px 18px', position: 'relative' }}>
     <div style={{ alignItems: 'flex-start', display: 'flex', gap: 14 }}>
-      <img alt={r.name} height={72} src={r.image_url} style={artStyle} width={72} />
+      <img alt={r.name} height={72} src={webAddress(r.image_url)} style={artStyle} width={72} />
       <div style={{ flex: 1 }}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>{r.name}</div>
         <div style={{ color: MUTED, fontSize: 12, marginTop: 3 }}>{getSubtitle(r, type)}</div>
@@ -97,9 +101,11 @@ const rawCellBase: React.CSSProperties = {
 const formatDuration = (ms: number): string => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 
 const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { isPlaying: boolean; isSelected: boolean; onClick: () => void; onTogglePlay: (id: string, previewUrl: string) => void; r: SearchResult[keyof SearchResult]; type: Request['type'] }) => {
+  const clickable = useClickable(onClick)
   const cellBase = { ...rawCellBase, background: isSelected ? `${SURF}cc` : 'transparent', outline: isSelected ? `2px solid ${TEXT}` : 'none', }
+  const previewUrl = isTrack(r, type) ? webAddress(r.preview_url) : undefined
   const cells: React.ReactNode[] = [
-    <td key="art" style={{ ...cellBase, padding: '6px 8px 6px 10px', width: 44 }}><img alt="" height={30} src={r.image_url} style={isArtist(r, type) ? { borderRadius: '50%', flexShrink: 0 } : { borderRadius: 3, flexShrink: 0 }} width={30} /></td>,
+    <td key="art" style={{ ...cellBase, padding: '6px 8px 6px 10px', width: 44 }}><img alt="" height={30} src={webAddress(r.image_url)} style={isArtist(r, type) ? { borderRadius: '50%', flexShrink: 0 } : { borderRadius: 3, flexShrink: 0 }} width={30} /></td>,
     <td key="name" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div></td>,
     <td className="music-tech" key="soul_id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.soul_id}</div></td>,
     <td className="music-tech" key="confidence" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtPercent(r.confidence)}</div></td>,
@@ -111,7 +117,7 @@ const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { 
     <td key="album" style={{ ...cellBase, color: MUTED, maxWidth: 160 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.album}</div></td>,
     <td key="duration" style={{ ...cellBase, color: MUTED, whiteSpace: 'nowrap' }}>{formatDuration(r.duration_ms)}</td>,
     <td data-label="Popularity" key="popularity" style={{ ...cellBase, color: MUTED }}>{r.popularity}</td>,
-    <td key="actions" style={{ ...cellBase, paddingRight: 10, textAlign: 'right', width: 60 }}>{r.preview_url && <button className="fbtn" onClick={(e) => { e.stopPropagation(); onTogglePlay(r.id, r.preview_url) }} style={{ fontSize: 10, padding: '3px 6px' }}>{isPlaying ? '⏸' : '▶'}</button>}</td>
+    <td key="actions" style={{ ...cellBase, paddingRight: 10, textAlign: 'right', width: 60 }}>{previewUrl && <button className="fbtn" onClick={(e) => { e.stopPropagation(); onTogglePlay(r.id, previewUrl) }} style={{ fontSize: 10, padding: '3px 6px' }}>{isPlaying ? '⏸' : '▶'}</button>}</td>
   ])
   else if (isAlbum(r, type)) cells.push(...[
     <td key="artists" style={{ ...cellBase, color: MUTED, maxWidth: 160 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.artists.join(', ')}</div></td>,
@@ -125,7 +131,7 @@ const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { 
     <td data-label="Popularity" key="popularity" style={{ ...cellBase, color: MUTED }}>{r.popularity}</td>,
     <td key="actions" style={{ ...cellBase }} />,
   ])
-  return <tr className={isSelected ? 'on' : undefined} onClick={onClick} style={{ cursor: 'pointer' }}>{cells}</tr>
+  return <tr className={isSelected ? 'on' : undefined} {...clickable} style={{ cursor: 'pointer' }}>{cells}</tr>
 }
 
 const SearchResults = ({ onTogglePlay, playingId, searchElapsed, searchLoading, searchResults, searchType, selected, setSelected }: SearchResultsProps & { selected: null | SearchResult[keyof SearchResult], setSelected: React.Dispatch<React.SetStateAction<null | SearchResult[keyof SearchResult]>> }): JSX.Element | undefined => {
@@ -182,14 +188,17 @@ const searchStyles = `
     .music-detail > :first-child { flex-wrap: wrap; justify-content: space-between; }
     .music-detail > :first-child > div { flex-basis: 100% !important; order: 1; overflow-wrap: anywhere; }
     .music-detail > :last-child span:first-child { min-width: 90px !important; }
-    .search-sidebar { width: 76px !important; overflow-y: auto; }
-    .search-sidebar > :first-child { padding: 12px 0 !important; text-align: center; }
-    .search-sidebar > :first-child span { display: inline-block; line-height: 1.1; width: 6ch; word-break: break-all; }
-    .search-sidebar > :first-child img, .search-sidebar > :last-child, .search-sidebar nav + div { display: none !important; }
-    .search-sidebar nav button { flex-direction: column; font-size: 11px !important; gap: 4px !important; padding: 8px 0 !important; }
-    .search-sidebar nav span { margin-left: 0 !important; }
+    ${NARROW_SIDEBAR_STYLES}
   }
 `
+
+const SearchTypes = ({ isFilm, onSelect, selected }: { isFilm: boolean; onSelect: (type: Request['type']) => void; selected: Request['type'] }) => {
+  const offered = usePage()?.status.searchTypes ?? SEARCH_TYPES
+  return <div aria-label="Search type" role="group" style={{ alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+    <span style={{ color: isFilm ? TEXT : MUTED, fontSize: 11 }}>Type:</span>
+    {SEARCH_TYPES.filter(t => offered.includes(t)).map(t => <button aria-pressed={selected === t} className={`fbtn${selected === t ? ' on' : ''}`} key={t} onClick={() => onSelect(t)}>{t.charAt(0).toUpperCase() + t.slice(1)}</button>)}
+  </div>
+}
 
 export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, onSearch, onTogglePlay, playingId, searchElapsed, searchError, searchHistory, searchLoading, searchQuery, searchResults, searchType, setSearchQuery, setSearchResults, setSearchType, setShowHistory, showHistory }: Props) => {
   const [selection, setSelected] = useState<null | SearchResult[keyof SearchResult]>(null)
@@ -201,15 +210,12 @@ export const SearchTab = ({ onClearHistory, onHistorySelect, onRemoveHistory, on
   }
   const film = isFilmType(searchType)
   return <div className={`search-page${film ? ' film-search' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-    <style>{searchStyles}</style>
-    <div aria-label="Search type" role="group" style={{ alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-      <span style={{ color: film ? TEXT : MUTED, fontSize: 11 }}>Type:</span>
-      {(['tracks', 'albums', 'artists', 'artist.tracks', 'artist.albums', 'album.tracks', 'movies', 'shows'] as const).map(t => <button aria-pressed={searchType === t} className={`fbtn${searchType === t ? ' on' : ''}`} key={t} onClick={() => {
-        setSelected(null)
-        setSearchType(t)
-        setSearchResults(null)
-      }}>{t.charAt(0).toUpperCase() + t.slice(1)}</button>)}
-    </div>
+    <Styles css={searchStyles} />
+    <SearchTypes isFilm={film} onSelect={type => {
+      setSelected(null)
+      setSearchType(type)
+      setSearchResults(null)
+    }} selected={searchType} />
     <div style={{ position: 'relative' }}>
       <div style={{ alignItems: 'center', display: 'flex', gap: 8 }}>
         <input aria-label={`Search ${searchType}`} onBlur={() => setTimeout(() => setShowHistory(false), 200)} onChange={(e) => setSearchQuery(e.target.value)} onFocus={() => setShowHistory(true)} onKeyDown={(e) => e.key === 'Enter' ? handleSearch() : e.key === 'Escape' && setShowHistory(false)} placeholder={film ? 'Enter a title…' : 'Enter search query…'} style={{ background: SURF, border: `1px solid ${BORD}`, borderRadius: 4, color: TEXT, flex: 1, fontFamily: 'inherit', fontSize: 13, minWidth: 0, padding: '6px 10px' }} type="text" value={searchQuery} />

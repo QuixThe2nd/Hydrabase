@@ -10,36 +10,20 @@ import { closeTestNodes, createTestNode } from '../backend/testing/peerManager'
 import { startRelay, startTracker } from '../backend/testing/publicServers'
 import { wyhash } from '../utils/hash64'
 import { createPage } from './page'
+import { cleanUp, cleanUpLater, open, until } from './testPages'
 
-const cleanups: (() => unknown)[] = []
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  await cleanUp()
   await closeTestNodes()
 })
-
-/** Polls, because real sockets connect these pages to the broker and fake timers cannot drive those. */
-const until = async (isDone: () => boolean, ms = 10_000) => {
-  const deadline = Date.now() + ms
-  while (!isDone()) {
-    if (Date.now() > deadline) throw new Error('The expected state never came about')
-    await Bun.sleep(5)
-  }
-}
 
 /** A real node with a real WebSocket server. */
 const startBroker = ({ isBroker = true, port = 0 } = {}) => {
   const { account, node, peerManager } = createTestNode({ plugins: [MUSIC_PLUGIN], rtc: { broker: isBroker } })
   const server = startServer(account, peerManager, { ...peerManager.nodeConfig, port }, '')
   const stop = () => server.stop(true)
-  cleanups.push(stop)
+  cleanUpLater(stop)
   return { node, peerManager, port: Number(server.port), stop, url: `ws://127.0.0.1:${server.port}` }
-}
-
-const open = (options: Partial<HydrabaseOptions> = {}, rtc = createFakeRtc()) => {
-  const warnings: string[] = []
-  const page = createPage({ onWarning: message => warnings.push(message), plugins: [], ...options }, () => rtc.open())
-  cleanups.push(() => page.close())
-  return { page, warnings }
 }
 
 const ids = async (page: Hydrabase, query = 'fight') => (await page.search('movies', query)).map(({ id }) => id).sort()
@@ -112,12 +96,12 @@ it('says why it cannot connect to other pages, and still returns its own results
 
   const warnings: string[] = []
   const withoutRtc = createPage({ ...options, onWarning: message => warnings.push(message) }, () => { throw new ReferenceError('RTCPeerConnection is not defined') })
-  cleanups.push(() => withoutRtc.close())
+  cleanUpLater(() => withoutRtc.close())
   expect(await ids(withoutRtc)).toEqual(['1'])
   expect(warnings).toEqual(['This page cannot connect to others: RTCPeerConnection is not defined'])
 
   const { crypto } = globalThis
-  cleanups.push(() => { Object.defineProperty(globalThis, 'crypto', { configurable: true, value: crypto, writable: true }) })
+  cleanUpLater(() => { Object.defineProperty(globalThis, 'crypto', { configurable: true, value: crypto, writable: true }) })
   // What a browser leaves on a page that came over plain HTTP
   Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues: crypto.getRandomValues.bind(crypto) }, writable: true })
   const insecure = open(options)
@@ -174,7 +158,7 @@ it('a warning handler that throws breaks no search', async () => {
   // The runner would take the error itself for a failure of this test
   const later: (() => void)[] = []
   const queue = spyOn(globalThis, 'queueMicrotask').mockImplementation(task => { later.push(task) })
-  cleanups.push(() => queue.mockRestore())
+  cleanUpLater(() => queue.mockRestore())
   const { page } = open({
     onWarning: message => { throw new Error(`Handler of the website: ${message}`) },
     plugins: [{ id: 'site', searchMovies: () => Promise.reject(new Error('Out of order')) }, createFilmPlugin(['1']).plugin],
@@ -187,7 +171,7 @@ it('a warning handler that throws breaks no search', async () => {
 for (const [option, start] of [['relays', startRelay], ['trackers', startTracker]] as const) {
   it(`pages in one room find each other with nothing but ${option}, which learn nothing about them`, async () => {
     const server = start()
-    cleanups.push(server.stop)
+    cleanUpLater(server.stop)
     const rtc = createFakeRtc()
     const join = (room: string, found: string[]) => open({ [option]: [server.url], plugins: [createFilmPlugin(found).plugin], room }, rtc)
     const pages = [join('room-of-films', ['1']), join('room-of-films', ['2']), join('room-of-films', ['3'])]
@@ -209,7 +193,7 @@ for (const [option, start] of [['relays', startRelay], ['trackers', startTracker
 
 it('pages find each other through any server that they share, and hear which ones are of no use', async () => {
   const [gone, refusing, relay, tracker] = [startTracker(), startRelay({ refusal: 'blocked: Members only' }), startRelay(), startTracker()]
-  for (const { stop } of [refusing, relay, tracker]) cleanups.push(stop)
+  cleanUpLater(refusing.stop, relay.stop, tracker.stop)
   await gone.stop()
   const rtc = createFakeRtc()
   const a = open({ relays: [refusing.url, relay.url], room: 'films', trackers: [gone.url] }, rtc)
@@ -223,7 +207,7 @@ it('pages find each other through any server that they share, and hear which one
 it.each([true, false])('two pages connect once, although several servers introduce them, and stay connected without any (with a broker: %s)', async hasBroker => {
   const [relay, tracker] = [startRelay(), startTracker()]
   const brokers = hasBroker ? [startBroker()] : []
-  cleanups.push(relay.stop, tracker.stop)
+  cleanUpLater(relay.stop, tracker.stop)
   const rtc = createFakeRtc()
   const join = (id: string) => open({ brokers: brokers.map(({ url }) => url), plugins: [createFilmPlugin([id]).plugin], relays: [relay.url], room: 'films', trackers: [tracker.url] }, rtc)
   const pages = [join('1'), join('2')]
@@ -242,7 +226,7 @@ it.each([true, false])('two pages connect once, although several servers introdu
 
 it('contacts nobody if it is closed right away', async () => {
   const tracker = startTracker()
-  cleanups.push(tracker.stop)
+  cleanUpLater(tracker.stop)
   const rtc = createFakeRtc()
   const join = () => open({ room: 'films', trackers: [tracker.url] }, rtc).page
   await join().close()
@@ -276,7 +260,7 @@ it('refuses options and searches that cannot work, and says what is wrong', asyn
 })
 
 it('shows no private key when a website prints it', () => {
-  const { page } = open()
-  expect(Object.keys(page).sort()).toEqual(['close', 'peerCount', 'search'])
-  expect(Bun.inspect(page, { depth: 10 })).not.toMatch(/privKey|Uint8Array|account/u)
+  const { page } = open({ room: 'films', trackers: ['ws://127.0.0.1:9'] })
+  expect(Object.keys(page).sort()).toEqual(['close', 'peerCount', 'search', 'status'])
+  for (const printed of [page, page.status()]) expect(Bun.inspect(printed, { depth: 10 })).not.toMatch(/privKey|Uint8Array|account/u)
 })

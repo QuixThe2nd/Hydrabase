@@ -1,17 +1,21 @@
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import type { SearchHistoryEntry } from '../../types/hydrabase-schemas'
+import type { Request, SearchHistoryEntry } from '../../types/hydrabase-schemas'
 import type { SearchType } from '../types'
 
-import { NOT_CONNECTED, type Send } from './useNodeSocket'
+import { NOT_CONNECTED } from './useNodeSocket'
+
+/** What a search asks for. `beforeSend` gets the nonce that the answer has to name. Returns false if it was not sent. */
+export type SendSearch = (payload: { request: Request } | { search_history: 'clear' | 'get' | { remove: number } }, beforeSend?: (nonce: number) => void) => boolean
 
 const SEARCH_TIMEOUT_MS = 30_000
 
 const usePreviewPlayer = () => {
   const [playingId, setPlayingId] = useState<null | string>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  useEffect(() => () => audioRef.current?.pause(), [])
 
   const onTogglePlay = (id: string, previewUrl: string) => {
     audioRef.current?.pause()
@@ -29,7 +33,7 @@ const usePreviewPlayer = () => {
   return { onTogglePlay, playingId }
 }
 
-const useSearchHistory = (send: Send) => {
+const useSearchHistory = (send: SendSearch) => {
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([])
   const [showHistory, setShowHistory] = useState(false)
 
@@ -47,12 +51,12 @@ const useSearchHistory = (send: Send) => {
 interface PendingSearch {
   cancel: () => void
   nonce: number
-  receive: (results: unknown[]) => true
+  startedAt: number
 }
 
 /** Sends searches and holds the state of the newest one. */
 // eslint-disable-next-line max-lines-per-function
-const useSearchRequest = (send: Send, searchType: SearchType) => {
+const useSearchRequest = (send: SendSearch, searchType: SearchType) => {
   const [requestedType, setRequestedType] = useState(searchType)
   const [searchResults, setSearchResults] = useState<null | unknown[]>(null)
   const [searchLoading, setSearchLoading] = useState(false)
@@ -80,37 +84,40 @@ const useSearchRequest = (send: Send, searchType: SearchType) => {
   }, [cancelPending, requestedType, searchType])
   useLayoutEffect(() => cancelPending, [cancelPending])
 
+  /** Ends the pending search with this nonce. Returns undefined if there is none, as for an answer that comes too late. */
+  const settle = (nonce: unknown): PendingSearch | undefined => {
+    const pending = pendingRef.current
+    if (!pending || pending.nonce !== nonce) return undefined
+    cancelPending()
+    setSearchLoading(false)
+    return pending
+  }
+  /** Shows why the pending search with this nonce failed. Returns false if there is none. */
+  const receiveError = (nonce: unknown, message: string): boolean => {
+    if (!settle(nonce)) return false
+    setSearchError(message)
+    return true
+  }
+
   const track = (nonce: number) => {
     // The answer to an earlier search must not replace this one's.
     abandon()
     setSearchLoading(true)
-    const startedAt = performance.now()
-    const timeout = setTimeout(() => {
-      if (pendingRef.current?.nonce !== nonce) return
-      pendingRef.current = null
-      setSearchLoading(false)
-      setSearchError('Search timed out after 30s')
-    }, SEARCH_TIMEOUT_MS)
-    pendingRef.current = {
-      cancel: () => clearTimeout(timeout),
-      nonce,
-      receive: (results) => {
-        cancelPending()
-        setSearchElapsed(performance.now() - startedAt)
-        setSearchResults(results)
-        setSearchLoading(false)
-        send({ search_history: 'get' })
-        return true
-      },
-    }
+    const timeout = setTimeout(() => receiveError(nonce, 'Search timed out after 30s'), SEARCH_TIMEOUT_MS)
+    pendingRef.current = { cancel: () => clearTimeout(timeout), nonce, startedAt: performance.now() }
   }
 
   return {
     abandon,
+    receiveError,
     /** Shows the results of the pending search with this nonce. Returns false if there is none. */
     receiveResults: (nonce: unknown, results: unknown[]): boolean => {
-      const pending = pendingRef.current
-      return pending !== null && pending.nonce === nonce && pending.receive(results)
+      const pending = settle(nonce)
+      if (!pending) return false
+      setSearchElapsed(performance.now() - pending.startedAt)
+      setSearchResults(results)
+      send({ search_history: 'get' })
+      return true
     },
     // Back/Forward can change the type without using the type buttons.
     requestProps: requestedType === searchType
@@ -126,13 +133,14 @@ const useSearchRequest = (send: Send, searchType: SearchType) => {
   }
 }
 
-export const useSearch = (send: Send, searchType: SearchType, setSearchType: Dispatch<SetStateAction<SearchType>>) => {
+export const useSearch = (send: SendSearch, searchType: SearchType, setSearchType: Dispatch<SetStateAction<SearchType>>) => {
   const [searchQuery, setSearchQuery] = useState('')
   const playerProps = usePreviewPlayer()
   const { historyProps, receiveHistory } = useSearchHistory(send)
-  const { abandon, receiveResults, requestProps, search } = useSearchRequest(send, searchType)
+  const { abandon, receiveError, receiveResults, requestProps, search } = useSearchRequest(send, searchType)
 
   return {
+    receiveError,
     receiveHistory,
     receiveResults,
     tabProps: {

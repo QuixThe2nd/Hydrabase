@@ -6,6 +6,10 @@
     "./browser": {
       "types": "./dist/browser/types/browser/index.d.ts",
       "default": "./dist/browser/index.js"
+    },
+    "./browser/ui": {
+      "types": "./dist/browser/types/browser/ui/index.d.ts",
+      "default": "./dist/browser/ui.js"
     }
   },
   "devDependencies": {
