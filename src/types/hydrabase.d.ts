@@ -194,7 +194,8 @@ export interface RuntimeConfigUpdate {
 
 export interface Socket {
   readonly accountOnly?: boolean
-  readonly close: () => void
+  /** What was sent before still arrives, unless the peer is `unresponsive`: then a connection that would wait for it ends at once. */
+  readonly close: (reason?: 'unresponsive') => void
   readonly identity: Identity
   readonly onClose: (handler: () => void) => void
   readonly onMessage: (handler: (message: string) => void) => void

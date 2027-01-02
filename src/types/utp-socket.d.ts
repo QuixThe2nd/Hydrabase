@@ -7,10 +7,14 @@ declare module 'utp-socket' {
     _closed: boolean;
     /** Private. Stops the timers, forgets the connection and emits `close`, once. */
     _closing(): void;
+    /** Private. How many packets the other side has not confirmed. They are sent again until it does. */
+    _inflightPackets: number;
     /** Private. The id by which this side knows this connection. */
     _recvId: number;
     /** Private. The id by which the other side knows this connection. */
     _sendId: number;
+    /** Private. The number of the next packet. */
+    _seq: number;
     address(): AddressInfo;
     destroy(): void;
     on(event: 'close' | 'connect' | 'end', listener: () => void): this;

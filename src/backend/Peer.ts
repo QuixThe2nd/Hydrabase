@@ -353,7 +353,7 @@ export class Peer {
 
       trace.softFail(`[HIP2][TIMEOUT] Pong ${nonce} timed out after ${Peer.PING_TIMEOUT_MS / 1000}s; disconnecting peer (${this.type} transport, hostname: ${this.hostname}, strikes ${this.consecutivePingTimeouts}/${timeoutThreshold})`)
       warn('WARN:', `[PEER][TIMEOUT] Ping timeout threshold reached for peer ${this.username} (${this.address}) on ${this.hostname} via ${this.type}. Disconnecting.`)
-      this.socket.close()
+      this.socket.close('unresponsive')
     }, Peer.PING_TIMEOUT_MS)
     this.pendingPings.set(nonce, { onPong, time, timeout, trace })
     // Gather all connected peer hostnames except self

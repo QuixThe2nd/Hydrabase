@@ -7,7 +7,7 @@ import { recoverProofSigner } from '../../protocol/HIP1_Identity/loginProof'
 import { EarlyMessages } from '../EarlyMessages'
 import { type Ask, authenticateServerHTTP } from '../http'
 import { splitHostname } from '../utils'
-import { resetConnection } from './reset'
+import { endConnection, resetConnection } from './reset'
 
 interface Greeting {
   early: EarlyMessages
@@ -24,7 +24,7 @@ export class UTPClient implements Socket {
   private readonly messageHandlers: ((message: string) => void)[] = []
   private receiveBuffer = ''
 
-  private constructor(public readonly identity: Identity, private readonly conn: UTPConnection, private readonly early: EarlyMessages) {
+  private constructor(public readonly identity: Identity, private readonly conn: UTPConnection, private readonly utpSocket: UTPSocket, private readonly early: EarlyMessages) {
     conn.setTimeout(120_000, () => {
       const trace = Trace.start(`[UTP] Connection timed out for ${identity.address}`)
       this.close()
@@ -52,7 +52,7 @@ export class UTPClient implements Socket {
     const greetingResult = await UTPClient.readServiceHostnameFromGreeting(conn, utpSocket, trace)
     if (!greetingResult) {
       trace.fail('[UTP] Rejected inbound connection: missing or invalid greeting')
-      conn.destroy()
+      resetConnection(conn, utpSocket)
       return false
     }
     const { early, proof, serviceHostname } = greetingResult
@@ -74,7 +74,7 @@ export class UTPClient implements Socket {
     if (Array.isArray(identity)) {
       trace.fail(`[UTP] Rejected unauthenticated inbound connection from ${serviceHostname}: ${identity[1]}`)
       early.drop()
-      conn.destroy()
+      endConnection(conn, utpSocket)
       return false
     }
     if (proofSigner !== identity.address) {
@@ -88,7 +88,7 @@ export class UTPClient implements Socket {
     }
     trace.step(`[UTP] Authenticated inbound peer ${identity.username} (${identity.address})`)
     trace.success()
-    return new UTPClient({ ...identity, bio: identity.bio, hostname: serviceHostname }, conn, early)
+    return new UTPClient({ ...identity, bio: identity.bio, hostname: serviceHostname }, conn, utpSocket, early)
   }
   static readonly connectToAuthenticatedPeer = (identity: Identity, utpSocket: UTPSocket, greeting: { hello: `${string}:${number}`; proof: string }, trace: Trace): Promise<UTPClient> => new Promise<UTPClient>((res, rej) => {
     trace.step(`[UTP] Establishing outbound connection to ${identity.hostname}`)
@@ -98,7 +98,7 @@ export class UTPClient implements Socket {
     const connectTimeout = setTimeout(() => {
       if (settled) return
       settled = true
-      conn.destroy()
+      resetConnection(conn, utpSocket)
       trace.step(`[UTP] Connection timed out after ${UTPClient.CONNECT_TIMEOUT_MS}ms`)
       rej(new Error(`UTP connection timeout after ${UTPClient.CONNECT_TIMEOUT_MS}ms`))
     }, UTPClient.CONNECT_TIMEOUT_MS)
@@ -108,7 +108,7 @@ export class UTPClient implements Socket {
       clearTimeout(connectTimeout)
       trace.step('[UTP] Connection established, sending greeting')
       conn.write(`${JSON.stringify(greeting)}${UTPClient.FRAME_DELIMITER}`)
-      res(new UTPClient(identity, conn, UTPClient.keepEarlyMessages(conn, utpSocket)))
+      res(new UTPClient(identity, conn, utpSocket, UTPClient.keepEarlyMessages(conn, utpSocket)))
     })
     conn.on('error', err => {
       if (settled) return
@@ -237,9 +237,10 @@ export class UTPClient implements Socket {
     }, UTPClient.GREETING_TIMEOUT_MS)
   })
 
-  public readonly close = () => {
+  public readonly close = (reason?: 'unresponsive') => {
     this.early.drop()
-    this.conn.destroy()
+    if (reason === 'unresponsive') resetConnection(this.conn, this.utpSocket)
+    else endConnection(this.conn, this.utpSocket)
   }
   public readonly onClose = (handler: () => void) => this.closeHandlers.push(handler)
 
@@ -252,6 +253,8 @@ export class UTPClient implements Socket {
   }
 
   public readonly send = (message: string) => {
+    // The next connection to this peer has the same ids, so a late packet could end up in it.
+    if (this.conn._closed) return
     this.conn.write(`${message}${UTPClient.FRAME_DELIMITER}`)
   }
 
