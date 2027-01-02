@@ -152,7 +152,8 @@ const toDisplaySeries = (bwHistory: BwPoint[], bucketCount: number): null | Seri
 const drawCurvedPath = (ctx: CanvasRenderingContext2D, points: { x: number; y: number }[]) => {
   const [first] = points
   if (!first) return
-  ctx.moveTo(first.x, first.y)
+  // Continues the path of the caller. An empty path starts here
+  ctx.lineTo(first.x, first.y)
   if (points.length < 3) {
     points.slice(1).forEach((point) => ctx.lineTo(point.x, point.y))
     return
@@ -172,7 +173,7 @@ const drawCurvedPath = (ctx: CanvasRenderingContext2D, points: { x: number; y: n
 }
 
 
-const drawSeries = (data: number[], color: string, glowColor: string, maxVal: number, W: number, H: number, ctx: CanvasRenderingContext2D, xOffset = 0) => {
+export const drawSeries = (data: number[], color: string, glowColor: string, maxVal: number, W: number, H: number, ctx: CanvasRenderingContext2D, xOffset = 0) => {
   if (data.length < 2) return
 
   const pts = data.map((v, i) => ({
@@ -189,7 +190,6 @@ const drawSeries = (data: number[], color: string, glowColor: string, maxVal: nu
   const [first] = pts
   if (!first) return
   ctx.moveTo(first.x, H)
-  ctx.lineTo(first.x, first.y)
   drawCurvedPath(ctx, pts)
   ctx.lineTo(W, H)
   ctx.closePath()
