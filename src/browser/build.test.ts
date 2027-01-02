@@ -17,6 +17,7 @@ const originals = ['WebSocket', 'fetch', 'queueMicrotask', 'setInterval', 'setTi
 for (const [name] of originals) globalThis[name] = () => { used.push(name) }
 // Not a static import, because that would run before the lines above, and they record what an import does
 const library = await import('hydrabase/browser')
+const ui = await import('hydrabase/browser/ui')
 for (const [name, original] of originals) globalThis[name] = original
 const added = Reflect.ownKeys(globalThis).filter(name => !before.has(name)).map(String)
 
@@ -28,11 +29,12 @@ const db = await library.createHydrabase({ plugins: [{
 const films = await db.search('movies', 'fight')
 await db.search('movies', 'broken')
 await db.close()
-console.log(JSON.stringify({ added, exported: Object.keys(library).sort(), films, used }))
+console.log(JSON.stringify({ added, exported: [library, ui].map(names => Object.keys(names).sort()), films, used }))
 `
 
 const CONSUMER = `
 import { createHydrabase, type MetadataPlugin, type Movie, TMDB } from 'hydrabase/browser'
+import { type HydrabaseUI, openHydrabaseUI } from 'hydrabase/browser/ui'
 
 const own: MetadataPlugin = { id: 'own', searchMovies: () => Promise.resolve([]) }
 const db = await createHydrabase({ brokers: ['wss://broker.test'], iceServers: [{ urls: 'stun:stun.test' }], plugins: [new TMDB('key'), own], room: 'films' })
@@ -44,11 +46,18 @@ export const artists = films.map(({ artists }) => artists)
 await db.search('films', 'dune')
 // @ts-expect-error Plugins are required
 await createHydrabase({ room: 'films' })
+const ui: HydrabaseUI = openHydrabaseUI(document.body, db)
+ui.log('Sharing is on')
+ui.show(db)
+ui.close()
+// @ts-expect-error That is no Hydrabase object
+openHydrabaseUI(document.body, films)
 await db.close()
 `
 
 let directory = ''
-let bundle = ''
+let main = ''
+let ui = ''
 
 /** Installs only what the package holds, so that nothing else of this repository can help. */
 beforeAll(async () => {
@@ -62,7 +71,8 @@ beforeAll(async () => {
   await Bun.write(join(directory, 'site/package.json'), '{ "type": "module" }')
   await Bun.write(join(directory, 'site/site.js'), SITE)
   await Bun.write(join(directory, 'site/consumer.ts'), CONSUMER)
-  bundle = await Bun.file(join(library, 'dist/browser/index.js')).text()
+  main = await Bun.file(join(library, 'dist/browser/index.js')).text()
+  ui = await Bun.file(join(library, 'dist/browser/ui.js')).text()
 }, TIMEOUT_MS)
 afterAll(() => rm(directory, { force: true, recursive: true }))
 
@@ -72,9 +82,19 @@ const run = async (...args: string[]) => {
   return { code, stderr, stdout }
 }
 
-it('builds one file that needs nothing but a browser', () => {
-  expect(new Bun.Transpiler({ loader: 'js' }).scan(bundle)).toEqual({ exports: expect.arrayContaining(['TMDB', 'createHydrabase']), imports: [] })
-  expect(bundle).not.toMatch(/\b(?:bun|node):\w|\brequire\(|node-datachannel/u)
+it('builds two files that need nothing but a browser', () => {
+  const transpiler = new Bun.Transpiler({ loader: 'js' })
+  expect(transpiler.scan(main)).toEqual({ exports: expect.arrayContaining(['TMDB', 'createHydrabase']), imports: [] })
+  expect(transpiler.scan(ui)).toEqual({ exports: ['openHydrabaseUI'], imports: [] })
+  expect(main).not.toMatch(/\b(?:bun|node):\w|\brequire\(|node-datachannel/u)
+  // React has an object key `node`, and Bun adds a `require` that nothing calls
+  expect(ui).not.toMatch(/["'`](?:bun|node):\w|node-datachannel/u)
+})
+
+it('brings React only to websites that load the UI', () => {
+  const isReact = /react\.(?:transitional\.)?element/u
+  expect(main).not.toMatch(isReact)
+  expect(ui).toMatch(isReact)
 })
 
 it('does nothing on import, then searches with the IDs of a node and leaves nothing running', async () => {
@@ -83,7 +103,7 @@ it('does nothing on import, then searches with the IDs of a node and leaves noth
   expect({ code, stderr }).toEqual({ code: 0, stderr: '[Hydrabase] Plugin site: searchMovies() failed: Out of order\n' })
   expect(JSON.parse(stdout)).toEqual({
     added: [],
-    exported: ['TMDB', 'createHydrabase'],
+    exported: [['TMDB', 'createHydrabase'], ['openHydrabaseUI']],
     films: [expect.objectContaining({ address: '0x0', id: '550', soul_id: `soul_${Bun.hash('site:movies:550')}` })],
     used: [],
   })
