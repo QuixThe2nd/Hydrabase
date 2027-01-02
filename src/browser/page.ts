@@ -16,7 +16,9 @@ import { createMemoryStore } from './memoryStore'
 import { PagePeer } from './PagePeer'
 import { checkPlugin } from './plugins'
 import { joinRoom } from './room'
+import TMDB from './TMDB'
 
+const KEY_ADVICE = "TMDB has no key of this website, so it uses public keys that belong to others. They can be limited or withdrawn at any time. Get your own at https://www.themoviedb.org/settings/api and pass it: new TMDB('your key')"
 /** How often all other pages together can make this one search. Each search may cost requests to the services of the plugins. */
 const MAX_SEARCHES_FOR_OTHERS_PER_MINUTE = 60
 
@@ -34,7 +36,7 @@ export interface HydrabaseOptions {
   brokers?: string[]
   /** STUN and TURN servers. Without any, pages can rarely connect to each other. */
   iceServers?: RTCIceServer[]
-  /** Gets everything that goes wrong without failing a search. Goes to the console by default. */
+  /** Gets everything that goes wrong without failing a search, and the advice to set a TMDB key if there is none. Goes to the console by default. */
   onWarning?: (message: string) => void
   plugins: MetadataPlugin[]
   /** WebSocket URLs of Nostr relays. Like `trackers`, and both work together. */
@@ -75,6 +77,7 @@ export const createPage = (options: HydrabaseOptions, openConnection: (iceServer
   const { iceServers = [], onWarning = warnInConsole } = options
   // Later, so that a handler that throws is reported like any other error of the website, and breaks nothing here
   const warn = (message: string) => queueMicrotask(() => onWarning(message))
+  if (plugins.some(plugin => plugin instanceof TMDB && plugin.usesSharedKeys)) warn(KEY_ADVICE)
 
   const store = createMemoryStore(DEFAULT_FORMULAS.pluginConfidence)
   const metadata = new MetadataManager(plugins.map(plugin => checkPlugin(plugin, warn)), store, DEFAULT_SOUL_ID_CUTOFF)

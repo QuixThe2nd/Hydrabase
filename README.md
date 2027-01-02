@@ -133,7 +133,7 @@ Hydrabase is not on npm. Run `bun install` and `bun run build-browser` in a chec
 import { createHydrabase, TMDB } from 'hydrabase/browser'
 
 const db = await createHydrabase({
-  plugins: [new TMDB('your TMDB key')],
+  plugins: [new TMDB()], // Better: new TMDB('your TMDB key')
   room: 'example-site',
   trackers: ['wss://tracker.example'],
   relays: ['wss://relay.example'],
@@ -148,7 +148,11 @@ Importing the library does nothing until you call `createHydrabase`. Only `plugi
 
 - `db.search(type, query)` returns the results of your plugins, merged with those of connected pages. It waits up to 5 seconds for a page that does not answer. `type` is `movies`, `shows`, `tracks`, `artists`, `albums`, `artist.albums`, `artist.tracks` or `album.tracks`.
 - `db.peerCount` is the number of pages this one is connected to. It starts at 0, because `createHydrabase` does not wait for other pages.
-- `onWarning: message => {}` is an option that receives everything that goes wrong without failing a search, such as a server that is down or a plugin that fails. By default, warnings go to the console.
+- `onWarning: message => {}` is an option that receives everything that goes wrong without failing a search, such as a server that is down or a plugin that fails. It also recommends a TMDB key if you set none. By default, warnings go to the console.
+
+**Set your own TMDB key** before you rely on this. `new TMDB()` works without one by using the public keys that [freekeys](https://github.com/rickylawson/freekeys) collected. Those belong to others. They may be rate limited or withdrawn at any time, and nobody promises that they work. Each page starts with a random one. If TMDB refuses or limits that, the page moves on to another, at most twice per search. [Get a key from TMDB](https://www.themoviedb.org/settings/api) and pass it as `new TMDB('your TMDB key')`. The page then uses only that one, never a shared one.
+
+**Anything else from TMDB**, such as people or trending films, comes from the plugin itself: `await tmdb.request('search/multi', { query: 'dune' })`. Keep the plugin in a variable for that, `const tmdb = new TMDB()`. It takes any path of the [TMDB API](https://developer.themoviedb.org/reference) that only reads, and returns the JSON as TMDB sends it. It uses the same key as a search. Other pages are not asked.
 
 **Your own plugins** are objects with an `id` and the methods that your service offers, such as `searchTracks(query)` or `searchMovies(query)`. See `MetadataPlugin` in the types. Pages exchange music from any plugin, but films and TV shows only from TMDB, and only if both pages use the TMDB plugin. What your own plugin returns for films and TV shows stays on the page.
 
@@ -180,7 +184,7 @@ Before you put this on a website, know that:
 unshare -rn bun scripts/check-browser.ts
 ```
 
-It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through nothing but a local tracker, then nothing but a local relay, and then a real broker, each with a small STUN server and fake TMDB answers. It checks searches between pages with and without each server, and that pages in different rooms, or without STUN, do not connect. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
+It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through nothing but a local tracker, then nothing but a local relay, and then a real broker, each with a small STUN server and fake TMDB answers. It checks searches between pages with and without each server, and that pages in different rooms, or without STUN, do not connect. It also checks that a page without a TMDB key moves past keys that TMDB refuses. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
 
 **Optional check between two networks:** `scripts/check-internet.ts` is one of two sides that meet through real public servers, each in its own Chromium. Each side passes once it has a film that only the other one knows, and then stays for up to a minute until the other one has its film too. Run both with the same room, method and servers, within the `--timeout` of whichever starts first. It prints no IP addresses. If it fails, it says whether the sides were never introduced, or were introduced but could not connect directly.
 
