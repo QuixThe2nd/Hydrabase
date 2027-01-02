@@ -59,11 +59,11 @@ const DetailPanel = ({ onClose, onTogglePlay, playingId, r, type }: { onClose: (
   const link = Object.values(r.external_urls ?? {}).map(address => webAddress(address)).find(Boolean)
   const isPlaying = playingId === r.id
   const artStyle = isArtist(r, type) ? { borderRadius: '50%' } : { borderRadius: 6 }
-  const previewUrl = isTrack(r, type) ? r.preview_url : undefined
+  const previewUrl = isTrack(r, type) ? webAddress(r.preview_url) : undefined
 
   return <div className="music-detail" style={{ ...panel(), display: 'flex', flexDirection: 'column', gap: 12, padding: '16px 18px', position: 'relative' }}>
     <div style={{ alignItems: 'flex-start', display: 'flex', gap: 14 }}>
-      <img alt={r.name} height={72} src={r.image_url} style={artStyle} width={72} />
+      <img alt={r.name} height={72} src={webAddress(r.image_url)} style={artStyle} width={72} />
       <div style={{ flex: 1 }}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>{r.name}</div>
         <div style={{ color: MUTED, fontSize: 12, marginTop: 3 }}>{getSubtitle(r, type)}</div>
@@ -103,8 +103,9 @@ const formatDuration = (ms: number): string => `${Math.floor(ms / 60000)}:${Stri
 const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { isPlaying: boolean; isSelected: boolean; onClick: () => void; onTogglePlay: (id: string, previewUrl: string) => void; r: SearchResult[keyof SearchResult]; type: Request['type'] }) => {
   const clickable = useClickable(onClick)
   const cellBase = { ...rawCellBase, background: isSelected ? `${SURF}cc` : 'transparent', outline: isSelected ? `2px solid ${TEXT}` : 'none', }
+  const previewUrl = isTrack(r, type) ? webAddress(r.preview_url) : undefined
   const cells: React.ReactNode[] = [
-    <td key="art" style={{ ...cellBase, padding: '6px 8px 6px 10px', width: 44 }}><img alt="" height={30} src={r.image_url} style={isArtist(r, type) ? { borderRadius: '50%', flexShrink: 0 } : { borderRadius: 3, flexShrink: 0 }} width={30} /></td>,
+    <td key="art" style={{ ...cellBase, padding: '6px 8px 6px 10px', width: 44 }}><img alt="" height={30} src={webAddress(r.image_url)} style={isArtist(r, type) ? { borderRadius: '50%', flexShrink: 0 } : { borderRadius: 3, flexShrink: 0 }} width={30} /></td>,
     <td key="name" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div></td>,
     <td className="music-tech" key="soul_id" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.soul_id}</div></td>,
     <td className="music-tech" key="confidence" style={{ ...cellBase, fontWeight: 600, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtPercent(r.confidence)}</div></td>,
@@ -116,7 +117,7 @@ const ResultRow = ({ isPlaying, isSelected, onClick, onTogglePlay, r, type }: { 
     <td key="album" style={{ ...cellBase, color: MUTED, maxWidth: 160 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.album}</div></td>,
     <td key="duration" style={{ ...cellBase, color: MUTED, whiteSpace: 'nowrap' }}>{formatDuration(r.duration_ms)}</td>,
     <td data-label="Popularity" key="popularity" style={{ ...cellBase, color: MUTED }}>{r.popularity}</td>,
-    <td key="actions" style={{ ...cellBase, paddingRight: 10, textAlign: 'right', width: 60 }}>{r.preview_url && <button className="fbtn" onClick={(e) => { e.stopPropagation(); onTogglePlay(r.id, r.preview_url) }} style={{ fontSize: 10, padding: '3px 6px' }}>{isPlaying ? '⏸' : '▶'}</button>}</td>
+    <td key="actions" style={{ ...cellBase, paddingRight: 10, textAlign: 'right', width: 60 }}>{previewUrl && <button className="fbtn" onClick={(e) => { e.stopPropagation(); onTogglePlay(r.id, previewUrl) }} style={{ fontSize: 10, padding: '3px 6px' }}>{isPlaying ? '⏸' : '▶'}</button>}</td>
   ])
   else if (isAlbum(r, type)) cells.push(...[
     <td key="artists" style={{ ...cellBase, color: MUTED, maxWidth: 160 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.artists.join(', ')}</div></td>,

@@ -115,6 +115,24 @@ describe('the preview of a track', () => {
   })
 })
 
+describe('the picture and preview of a music result', () => {
+  const shown = () => ({
+    pictures: [30, 72].map(size => app.element('img', props => props['width'] === size)?.['src']),
+    previews: app.text().match(/▶ Preview|▶/gu)?.length ?? 0,
+  })
+
+  it.each([['javascript', ':alert(1)'], ['data', ':image/svg+xml,<svg/>'], ['file', ':///etc/hostname'], ['https', '://'], ['', '/restart']])('are not loaded from %s%s', async (scheme, rest) => {
+    const address = `${scheme}${rest}`
+    await openDetails('/search/tracks', { ...track, image_url: address, preview_url: address })
+    expect(shown()).toEqual({ pictures: [undefined, undefined], previews: 0 })
+  })
+
+  it.each(['http://music.test/a', 'https://music.test/a'])('are loaded from %s', async (address) => {
+    await openDetails('/search/tracks', { ...track, image_url: address, preview_url: address })
+    expect(shown()).toEqual({ pictures: [address, address], previews: 2 })
+  })
+})
+
 it.each([
   ['tracks', track],
   ['albums', album],
