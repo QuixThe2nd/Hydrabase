@@ -2,6 +2,7 @@ import z from 'zod'
 
 import type { Account } from '../../crypto/Account'
 
+import { encode, fromHex, seal, toHex, unseal } from '../../crypto/seal'
 import { Address, type Profile, sign, verify } from './login'
 
 const Route = z.strictObject({ broker: Address, from: Address, id: z.uuid(), to: Address })
@@ -36,9 +37,6 @@ export interface Exchange {
 }
 
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' }
-const encode = (text: string) => new TextEncoder().encode(text)
-const toHex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-const fromHex = (hex: string) => Uint8Array.from(hex.match(/../gu) ?? [], byte => parseInt(byte, 16))
 
 /** C sees addresses and public keys but not ICE credentials or candidates. Bind the reply to the initiating key. */
 export const handshake = async (account: Account, route: Route, reply?: string): Promise<Exchange> => {
@@ -59,23 +57,5 @@ export const handshake = async (account: Account, route: Route, reply?: string):
   }
 }
 
-// The frame is the nonce, the tag and then the ciphertext. WebCrypto puts the tag last.
-const NONCE_BYTES = 12
-const TAG_BYTES = 16
-
-export const sealIce = async (key: CryptoKey, route: Route, input: unknown): Promise<string> => {
-  const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
-  const sealed = new Uint8Array(await crypto.subtle.encrypt({ additionalData: encode(JSON.stringify(context(route))), iv: nonce, name: 'AES-GCM' }, key, encode(JSON.stringify(input))))
-  const tagStart = sealed.length - TAG_BYTES
-  return btoa(String.fromCharCode(...nonce, ...sealed.subarray(tagStart), ...sealed.subarray(0, tagStart)))
-}
-
-export const openIce = async (key: CryptoKey, route: Route, body: string): Promise<unknown> => {
-  const bytes = Uint8Array.from(atob(body), char => char.charCodeAt(0))
-  const tagEnd = NONCE_BYTES + TAG_BYTES
-  const sealed = new Uint8Array(bytes.length - NONCE_BYTES)
-  sealed.set(bytes.subarray(tagEnd))
-  sealed.set(bytes.subarray(NONCE_BYTES, tagEnd), bytes.length - tagEnd)
-  const opened = await crypto.subtle.decrypt({ additionalData: encode(JSON.stringify(context(route))), iv: bytes.subarray(0, NONCE_BYTES), name: 'AES-GCM' }, key, sealed)
-  return JSON.parse(new TextDecoder().decode(opened))
-}
+export const sealIce = (key: CryptoKey, route: Route, input: unknown) => seal(key, context(route), input)
+export const openIce = (key: CryptoKey, route: Route, body: string) => unseal(key, context(route), body)

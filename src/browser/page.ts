@@ -30,23 +30,33 @@ export interface Hydrabase {
 }
 
 export interface HydrabaseOptions {
-  /** WebSocket URLs of Hydrabase nodes that introduce pages to each other. Without any, only this page is searched. */
+  /** WebSocket URLs of Hydrabase nodes that introduce pages to each other. Without any server of any kind, only this page is searched. */
   brokers?: string[]
   /** STUN and TURN servers. Without any, pages can rarely connect to each other. */
   iceServers?: RTCIceServer[]
   /** Gets everything that goes wrong without failing a search. Goes to the console by default. */
   onWarning?: (message: string) => void
   plugins: MetadataPlugin[]
-  /** Pages that name the same room at the same broker find each other. Required with `brokers`. */
+  /** WebSocket URLs of Nostr relays. Like `trackers`, and both work together. */
+  relays?: string[]
+  /** Pages that name the same room and share a server find each other. Required with `brokers`, `relays` and `trackers`. */
   room?: string
+  /** WebSocket URLs of public WebTorrent trackers, through which pages find each other without a Hydrabase node. They see the IP address of each visitor and the address of the website, but neither the name of the room nor what is said. */
+  trackers?: string[]
 }
 
-const BROKER_URL = /^wss?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/iu
+const SERVER_URL = /^wss?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/iu
 const Plugin = z.custom<MetadataPlugin>(plugin => z.looseObject({ id: z.string().min(1).max(64) }).safeParse(plugin).success, { message: 'A plugin needs an id of 1-64 characters' })
+/** Pages only meet if they spell a tracker or relay the same way. */
+const normalize = (url: string) => (URL.canParse(url) ? new URL(url).href : url).replace(/\/+$/u, '')
+const serverUrls = (server: string) => z.array(z.string().regex(SERVER_URL, { message: `A ${server} needs a ws:// or wss:// URL without a query` }))
+  .default([]).transform(urls => [...new Set(urls.map(normalize))])
 const Options = z.object({
-  brokers: z.array(z.string().regex(BROKER_URL, { message: 'A broker needs a ws:// or wss:// URL without a query' })).default([]),
+  brokers: serverUrls('broker'),
   plugins: z.array(Plugin).max(64).refine(plugins => new Set(plugins.map(({ id }) => id)).size === plugins.length, { message: 'Two plugins have the same id' }),
+  relays: serverUrls('relay'),
   room: RoomName.optional(),
+  trackers: serverUrls('tracker'),
 })
 
 const parse = <T>(schema: z.ZodType<T>, input: unknown): T => {
@@ -59,8 +69,9 @@ const warnInConsole = (message: string) => { globalThis.console.warn(`[Hydrabase
 
 /** A plain object instead of a class, because a website may print it, and the account holds a private key. */
 export const createPage = (options: HydrabaseOptions, openConnection: (iceServers: RTCIceServer[]) => RtcConnection): Hydrabase => {
-  const { brokers, plugins, room } = parse(Options, options)
-  if (brokers.length > 0 && room === undefined) throw new TypeError('Brokers only introduce pages that name a room')
+  const { brokers, plugins, relays, room, trackers } = parse(Options, options)
+  const hasServers = brokers.length + relays.length + trackers.length > 0
+  if (hasServers && room === undefined) throw new TypeError('Pages only find each other if they name a room')
   const { iceServers = [], onWarning = warnInConsole } = options
   // Later, so that a handler that throws is reported like any other error of the website, and breaks nothing here
   const warn = (message: string) => queueMicrotask(() => onWarning(message))
@@ -71,13 +82,15 @@ export const createPage = (options: HydrabaseOptions, openConnection: (iceServer
   const expiry = startFilmExpiry(store)
   const maySearchForAnyone = createLimit(MAX_SEARCHES_FOR_OTHERS_PER_MINUTE)
 
-  const joined = brokers.length === 0 || room === undefined ? undefined : joinRoom({
+  const joined = !hasServers || room === undefined ? undefined : joinRoom({
     account: new Account(generatePrivateKey()),
-    brokers: [...new Set(brokers.map(url => url.replace(/\/+$/u, '')))],
+    brokers,
     name: room,
     openConnection: () => openConnection(iceServers),
     plugins: plugins.map(({ id }) => id),
+    relays,
     toPeer: socket => new PagePeer(socket, store, metadata.installedPlugins, (type, query) => node.search(type, query, false), maySearchForAnyone),
+    trackers,
     warn,
   })
   if (joined) {

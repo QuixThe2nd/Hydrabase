@@ -4,16 +4,9 @@ import type { Account } from '../backend/crypto/Account'
 import type { RtcPeer } from '../backend/networking/rtc/Negotiation'
 
 import { clientLogin, type Profile } from '../backend/networking/rtc/login'
+import { type Line, ServerLink } from './ServerLink'
 
-const LOGIN_TIMEOUT_MS = 10_000
-/** Brokers ping every minute. */
-const MAX_SILENCE_MS = 150_000
-const MIN_DELAY_MS = 1_000
-const MAX_DELAY_MS = 60_000
-/** A connection that ends sooner counts as one more failure. */
-const STABLE_MS = 30_000
-
-interface BrokerEvents {
+export interface BrokerEvents {
   /** Returns whether the page wants to stay. */
   readonly onLogin: (broker: RtcPeer) => boolean
   readonly onLogout: (broker: RtcPeer) => void
@@ -33,104 +26,53 @@ const answer = (message: string): object | undefined => {
   } catch { return undefined }
 }
 
-const respond = (login: ReturnType<typeof clientLogin>, message: unknown) => {
-  try {
-    return typeof message === 'string' && login.respond(message)
-  } catch { return false }
-}
-
 /** Keeps a page logged in to one broker, for as long as it is open. */
 export class BrokerLink {
-  private failures = 0
-  private isClosed = false
-  private loggedInAt = 0
-  private peer: RtcPeer | undefined
-  private socket: undefined | WebSocket
-  private timer: ReturnType<typeof setTimeout> | undefined
+  private readonly link: ServerLink
 
   constructor(private readonly url: string, private readonly account: Account, private readonly profile: Profile, private readonly events: BrokerEvents) {
-    this.connect()
+    this.link = new ServerLink((line, waitAgain) => this.converse(line, waitAgain), () => events.onOutage())
   }
 
-  close() {
-    this.isClosed = true
-    this.disconnect()
-  }
+  close() { this.link.close() }
 
-  private accept(socket: WebSocket, address: Account['address']) {
-    const peer: RtcPeer = {
-      address,
-      socket: {
-        close: () => socket.close(),
-        rtcRole: 'broker',
-        send: text => { if (socket.readyState === WebSocket.OPEN) socket.send(text) },
-      },
-    }
-    if (!this.events.onLogin(peer)) {
-      this.fail()
-      return
-    }
-    this.peer = peer
-    this.loggedInAt = Date.now()
-    this.failAfter(MAX_SILENCE_MS)
-  }
-
-  private connect() {
+  private converse(line: Line, waitAgain: () => void) {
     const login = clientLogin(this.account, undefined, this.profile)
-    let socket: WebSocket
-    try {
-      socket = new WebSocket(`${this.url}/rtc/1/${this.account.address}/${login.nonce}`)
-    } catch { // For example ws:// on a page that came over HTTPS
-      this.fail()
-      return
-    }
-    this.socket = socket
-    this.failAfter(LOGIN_TIMEOUT_MS)
-    socket.addEventListener('close', () => { if (this.socket === socket) this.fail() })
-    socket.addEventListener('message', ({ data }: MessageEvent<unknown>) => { if (this.socket === socket) this.receive(socket, login, data) })
-  }
+    let peer: RtcPeer | undefined
 
-  private disconnect() {
-    clearTimeout(this.timer)
-    const { peer, socket } = this
-    this.peer = undefined
-    this.socket = undefined
-    socket?.close()
-    if (peer) this.events.onLogout(peer)
-  }
-
-  private fail() {
-    const hasWorked = this.peer && Date.now() - this.loggedInAt >= STABLE_MS
-    this.disconnect()
-    if (hasWorked) this.failures = 0
-    else if (++this.failures === 1) this.events.onOutage()
-    // Random, so that not all pages come back at once when a broker restarts
-    if (!this.isClosed) this.timer = setTimeout(() => this.connect(), Math.min(MIN_DELAY_MS * 2 ** this.failures, MAX_DELAY_MS) * (1 + Math.random()) / 2)
-  }
-
-  private failAfter(ms: number) {
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.fail(), ms)
-  }
-
-  private receive(socket: WebSocket, login: ReturnType<typeof clientLogin>, message: unknown) {
-    if (!this.peer) {
-      const response = respond(login, message)
+    const logIn = (message: unknown) => {
+      let response: boolean | string = false
+      try {
+        response = typeof message === 'string' && login.respond(message)
+      } catch { /* Whatever this server is, it is no broker */ }
       if (typeof response === 'string') {
-        socket.send(response)
-        this.failAfter(LOGIN_TIMEOUT_MS)
+        line.send(response)
+        waitAgain()
+        return
       }
-      else if (response && login.broker) this.accept(socket, login.broker)
-      else this.fail()
-      return
+      const broker: RtcPeer | undefined = response && login.broker ? { address: login.broker, socket: { close: line.fail, rtcRole: 'broker', send: line.send } } : undefined
+      if (broker && this.events.onLogin(broker)) {
+        peer = broker
+        line.ready()
+      } else line.fail()
     }
-    this.failAfter(MAX_SILENCE_MS)
-    if (typeof message !== 'string') return
-    if (message.startsWith('RTC1 ')) {
-      this.events.onSignal(this.peer, message)
-      return
+
+    return {
+      end: () => { if (peer) this.events.onLogout(peer) },
+      receive: (message: unknown) => {
+        if (!peer) {
+          logIn(message)
+          return
+        }
+        if (typeof message !== 'string') return
+        if (message.startsWith('RTC1 ')) {
+          this.events.onSignal(peer, message)
+          return
+        }
+        const reply = answer(message)
+        if (reply) line.send(JSON.stringify(reply))
+      },
+      url: `${this.url}/rtc/1/${this.account.address}/${login.nonce}`,
     }
-    const reply = answer(message)
-    if (reply) this.peer.socket.send(JSON.stringify(reply))
   }
 }

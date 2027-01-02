@@ -2,7 +2,7 @@ import type { RtcPeer } from './Negotiation'
 import type { Signal } from './signals'
 
 /** How many others a member is introduced to when it joins, and again when that many are no longer left. */
-const WANTED_LINKS = 4
+export const WANTED_LINKS = 4
 /** How many others a member can be introduced to, because newer ones need somebody too. */
 export const MAX_LINKS = 8
 const MAX_MEMBERS = 256

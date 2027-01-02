@@ -5,7 +5,8 @@ import type { RtcSocket } from '../backend/networking/rtc/RtcSocket'
 import type { PagePeer } from './PagePeer'
 
 import { Negotiation, type RtcPeer } from '../backend/networking/rtc/Negotiation'
-import { BrokerLink } from './BrokerLink'
+import { type BrokerEvents, BrokerLink } from './BrokerLink'
+import { PublicLinks } from './PublicLinks'
 
 type Address = Account['address']
 
@@ -16,7 +17,9 @@ interface RoomOptions {
   readonly openConnection: () => RtcConnection
   /** The IDs of the plugins, which directly connected pages get to know. */
   readonly plugins: string[]
+  readonly relays: string[]
   readonly toPeer: (socket: RtcSocket) => PagePeer
+  readonly trackers: string[]
   readonly warn: (message: string) => void
 }
 
@@ -37,19 +40,22 @@ const findObstacle = (openConnection: () => RtcConnection): string | undefined =
   }
 }
 
-const connect = ({ account, brokers, name, openConnection, plugins, toPeer, warn }: RoomOptions) => {
+const warnOnce = (warn: RoomOptions['warn']) => {
+  const reported = new Set<RoomProblem>()
+  return (problem: RoomProblem) => {
+    if (!reported.has(problem)) warn(PROBLEMS[problem])
+    reported.add(problem)
+  }
+}
+
+const connect = ({ account, brokers, name, openConnection, plugins, relays, toPeer, trackers, warn }: RoomOptions) => {
   const profile = { address: account.address, plugins, userAgent: 'Hydrabase/browser', username: 'Website' }
   const loggedIn = new Map<Address, RtcPeer>()
   const pages = new Map<Address, PagePeer>()
   const find = (address: Address) => pages.get(address) ?? loggedIn.get(address)
 
-  const reported = new Set<RoomProblem>()
-  const onProblem = (problem: RoomProblem) => {
-    if (!reported.has(problem)) warn(PROBLEMS[problem])
-    reported.add(problem)
-  }
   const peers = { get: find, has: (address: Address) => find(address) !== undefined, values: () => [...pages.values(), ...loggedIn.values()] }
-  const negotiation: Negotiation = new Negotiation(account, profile, { room: { name, onProblem } }, peers, openConnection, socket => {
+  const negotiation: Negotiation = new Negotiation(account, profile, { room: { name, onProblem: warnOnce(warn) } }, peers, openConnection, socket => {
     const page = toPeer(socket)
     if (find(page.address)) {
       socket.close()
@@ -63,8 +69,7 @@ const connect = ({ account, brokers, name, openConnection, plugins, toPeer, warn
     negotiation.connected(page)
   })
 
-  // Brokers learn no plugins, so that they never ask a page for films
-  const links = brokers.map(url => new BrokerLink(url, account, { ...profile, plugins: [] }, {
+  const createEvents = (problem: string): BrokerEvents => ({
     onLogin: broker => {
       if (find(broker.address)) return false
       loggedIn.set(broker.address, broker)
@@ -75,18 +80,23 @@ const connect = ({ account, brokers, name, openConnection, plugins, toPeer, warn
       loggedIn.delete(broker.address)
       negotiation.disconnected(broker)
     },
-    onOutage: () => warn(`Cannot log in to the broker ${url}. Results come from this page and the pages it is connected to. It keeps trying.`),
+    onOutage: () => warn(`${problem}. Results come from this page and the pages it is connected to. It keeps trying.`),
     onSignal: (broker, message) => negotiation.receive(broker, message),
-  }))
+  })
+  // Brokers learn no plugins, so that they never ask a page for films
+  const brokerLinks = brokers.map(url => new BrokerLink(url, account, { ...profile, plugins: [] }, createEvents(`Cannot log in to the broker ${url}`)))
+
+  const publicLinks = new PublicLinks({ createEvents, name, own: account.address, pages, relays, trackers })
+  publicLinks.open().catch((e: unknown) => warn(`This page uses no trackers and relays: ${e instanceof Error ? e.message : String(e)}`))
 
   const close = () => {
     negotiation.shutdown()
-    for (const link of links) link.close()
+    for (const link of [...brokerLinks, publicLinks]) link.close()
   }
   return { close, pages }
 }
 
-/** Connects the page directly to others in the same room, which the brokers introduce to it. Warns and returns nothing if the browser cannot do that. */
+/** Connects the page directly to others in the same room, which it finds through the servers. Warns and returns nothing if the browser cannot do that. */
 export const joinRoom = (options: RoomOptions) => {
   const obstacle = findObstacle(options.openConnection)
   if (!obstacle) return connect(options)
