@@ -78,6 +78,8 @@ const Evaluated = z.object({
   result: z.object({ value: z.unknown() }),
 })
 
+const KEY_CODES: Record<string, number> = { Enter: 13, Escape: 27, Tab: 9 }
+
 /** Opens a URL in a context of its own. `answer` stands in for every server that it asks over HTTP. */
 export const openTab = async ({ listeners, send }: Browser, url: string, answer: (url: URL) => Promise<Response> | Response) => {
   const { browserContextId } = z.object({ browserContextId: z.string() }).parse(await send('Target.createBrowserContext'))
@@ -108,5 +110,12 @@ export const openTab = async ({ listeners, send }: Browser, url: string, answer:
     assert(!exceptionDetails, exceptionDetails?.exception?.description ?? exceptionDetails?.text)
     return result.value
   }
-  return { evaluate, /** Whatever went to the console, and every error that nothing caught. */ logs }
+  /** Presses a key as a visitor does: a letter, or one of `KEY_CODES`. */
+  const press = async (key: string) => {
+    const text = key === 'Enter' ? '\r' : key
+    const event = { key, windowsVirtualKeyCode: KEY_CODES[key] ?? key.toUpperCase().charCodeAt(0) }
+    await send('Input.dispatchKeyEvent', text.length === 1 ? { ...event, text, type: 'keyDown' } : { ...event, type: 'rawKeyDown' }, sessionId)
+    await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' }, sessionId)
+  }
+  return { evaluate, /** Whatever went to the console, and every error that nothing caught. */ logs, press }
 }
