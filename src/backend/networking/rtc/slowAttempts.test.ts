@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'bun:test'
 
 import { Account, generatePrivateKey } from '../../crypto/Account'
+import { wire } from '../../testing/rtcPeers'
 import { createRoomNetwork } from '../../testing/rtcRoom'
 import { settle, until } from '../../testing/settle'
 import { describeIce } from './ice'
@@ -66,6 +67,30 @@ it.each([
   vi.advanceTimersByTime(1)
   expect(countPending()).toEqual([0, 0])
   expect(countDirect()).toEqual([0, 0])
+})
+
+it.each([
+  { giving: 0, side: 'offers' },
+  { giving: 1, side: 'answers' },
+])('tries again soon after the page that $side gave up, although the other one could not notice that by itself', async ({ giving }) => {
+  const { a, b, countDirect, countPending, pass, rtc, signals } = introduce({ isBlocked: true, signalMs: 1_000 })
+  await pass(SIGNALS)
+  expect(countPending()).toEqual([1, 1])
+  const [page, other] = giving === 0 ? [a, b] : [b, a]
+  page.connections[0]?.close()
+  await pass(1)
+  expect(countPending()).toEqual([0, 0])
+
+  rtc.isBlocked = false
+  const goodbye = signals.sent.at(-1)
+  vi.advanceTimersByTime(3_000)
+  await until(() => signals.sent.length === SIGNALS + 2)
+  // A server can bring up again what it passed on for the attempt before
+  if (goodbye) other.negotiation.receive(other.brokerPeer, wire(goodbye))
+  await pass(SIGNALS)
+  expect(countDirect()).toEqual([1, 1])
+  expect(rtc.openedCount).toBe(4)
+  expect([...a.problems, ...b.problems]).toEqual([])
 })
 
 it('gives a stranger no more time for anything but the next step, and no more than three attempts', async () => {

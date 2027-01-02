@@ -9,7 +9,7 @@ import { utf8Length } from '../../../utils/utf8Length'
 import { Introductions, type Room } from './Introductions'
 import { MAX_LINKS, Rooms } from './Rooms'
 import { RtcSocket } from './RtcSocket'
-import { checkHello, type Exchange, handshake, type Hello, openIce, reverse, type Route, sealIce, Signal } from './signals'
+import { checkHello, type Exchange, GOODBYE, handshake, type Hello, isGoodbye, openIce, reverse, type Route, sealIce, Signal } from './signals'
 
 /** A connected peer, as far as signalling through it or to it goes. */
 export interface RtcPeer { readonly address: Address; readonly socket: Pick<Socket, 'close' | 'rtcRole' | 'send'> }
@@ -189,7 +189,8 @@ export class Negotiation {
     if (!session.key) return
     const ice = await openIce(session.key, signal, signal.body)
     if (!ice || !this.isLive(session)) return
-    if (!session.isAnswering) {
+    if (isGoodbye(ice)) this.cancel(session)
+    else if (!session.isAnswering) {
       await session.socket?.accept(ice)
       this.advance(session, 'answer')
     } else if (!session.socket) {
@@ -223,6 +224,17 @@ export class Negotiation {
     if (isWatched || this.rooms.areLinked(peer, target)) send(target, signal)
   }
 
+  /** Ends a session that got nowhere, and tells the other side, which may not be able to notice by itself. */
+  private giveUp(session: Session) {
+    if (!this.isLive(session)) return
+    this.cancel(session)
+    const { broker, key, route } = session
+    if (!key) return
+    sealIce(key, route, GOODBYE).then(body => {
+      if (!this.stopped && this.peers.get(broker.address) === broker) send(broker, { ...route, body, kind: 'ice' })
+    }).catch(() => undefined)
+  }
+
   /** In a room others are strangers, so the limit counts the connections that are already open as well. */
   private isFull() {
     if (!this.introductions) return this.pending.size >= 4
@@ -236,7 +248,7 @@ export class Negotiation {
   /** Ends a session unless it gets further in time. */
   private limit(session: Session) {
     clearTimeout(session.deadline)
-    session.deadline = setTimeout(() => this.cancel(session), STEP_TIMEOUT_MS)
+    session.deadline = setTimeout(() => this.giveUp(session), STEP_TIMEOUT_MS)
   }
 
   /** Only the lower address offers, so that two sides never offer at the same time. */
@@ -255,7 +267,7 @@ export class Negotiation {
         return
       }
       session.socket = socket
-      socket.onClose(() => this.cancel(session))
+      socket.onClose(() => this.giveUp(session))
       socket.start(this.account, this.profile, () => {
         if (!this.isLive(session)) return
         this.pending.delete(route.to)
@@ -269,7 +281,7 @@ export class Negotiation {
       send(session.broker, { ...route, body, kind: 'ice' })
       this.advance(session, 'description')
     } catch {
-      this.cancel(session)
+      this.giveUp(session)
       warn('WARN:', 'RTC negotiation failed')
     }
   }
