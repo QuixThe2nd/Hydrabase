@@ -58,13 +58,19 @@ describe('searching in a web page', () => {
   })
 })
 
-it.each([['javascript', ':alert(1)'], ['', '/restart']])('films and their pictures never lead to %s%s', async (scheme, rest) => {
+it.each([
+  ['https://www.themoviedb.org/movie/550', true],
+  [['javascript', ':alert(1)'].join(''), false],
+  ['/restart', false],
+])('the link and the picture of a film may lead to %s: %p', async (address, isAllowed) => {
   const source = createDb()
-  const { element, run, search } = await openSearch(source)
+  const { click, element, run, search } = await openSearch(source)
   await search('fight')
-  await run(() => source.last().resolve([{ ...FILM, external_urls: { TMDB: scheme + rest }, image_url: scheme + rest }]))
-  expect(element('img', ({ src }) => src !== undefined)).toBeUndefined()
-  expect(element('a', ({ href }) => href !== undefined)).toBeUndefined()
+  await run(() => source.last().resolve([{ ...FILM, external_urls: { tmdb: address }, image_url: address }]))
+  await click('Fight Club')
+  expect(element('dl')).toBeDefined()
+  expect(element('img', ({ src }) => src === address) !== undefined).toBe(isAllowed)
+  expect(element('a', ({ href }) => href === address) !== undefined).toBe(isAllowed)
 })
 
 describe('a search in a web page that goes wrong', () => {
