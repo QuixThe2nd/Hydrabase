@@ -5,7 +5,7 @@ import type { SealedRoom } from './sealedRoom'
 import type { Conversation, Line } from './ServerLink'
 
 import { Address } from '../backend/networking/rtc/login'
-import { type RtcPeer, SIGNAL_PREFIX } from '../backend/networking/rtc/Negotiation'
+import { type RtcPeer, SIGNAL_PREFIX, STEP_TIMEOUT_MS } from '../backend/networking/rtc/Negotiation'
 import { MAX_LINKS, WANTED_LINKS } from '../backend/networking/rtc/Rooms'
 import { Signal } from '../backend/networking/rtc/signals'
 import { createLimit } from './limit'
@@ -21,8 +21,8 @@ const SEARCH_INTERVAL_MS = 60_000
 const ANSWER_CHANCE = 0.25
 /** For how long a page that was answered can stay silent before others get its place. */
 const ANSWER_TIMEOUT_MS = 15_000
-/** Longer than a negotiation takes. */
-const MEMBER_TIMEOUT_MS = 60_000
+/** Longer than a negotiation can go on without a signal: a description, a route, a channel and a proof. */
+const MEMBER_TIMEOUT_MS = 4 * STEP_TIMEOUT_MS + 10_000
 const MIN_COOLDOWN_MS = 60_000
 const MAX_COOLDOWN_MS = 3_600_000
 const MAX_HISTORY = 256

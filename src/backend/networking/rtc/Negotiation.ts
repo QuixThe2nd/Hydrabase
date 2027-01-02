@@ -39,7 +39,7 @@ type Step = 'answer' | 'channel' | 'description' | 'key' | 'offer' | 'route'
 
 export const SIGNAL_PREFIX = 'RTC1 '
 /** How long a session may take to get one step further. */
-const STEP_TIMEOUT_MS = 20_000
+export const STEP_TIMEOUT_MS = 20_000
 const send = (peer: RtcPeer, signal: Signal) => peer.socket.send(SIGNAL_PREFIX + JSON.stringify(signal))
 
 /** One owner per node. The broker matches explicit subscriptions and room members, and forwards control frames one hop only. */

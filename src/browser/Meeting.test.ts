@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, beforeEach, expect, it, spyOn, vi } from 'bun:test'
 
-import type { RtcPeer } from '../backend/networking/rtc/Negotiation'
 import type { History, PublicContext, PublicMethod } from './Meeting'
 
+import { type RtcPeer, STEP_TIMEOUT_MS } from '../backend/networking/rtc/Negotiation'
 import { settle, until } from '../backend/testing/settle'
 import { Meeting } from './Meeting'
 import { type SealedRoom, sealRoom } from './sealedRoom'
@@ -220,7 +220,7 @@ it('looks for others less and less often, and only for as long as it needs some'
   expect(sent).toHaveLength(count)
 })
 
-it('forgets a page that has gone silent, and waits longer each time before it meets that one again', async () => {
+it('forgets a page that has been silent for longer than a negotiation can be, and waits longer each time before it meets that one again', async () => {
   const history: History = new Map()
   const { calls, hear, signals } = open(address(1), history)
   const waits: number[] = []
@@ -233,7 +233,9 @@ it('forgets a page that has gone silent, and waits longer each time before it me
       if (signals.length === count) vi.advanceTimersByTime(60_000)
     }
     waits.push((Date.now() - before) / 60_000)
-    vi.advanceTimersByTime(60_000)
+    vi.advanceTimersByTime(4 * STEP_TIMEOUT_MS) // Describing itself, a route, a channel and a proof can each take so long without a signal
+    expect(signals.at(-1)).toEqual({ address: address(2), kind: 'available' })
+    vi.advanceTimersByTime(10_000)
     expect(signals.at(-1)).toEqual({ address: address(2), kind: 'left' })
     expect(calls.at(-1)).toEqual(['part', address(2)])
   }
@@ -247,10 +249,10 @@ it('meets a page again at once if it was connected to that one', async () => {
     await until(() => kinds(signals).join() === expected)
   }
   await listen('available')
-  vi.advanceTimersByTime(60_000)
+  vi.advanceTimersByTime(90_000)
   await listen('available,left,available')
   pages.add(address(2))
-  vi.advanceTimersByTime(60_000)
+  vi.advanceTimersByTime(90_000)
   pages.clear()
   await listen('available,left,available,left,available')
 })
