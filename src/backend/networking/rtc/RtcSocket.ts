@@ -1,11 +1,10 @@
-import type { DataChannel, PeerConnection } from 'node-datachannel'
-
 import z from 'zod'
 
 import type { Identity, Socket } from '../../../types/hydrabase'
 import type { Account } from '../../crypto/Account'
-import type { RtcOptions } from './options'
+import type { RtcConnection } from './connection'
 
+import { utf8Length } from '../../../utils/utf8Length'
 import { describeIce, type Ice, MAX_MESSAGE, remoteSdp } from './ice'
 import { accountIdentity, Profile, sign, verify } from './login'
 import { channelText, reverse, type Route } from './signals'
@@ -20,7 +19,6 @@ export class RtcSocket implements Socket {
     if (!this.verified) throw new Error('Unauthenticated RTC socket')
     return this.verified
   }
-  private readonly channel: DataChannel
   private closed = false
   private readonly closes: (() => void)[] = []
   private localFingerprint = ''
@@ -28,35 +26,34 @@ export class RtcSocket implements Socket {
   private remoteFingerprint = ''
   private verified?: Identity
 
-  constructor(private readonly pc: PeerConnection, private readonly route: Route, private readonly local: boolean) {
-    this.channel = pc.createDataChannel('hydrabase', { id: 0, negotiated: true, unordered: false })
-    this.channel.onClosed(this.close)
-    this.channel.onError(this.close)
-    pc.onDataChannel(this.close)
-    pc.onStateChange(state => {
-      if (['closed', 'disconnected', 'failed'].includes(state)) this.close()
-    })
+  constructor(private readonly connection: RtcConnection, private readonly route: Route, private readonly local: boolean) {
+    connection.onClose(() => this.close())
   }
 
-  static async create(options: RtcOptions, route: Route) {
-    // Platform-specific native prebuild: unsupported hosts must still run WS and uTP.
-    const rtc = await import('node-datachannel')
-    const pc = new rtc.PeerConnection('hydrabase', {
-      ...(options.loopbackOnly ? { bindAddress: '127.0.0.1' } : {}),
-      disableAutoNegotiation: true, disableFingerprintVerification: false,
-      enableIceTcp: false, iceServers: options.iceServers ?? [], maxMessageSize: MAX_MESSAGE,
-    })
-    try { return new RtcSocket(pc, route, Boolean(options.loopbackOnly)) }
-    catch (error) { pc.close(); throw error }
+  async accept(answer: unknown): Promise<void> {
+    await this.connection.accept(this.readRemote(answer, 'answer'))
   }
 
   readonly close = () => {
     if (this.closed) return
     this.closed = true
-    this.channel.close()
-    this.pc.close()
+    this.connection.close()
     for (const handler of this.closes.splice(0)) handler()
     this.messages.length = 0
+  }
+
+  /** What the other side needs to connect. Closes instead if this side has nothing that it could reach. */
+  async describe(offer?: unknown): Promise<Ice | undefined> {
+    const sdp = await this.connection.describe(offer === undefined ? undefined : this.readRemote(offer, 'offer'))
+    if (this.closed) return undefined
+    try {
+      const ice = describeIce(sdp, this.local)
+      this.localFingerprint = ice.fingerprint
+      return ice
+    } catch {
+      this.close()
+      return undefined
+    }
   }
 
   onClose(handler: () => void) { this.closes.push(handler) }
@@ -65,44 +62,29 @@ export class RtcSocket implements Socket {
   send(text: string) {
     if (this.closed) return
     try {
-      const bytes = Buffer.byteLength(text)
-      if (!this.channel.isOpen() || bytes > MAX_MESSAGE || bytes + this.channel.bufferedAmount() > MAX_MESSAGE * 2) this.close()
-      else this.channel.sendMessage(text)
+      const bytes = utf8Length(text)
+      if (!this.connection.isOpen() || bytes > MAX_MESSAGE || bytes + this.connection.buffered() > MAX_MESSAGE * 2) this.close()
+      else this.connection.send(text)
     } catch { this.close() }
   }
 
-  setRemote(input: unknown, type: 'answer' | 'offer') {
-    if (this.remoteFingerprint) throw new Error('Duplicate RTC description')
-    const sdp = remoteSdp(input, type, this.local)
-    this.remoteFingerprint = describeIce(sdp, this.local).fingerprint
-    this.pc.setRemoteDescription(sdp, type)
-  }
-
-  start(account: Account, own: Profile, publish: (ice: Ice) => void, accept: () => void, offer?: unknown) {
-    this.pc.onGatheringStateChange(state => {
-      if (this.closed || state !== 'complete' || this.localFingerprint) return
-      try {
-        const ice = describeIce(this.pc.localDescription()?.sdp ?? '', this.local)
-        this.localFingerprint = ice.fingerprint
-        publish(ice)
-      } catch { this.close() }
-    })
-    this.channel.onOpen(() => {
+  /** Call this before `describe`. `accept` runs once the other side has proved its account on this very channel. */
+  start(account: Account, own: Profile, accept: () => void) {
+    this.connection.onOpen(remoteFingerprint => {
       if (this.closed) return
       try {
-        const actual = this.pc.remoteFingerprint()
-        if (actual.algorithm !== 'sha-256' || actual.value !== this.remoteFingerprint || !this.localFingerprint) {
+        if (!remoteFingerprint || remoteFingerprint !== this.remoteFingerprint || !this.localFingerprint) {
           this.close()
           return
         }
         const profile = Profile.parse(own)
-        const text = channelText(this.route, this.localFingerprint, actual.value, profile)
+        const text = channelText(this.route, this.localFingerprint, remoteFingerprint, profile)
         this.send(JSON.stringify({ profile, signature: sign(account, text) }))
       } catch { this.close() }
     })
-    this.channel.onMessage(message => {
+    this.connection.onMessage(message => {
       if (this.closed) return
-      if (typeof message !== 'string' || Buffer.byteLength(message) > (this.verified ? MAX_MESSAGE : 16384)) {
+      if (typeof message !== 'string' || utf8Length(message) > (this.verified ? MAX_MESSAGE : 16384)) {
         this.close()
         return
       }
@@ -120,7 +102,12 @@ export class RtcSocket implements Socket {
         }
       } catch { this.close() }
     })
-    if (offer !== undefined) this.setRemote(offer, 'offer')
-    this.pc.setLocalDescription(offer === undefined ? 'offer' : 'answer')
+  }
+
+  private readRemote(input: unknown, type: 'answer' | 'offer'): string {
+    if (this.remoteFingerprint) throw new Error('Duplicate RTC description')
+    const sdp = remoteSdp(input, type, this.local)
+    this.remoteFingerprint = describeIce(sdp, this.local).fingerprint
+    return sdp
   }
 }

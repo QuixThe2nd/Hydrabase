@@ -1,6 +1,7 @@
 import type { Album, Artist, MetadataPlugin, Movie, Request, Response, Show, Track } from '../../types/hydrabase-schemas'
-import type { Repositories } from '../db'
+import type { SearchStore } from '../SearchStore'
 
+import { hash64 } from '../../utils/hash64'
 import { warn } from '../../utils/log'
 import { Trace } from '../../utils/trace'
 import { SafeMetadataPlugin } from './SafeMetadataPlugin'
@@ -56,7 +57,7 @@ export default class MetadataManager {
   public get installedPlugins(): SafeMetadataPlugin[] { return this.plugins }
   private readonly plugins: SafeMetadataPlugin[]
 
-  constructor(plugins: MetadataPlugin[], private readonly db: Repositories, private readonly soulIdCutoff: number) {
+  constructor(plugins: MetadataPlugin[], private readonly db: SearchStore, private readonly soulIdCutoff: number) {
     this.plugins = plugins.map(plugin => new SafeMetadataPlugin(plugin))
   }
 
@@ -174,7 +175,7 @@ export default class MetadataManager {
     return batches.flat().map(result => ({
       ...result,
       address: '0x0' as const,
-      soul_id: `soul_${Bun.hash(`${result.plugin_id}:${idPrefix}${result.id}`.slice(0, this.soulIdCutoff))}`,
+      soul_id: `soul_${hash64(`${result.plugin_id}:${idPrefix}${result.id}`.slice(0, this.soulIdCutoff))}`,
     }))
   }
 }

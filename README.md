@@ -123,6 +123,52 @@ unshare -rn /usr/bin/python3 -u scripts/check-webrtc.py
 
 The harness creates an unrouted bridge and three fresh namespaces. It uses virtual IPv4 host candidates with production ICE filtering, loopback dashboard control and fake TMDB. Before launching nodes it drops non-loopback TCP and UDP to A and B on 4545. It checks the listeners and drop counters, then verifies a B-only search over RTC after C exits. Append `--no-firewall` for the negative control: the namespaces remain isolated but all four inbound paths should work and the check must fail. This does not test NAT traversal or TURN.
 
+## Browser Library
+
+A website can search Hydrabase from the page itself, without a backend. You supply the metadata plugins, and every open page is a peer that also answers the other pages in its room.
+
+Hydrabase is not on npm. Run `bun install` and `bun run build-browser` in a checkout of this repository. That writes one ES module, `dist/browser/index.js`, with its types next to it. Serve that file, or add the checkout as a dependency and import `hydrabase/browser`:
+
+```js
+import { createHydrabase, TMDB } from 'hydrabase/browser'
+
+const db = await createHydrabase({
+  plugins: [new TMDB('your TMDB key')],
+  brokers: ['wss://broker.example'],
+  room: 'example-site',
+  iceServers: [{ urls: 'stun:stun.example:3478' }],
+})
+const films = await db.search('movies', 'dune')
+await db.close()
+```
+
+Importing the library does nothing until you call `createHydrabase`. Only `plugins` is required. Without `brokers`, a search covers just this page.
+
+- `db.search(type, query)` returns the results of your plugins, merged with those of connected pages. It waits up to 5 seconds for a page that does not answer. `type` is `movies`, `shows`, `tracks`, `artists`, `albums`, `artist.albums`, `artist.tracks` or `album.tracks`.
+- `db.peerCount` is the number of pages this one is connected to. It starts at 0, because `createHydrabase` does not wait for other pages.
+- `onWarning: message => {}` is an option that receives everything that goes wrong without failing a search, such as a broker that is down or a plugin that fails. By default, warnings go to the console.
+
+**Your own plugins** are objects with an `id` and the methods that your service offers, such as `searchTracks(query)` or `searchMovies(query)`. See `MetadataPlugin` in the types. Pages exchange music from any plugin, but films and TV shows only from TMDB, and only if both pages use the TMDB plugin. What your own plugin returns for films and TV shows stays on the page.
+
+**The broker** is a Hydrabase node newer than 0.1.11 that runs with `HYDRABASE_RTC_BROKER=true`. It introduces pages that name the same room, and they then connect to each other directly. Connected pages keep searching each other when the broker goes down. Pages served over HTTPS can only use `wss://`, so put a reverse proxy with TLS in front of the node. Brokers do not check who joins a room: anybody who knows its name can. A broker holds up to 256 pages per room and 1024 in total, and a page connects to at most 8 others.
+
+**ICE servers** are needed in practice, because browsers hide their local addresses. There is no default. STUN is enough for most visitors. Some networks need TURN, and so may visitors who share a router. Only public IPv4 addresses are used.
+
+Before you put this on a website, know that:
+
+- **Your TMDB key is public.** Every visitor can read any key that you pass to the library. Searches by other visitors also use it, at most 60 a minute per page.
+- **Visitors can see each other's IP address** when their pages connect directly, as well as each other's searches. Tell them if your privacy rules require it. The broker sees the IP address and room of each page, but not the searches.
+- **Results come from strangers.** Each one is checked for its format, and its links can only be `http` or `https`, but the text can be anything. Insert it as text, never as HTML.
+- Each page gets a new account, and keeps results in memory only. Both are gone when it closes.
+
+**Optional Linux check** (separate from `bun test`): with Chromium, `iproute2`, `nftables` and unprivileged user/network namespaces, run:
+
+```sh
+unshare -rn bun scripts/check-browser.ts
+```
+
+It opens the built library in three Chromium browsers, each behind its own NAT router, in a network that is not connected to any other. They meet through a real broker and a small STUN server, with fake TMDB answers. It checks searches between pages with and without the broker, and that pages in different rooms, or without STUN, do not connect. It does not cover TURN, `wss://`, other browsers or stricter kinds of NAT.
+
 ## API Documentation
 
 ### 1. Connection & Authentication

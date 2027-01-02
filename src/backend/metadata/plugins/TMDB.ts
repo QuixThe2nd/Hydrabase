@@ -1,9 +1,9 @@
-import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 
 import type { MetadataPlugin, Movie, Show } from '../../../types/hydrabase-schemas'
 
 import { warn } from '../../../utils/log'
+import { sleep } from '../../../utils/sleep'
 
 export const TMDB_PLUGIN_ID = 'TMDB'
 
@@ -187,7 +187,7 @@ export default class TMDB implements MetadataPlugin {
   private async waitForLimit(signal: AbortSignal): Promise<void> {
     const wait = this.blockedUntil - Date.now()
     if (wait > MAX_LIMIT_WAIT_MS) throw new Error(`TMDB is limiting requests (status 429) for another ${Math.ceil(wait / 1000)} s`)
-    if (wait > 0) await sleep(wait, undefined, { signal }).catch((e: unknown) => { throw this.toSafeError(e, signal) })
+    if (wait > 0) await sleep(wait, signal).catch((e: unknown) => { throw this.toSafeError(e, signal) })
   }
 }
 

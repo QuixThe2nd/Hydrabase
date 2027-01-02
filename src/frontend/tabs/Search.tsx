@@ -1,10 +1,34 @@
 import { type JSX, useState } from 'react'
 
-import type { Album, Artist, Props, Request, SearchResult, SearchResultsProps, Track } from '../../types/hydrabase-schemas'
+import type { Album, Artist, Request, SearchHistoryEntry, SearchResult, Track } from '../../types/hydrabase-schemas'
 
 import { BORD, confColor, MUTED, panel, SURF, TEXT } from '../theme'
 import { fmtCount, fmtFound, fmtPercent, webAddress } from '../utils'
 import { FilmNotice, FilmResults } from './FilmResults'
+
+type Props = SearchResultsProps & {
+  onClearHistory: () => void
+  onHistorySelect: (entry: SearchHistoryEntry) => void
+  onRemoveHistory: (entry: SearchHistoryEntry, e: React.MouseEvent) => void
+  onSearch: () => void
+  searchError: null | string
+  searchHistory: SearchHistoryEntry[]
+  searchQuery: string
+  setSearchQuery: (q: string) => void
+  setSearchResults: (searchResults: null | unknown[]) => void
+  setSearchType: (t: Request['type']) => void
+  setShowHistory: (show: boolean) => void
+  showHistory: boolean
+}
+
+interface SearchResultsProps {
+  onTogglePlay: (id: string, previewUrl: string) => void
+  playingId: null | string
+  searchElapsed: null | number
+  searchLoading: boolean
+  searchResults: null | unknown[]
+  searchType: Request['type']
+}
 
 const isFilmType = (type: Request['type']) => type === 'movies' || type === 'shows'
 

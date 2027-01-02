@@ -4,11 +4,12 @@ import type { Identity } from '../../../types/hydrabase'
 import type { Account } from '../../crypto/Account'
 
 import { Trace } from '../../../utils/trace'
+import { utf8Length } from '../../../utils/utf8Length'
 import { Signature } from '../../crypto/Signature'
-import { IdentitySchema } from '../../protocol/HIP1_Identity'
+import { profileFields } from '../../protocol/HIP1_Identity/profile'
 
 export const Address = z.string().regex(/^0x[0-9a-f]{40}$/u).transform(address => address as Account['address'])
-export const Profile = z.lazy(() => IdentitySchema.omit({ hostname: true }).extend({ address: Address, userAgent: z.string().max(128) }).strict())
+export const Profile = z.strictObject({ ...profileFields, address: Address, userAgent: z.string().max(128) })
 export type Profile = z.infer<typeof Profile>
 export const accountIdentity = (profile: Profile): Identity => ({ ...profile, bio: profile.bio, hostname: `${profile.address}:0` })
 /** Where to log in to the RTC broker, and as whom. */
@@ -35,8 +36,16 @@ const Login = z.strictObject({ profile: Profile, signature: z.string().max(8192)
 const challengeText = (broker: string, user: string, nonce: string, challenge: string) => JSON.stringify(['Hydrabase RTC broker', broker, user, nonce, challenge])
 const loginText = (broker: string, nonce: string, challenge: string, profile: Profile) => JSON.stringify(['Hydrabase RTC login', broker, nonce, challenge, profile])
 
-export const clientLogin = (account: Account, broker: string, own: Profile) => {
+/** The account that signed a proof, whatever the text says. */
+const readSigner = (proof: string) => {
+  const { message, recoverSigner } = Signature.fromString(proof)
+  return Address.parse(recoverSigner(message))
+}
+
+/** Without a `known` address, `broker` is whoever signed the challenge. Then only TLS shows that it is the right one. */
+export const clientLogin = (account: Account, known: Account['address'] | undefined, own: Profile) => {
   const nonce = crypto.randomUUID()
+  let broker: Account['address'] | undefined
   let expected: 'accepted' | 'challenge' | 'ready' = 'challenge'
   /** Returns the answer, whether the login is complete, or `false` if the broker may not say this now. */
   const respond = (message: string) => {
@@ -45,14 +54,16 @@ export const clientLogin = (account: Account, broker: string, own: Profile) => {
       expected = 'ready'
       return message === ACCEPTED && CONFIRMED
     }
-    if (Buffer.byteLength(message) > 4096) return false
+    if (utf8Length(message) > 4096) return false
     const { challenge, signature } = Challenge.parse(JSON.parse(message))
-    if (!verify(broker, challengeText(broker, account.address, nonce, challenge), signature)) return false
+    const address = known ?? readSigner(signature)
+    if (!verify(address, challengeText(address, account.address, nonce, challenge), signature)) return false
+    broker = address
     expected = 'accepted'
     const profile = Profile.parse(own)
-    return JSON.stringify({ profile, signature: sign(account, loginText(broker, nonce, challenge, profile)) })
+    return JSON.stringify({ profile, signature: sign(account, loginText(address, nonce, challenge, profile)) })
   }
-  return { nonce, respond }
+  return { get broker() { return broker }, nonce, respond }
 }
 
 export class BrokerLogin {
@@ -68,7 +79,7 @@ export class BrokerLogin {
   /** Returns the answer to the proof, then who has logged in once the node confirms that, or `undefined` if the node may not say this now. */
   respond(message: string): Identity | string | undefined {
     if (this.proven) return message === CONFIRMED ? this.proven : undefined
-    if (Buffer.byteLength(message) > 16384) return undefined
+    if (utf8Length(message) > 16384) return undefined
     const { profile, signature } = Login.parse(JSON.parse(message))
     if (profile.address !== this.address || !verify(this.address, loginText(this.account.address, this.nonce, this.challenge, profile), signature)) return undefined
     this.proven = accountIdentity(profile)

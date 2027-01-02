@@ -138,20 +138,6 @@ export interface PendingRequest<T extends Request['type']> {
   timeout: ReturnType<typeof setTimeout>
 }
 
-export type Props = SearchResultsProps & {
-  onClearHistory: () => void
-  onHistorySelect: (entry: SearchHistoryEntry) => void
-  onRemoveHistory: (entry: SearchHistoryEntry, e: React.MouseEvent) => void
-  onSearch: () => void
-  searchError: null | string
-  searchHistory: SearchHistoryEntry[]
-  searchQuery: string
-  setSearchQuery: (q: string) => void
-  setSearchResults: (searchResults: null | unknown[]) => void
-  setSearchType: (t: Request['type']) => void
-  setShowHistory: (show: boolean) => void
-  showHistory: boolean
-}
 export type Request = z.infer<typeof RequestSchema>
 export type Response<T extends keyof SearchResult = keyof SearchResult> = SearchResult[T][]
 
@@ -172,15 +158,6 @@ export interface SearchResult {
   movies: Movie
   shows: Show
   tracks: Track
-}
-
-export interface SearchResultsProps {
-  onTogglePlay: (id: string, previewUrl: string) => void
-  playingId: null | string
-  searchElapsed: null | number
-  searchLoading: boolean
-  searchResults: null | unknown[]
-  searchType: Request['type']
 }
 export type Show = z.infer<typeof ShowSearchResultSchema>
 export type Track = z.infer<typeof TrackSearchResultSchema>

@@ -12,19 +12,19 @@ import type { MessageBatch, MessagePacket } from './protocol/HIP2_Messaging'
 
 // @ts-expect-error: This is supported by bun
 import VERSION from '../../VERSION' with { type: 'text' }
-import { isFilmSearch } from '../types/hydrabase-schemas'
 import { formatUptime, logContext, truncateAddress, warn } from '../utils/log'
 import { Trace } from '../utils/trace'
 import { BRANCH } from './branch'
 import { buildFailureNotice, ConnectionFailures } from './ConnectionFailures'
 import { authenticatedPeers, normalizeHostname } from './networking/authenticatedPeers'
 import { Negotiation } from './networking/rtc/Negotiation'
+import { openNodeConnection } from './networking/rtc/nodeConnection'
 import { isAllowedPeer, isPeerHostname } from './networking/utils'
 import { Peer } from './Peer'
 import { PeerDialer } from './PeerDialer'
 import { PeerMap } from './PeerMap'
 import { PeerMessages } from './PeerMessages'
-import { type OwnAnswers, searchPeers } from './peerSearch'
+import { canAskPeers, type OwnAnswers, searchPeers } from './peerSearch'
 import { USER_AGENT } from './protocol/HIP1_Identity'
 import { Reconnects } from './Reconnects'
 import { RuntimeSettingsManager } from './RuntimeSettingsManager'
@@ -102,7 +102,7 @@ export default class PeerManager {
     const broker = rtcOptions.via ? { hostname: rtcOptions.via, profile } : undefined
     this.dialer = new PeerDialer(account, this.knownPeers, metadataManager, nodeConfig, this.peers, utpSocket, broker)
     this.messages = new PeerMessages(account, this.peers)
-    this.rtc = new Negotiation(account, profile, rtcOptions, this.peers, socket => {
+    this.rtc = new Negotiation(account, profile, rtcOptions, this.peers, () => openNodeConnection(rtcOptions), socket => {
       const trace = Trace.start('Authenticated RTC peer')
       if (this.addSocket(socket, trace)) trace.success()
     })
@@ -141,7 +141,7 @@ export default class PeerManager {
 
   /** Whether a search has to go through the peers. Music searches always do, even without any peer. */
   public canAsk(type: Request['type']): boolean {
-    return !isFilmSearch(type) || this.peers.connected.some(({ exchangesFilms }) => exchangesFilms)
+    return canAskPeers(this.peers.connected, type)
   }
 
   /**

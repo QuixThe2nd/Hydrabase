@@ -1,10 +1,10 @@
 import { sql } from 'drizzle-orm'
-import { Parser } from 'expr-eval'
 
 import type { DB } from '..'
 import type { PeerStats, PluginAccuracy } from '../../../types/hydrabase'
 import type { MetadataPlugin } from '../../../types/hydrabase-schemas'
 
+import { scorePlugins } from '../../scoring'
 import { isSameList } from '../storedList'
 
 /** Details that stay the same for an ID, unlike popularity, followers, genres and links. Old albums may lack some, which are loaded as empty values. */
@@ -25,8 +25,6 @@ const COMPARISONS = {
     sameDetails: sql`local.name = peer.name AND local.album = peer.album AND local.duration_ms = peer.duration_ms`,
   },
 }
-
-const avg = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0) / numbers.length
 
 export class PeerRepository {
   constructor(private readonly db: DB, private pluginConfidenceFormula: string) {}
@@ -106,27 +104,12 @@ export class PeerRepository {
   }
 
   getHistoricConfidence(address: `0x${string}`, installedPlugins: MetadataPlugin[]): number {
-    const rows = [
+    const accuracies = [
       ...this.getMatchStats('tracks',  address),
       ...this.getMatchStats('artists', address),
       ...this.getMatchStats('albums',  address),
     ]
-
-    const merged: Record<string, { match: number; mismatch: number }> = {}
-    for (const { match, mismatch, plugin_id } of rows) {
-      if (!merged[plugin_id]) merged[plugin_id] = { match: 0, mismatch: 0 }
-      merged[plugin_id].match    += match
-      merged[plugin_id].mismatch += mismatch
-    }
-
-    const installedPluginIds = new Set(installedPlugins.map(p => p.id))
-    const scores = Object.entries(merged)
-      .filter(([pluginId]) => installedPluginIds.has(pluginId))
-      .map(([, { match, mismatch }]) =>
-        Parser.evaluate(this.pluginConfidenceFormula, { x: match, y: mismatch })
-      )
-
-    return scores.length > 0 ? avg(scores) : 0
+    return scorePlugins(this.pluginConfidenceFormula, accuracies, new Set(installedPlugins.map(p => p.id)))
   }
 
   getLifetimeStats(address: `0x${string}`): { lifetimeDL: number; lifetimeUL: number } {

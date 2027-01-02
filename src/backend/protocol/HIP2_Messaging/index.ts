@@ -3,9 +3,8 @@ import z from 'zod'
 import type { RuntimeConfigUpdate } from '../../../types/hydrabase'
 import type { Trace } from '../../../utils/trace'
 import type { Peer } from '../../Peer'
-import type { RequestManager } from '../../RequestManager'
 
-import { MessageEnvelopeSchema, type Request, RequestSchema, type Response, ResponseSchema } from '../../../types/hydrabase-schemas'
+import { MessageEnvelopeSchema, RequestSchema, ResponseSchema } from '../../../types/hydrabase-schemas'
 import { AnnouncedHostnamesSchema, AnnounceSchema } from '../HIP3_AnnouncePeers'
 
 const PeerStatsRequestSchema = z.object({ address: z.string().regex(/^0x/iu).transform(v => v as `0x${string}`) })
@@ -126,20 +125,7 @@ type Message<T extends keyof typeof MessageSchemas = keyof typeof MessageSchemas
 type MessageType = keyof typeof MessageSchemas
 
 export class HIP2_Messaging {
-  public readonly send = {
-    request: async <T extends Request['type']>(request: Request & { type: T }, trace: Trace): Promise<Response<T>> => {
-      const { nonce, promise } = this.requestManager.register<T>()
-      trace.step(`[HIP2] Sending request ${nonce} to peer ${this.peer.username} ${this.peer.address}`)
-      this.peer.send({ nonce, request }, trace)
-      const results = await promise
-      if (!results) return []
-      trace.step(`[HIP2] Received ${results.length} results from ${this.peer.username} ${this.peer.address}`)
-      return results
-    },
-    response: <T extends Request['type']>(response: Response<T>, nonce: number, trace: Trace) => this.peer.send({ nonce, response }, trace)
-  }
-
-  constructor(private readonly peer: Peer, private readonly requestManager: RequestManager) {}
+  constructor(private readonly peer: Peer) {}
 
   static readonly identifyType = (result: Record<string, unknown>): MessageType | null => 'request' in result ? 'request'
     : 'response' in result ? 'response'

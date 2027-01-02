@@ -1,7 +1,7 @@
 import { error } from '../utils/log'
 import { createLiveConfig } from './config'
 import { releasePortLeases } from './networking/upnp'
-import { startNode } from './Node'
+import { startNode } from './startNode'
 import { initTelemetry } from './telemetry'
 
 process.on('unhandledRejection', (err) => error('ERROR:', '[MAIN] Unhandled rejection', {err}))

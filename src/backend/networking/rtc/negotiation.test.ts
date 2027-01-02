@@ -2,19 +2,8 @@ import { afterEach, expect, it, vi } from 'bun:test'
 
 import { Account, generatePrivateKey } from '../../crypto/Account'
 import { closeTestNodes, createApiClient, createRemotePeer, createTestNode } from '../../testing/peerManager'
-import { handshake, type Signal } from './signals'
-
-const wire = (signal: Signal) => `RTC1 ${JSON.stringify(signal)}`
-const remote = (name: string, role: 'broker' | 'client') => {
-  const peer = createRemotePeer(name)
-  const signals: Signal[] = []
-  const { send } = peer.socket
-  Object.assign(peer.socket, { rtcRole: role, send(text: string) {
-    if (text.startsWith('RTC1 ')) signals.push(JSON.parse(text.slice(5)))
-    else send(text)
-  } })
-  return { ...peer, signals }
-}
+import { remote, wire } from '../../testing/rtcPeers'
+import { handshake } from './signals'
 
 afterEach(async () => {
   vi.useRealTimers()
@@ -63,30 +52,30 @@ it('drops stale and replayed sessions, releases silent attempts and cancels pend
   const b = createTestNode({ rtc: { peers: [author.address] } })
   const broker = remote('Broker', 'broker')
   await b.connect(broker)
-  const start = () => {
+  const start = async () => {
     const route = { broker: broker.socket.identity.address, from: author.address, id: crypto.randomUUID(), to: b.address }
-    return wire(handshake(author, route).hello)
+    return wire((await handshake(author, route)).hello)
   }
-  const stale = start()
+  const stale = await start()
   vi.advanceTimersByTime(31000)
   broker.sendText(stale)
   expect(b.peerManager.rtc.pendingCount).toBe(0)
-  const fresh = start()
+  const fresh = await start()
   broker.sendText(fresh)
   expect(b.peerManager.rtc.pendingCount).toBe(1)
   vi.advanceTimersByTime(20001)
   expect(b.peerManager.rtc.pendingCount).toBe(0)
   broker.sendText(fresh)
   expect(b.peerManager.rtc.pendingCount).toBe(0)
-  broker.sendText(start())
+  broker.sendText(await start())
   expect(b.peerManager.rtc.pendingCount).toBe(1)
   broker.socket.close()
   expect(b.peerManager.rtc.pendingCount).toBe(0)
   const replacement = remote('Broker', 'broker')
   await b.connect(replacement)
-  broker.sendText(start())
+  broker.sendText(await start())
   expect(b.peerManager.rtc.pendingCount).toBe(0)
-  replacement.sendText(start())
+  replacement.sendText(await start())
   expect(b.peerManager.rtc.pendingCount).toBe(1)
   b.peerManager.rtc.shutdown()
   expect(b.peerManager.rtc.pendingCount).toBe(0)

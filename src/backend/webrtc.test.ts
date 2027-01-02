@@ -11,7 +11,7 @@ afterEach(async () => {
 
 const key = () => {
   const secret = generatePrivateKey()
-  return { address: new Account(secret).address, secret: secret.toString('hex') }
+  return { address: new Account(secret).address, secret: Buffer.from(secret).toString('hex') }
 }
 
 it('two outbound-only nodes exchange a unique film over RTC after their broker exits', async () => {
