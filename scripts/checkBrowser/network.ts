@@ -2,17 +2,18 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
+import { atEnd } from './cleanUp'
+
 /** Shaped like a public address, but this network is not connected to any other. */
 export const PUBLIC_IP = '11.0.0.100'
 const STUN_PORT = 3478
 export const STUN = `stun:${PUBLIC_IP}:${STUN_PORT}`
 
-const cleanups: (() => unknown)[] = []
-export const atEnd = (cleanup: () => unknown) => { cleanups.push(cleanup) }
-export const cleanUp = async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() }
+/** What to put before a command, so that it runs in that network. */
+const enter = (network: number) => ['nsenter', '--target', String(network), '--net']
 
 const run = async (command: string, network = process.pid) => {
-  const child = Bun.spawn(['nsenter', '--target', String(network), '--net', 'sh', '-ec', command], { stderr: 'inherit', stdout: 'ignore' })
+  const child = Bun.spawn([...enter(network), 'sh', '-ec', command], { stderr: 'inherit', stdout: 'ignore' })
   assert.equal(await child.exited, 0, command)
 }
 
@@ -35,7 +36,7 @@ export const startInternet = async () => {
     ip link set lan up`)
 }
 
-/** A private network behind a router that, like those at home, lets nothing in that was not asked for. */
+/** A private network behind a router that, like those at home, lets nothing in that was not asked for. Returns what to put before a command that runs there. */
 export const createHome = async (id: number) => {
   const [home, router] = await Promise.all([createNetwork(), createNetwork()])
   await run(`
@@ -57,7 +58,7 @@ export const createHome = async (id: number) => {
     ip addr add 192.168.${id}.2/24 dev eth0
     ip link set eth0 up
     ip route add default via 192.168.${id}.1`, home)
-  return home
+  return enter(home)
 }
 
 const COOKIE = 0x2112a442

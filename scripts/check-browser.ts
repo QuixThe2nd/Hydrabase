@@ -2,19 +2,18 @@
 // Proves the built library in real browsers. Each is behind a router of its own, as visitors are, and browsers hide their
 // local addresses, so pages can only connect with the help of STUN. The public-shaped addresses never leave this unrouted network.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import * as z from 'zod'
 
 import type { HydrabaseOptions } from '../src/browser/page'
 
 import { getConnections } from '../src/backend/testing/dashboardApi'
-import { answerGenres, FIGHT_CLUB, page as toResults } from '../src/backend/testing/fakeTMDB'
 import { startRelay, startTracker } from '../src/backend/testing/publicServers'
 import { runNode, stopAll } from '../src/backend/testing/runNode'
 import { buildBrowserLibrary } from '../src/browser/build'
-import { getVersion, openTab, startBrowser } from './checkBrowser/chromium'
-import { cleanUp, PUBLIC_IP, startInternet, startStun, STUN } from './checkBrowser/network'
+import { type Browser, getVersion, startBrowser } from './checkBrowser/chromium'
+import { cleanUp } from './checkBrowser/cleanUp'
+import { createHome, PUBLIC_IP, startInternet, startStun, STUN } from './checkBrowser/network'
+import { openPage as openWebsite } from './checkBrowser/page'
 
 const BROKER_PORT = 4545
 const BROKER = `ws://${PUBLIC_IP}:${BROKER_PORT}`
@@ -31,48 +30,14 @@ const until = async (what: string, isDone: () => Promise<boolean>) => {
   }
 }
 
-// Nothing that evaluates text as code, which strict websites forbid
-const CSP = `default-src 'none'; script-src 'self'; connect-src https://api.themoviedb.org ws://${PUBLIC_IP}:*`
-
-/** Opens a website with the built library. Its TMDB knows only these films. */
-const openPage = async (browser: Awaited<ReturnType<typeof startBrowser>>, films: number[]) => {
-  const library = await readFile(join(LIBRARY, 'index.js'), 'utf8')
-  let searches = 0
-  const { evaluate, logs } = await openTab(browser, 'http://localhost/', url => {
-    if (url.href === 'http://localhost/') return new Response('<!doctype html><title>Films</title>', { headers: { 'content-security-policy': CSP, 'content-type': 'text/html' } })
-    if (url.href === 'http://localhost/hydrabase.js') return new Response(library, { headers: { 'content-type': 'text/javascript' } })
-    if (url.origin !== 'https://api.themoviedb.org') return new Response(null, { status: 404 })
-    if (url.pathname.startsWith('/3/genre/')) return answerGenres(url)
-    searches++
-    return Response.json(toResults(films.map(id => ({ ...FIGHT_CLUB, id }))))
-  })
-  assert.deepEqual(await evaluate(`(async () => {
-    const before = new Set(Reflect.ownKeys(window))
-    const library = await import('/hydrabase.js')
-    const added = Reflect.ownKeys(window).filter(name => !before.has(name)).map(String)
-    Object.assign(window, { library, warnings: [] })
-    return added
-  })()`), [], 'The import changed the page')
-
+const openPage = async (browser: Browser, id: number) => {
+  const { join, queries, search, ...page } = await openWebsite(browser, { films: [{ id }], library: LIBRARY, servers: [`ws://${PUBLIC_IP}:*`] })
   return {
-    countSearches: () => searches,
-    join: (room: string, options: Omit<HydrabaseOptions, 'onWarning' | 'plugins' | 'room'> = { brokers: [BROKER] }) => evaluate(`(async () => {
-      warnings.length = 0
-      window.db = await library.createHydrabase({
-        ...${JSON.stringify({ iceServers: [{ urls: STUN }], ...options })},
-        onWarning: warning => { warnings.push(warning) },
-        plugins: [new library.TMDB('0123456789abcdef0123456789abcdef')],
-        room: '${room}',
-      })
-    })()`),
-    leave: () => evaluate('db.close()'),
-    logs,
-    peerCount: async () => z.number().parse(await evaluate('db.peerCount')),
+    ...page,
+    countSearches: () => queries.length,
+    join: (room: string, options: Omit<HydrabaseOptions, 'onWarning' | 'plugins' | 'room'> = { brokers: [BROKER] }) => join(room, { iceServers: [{ urls: STUN }], ...options }),
     /** The TMDB IDs of what it finds, each with whether another page sent it. */
-    search: async (query: string) => z.array(z.object({ address: z.string(), id: z.string() }))
-      .parse(await evaluate(`db.search('movies', '${query}')`))
-      .map(({ address, id }) => `${id} ${address === '0x0' ? 'own' : 'received'}`).sort(),
-    warnings: async () => z.array(z.string()).parse(await evaluate('warnings')),
+    search: async (query: string) => (await search(query)).map(({ id, isReceived }) => `${id} ${isReceived ? 'received' : 'own'}`).sort(),
   }
 }
 type Page = Awaited<ReturnType<typeof openPage>>
@@ -175,9 +140,9 @@ const check = async () => {
   await startStun()
   await buildBrowserLibrary(LIBRARY)
   const open = async (id: number) => {
-    const browser = await startBrowser(id)
+    const browser = await startBrowser(process.argv[2], await createHome(id))
     if (id === 1) report(await getVersion(browser))
-    return openPage(browser, [id])
+    return openPage(browser, id)
   }
   const [alice, bob, other] = await Promise.all([open(1), open(2), open(3)])
   const pages = [alice, bob, other] as const

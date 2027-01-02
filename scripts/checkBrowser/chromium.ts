@@ -2,14 +2,13 @@ import type { Readable, Writable } from 'node:stream'
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as z from 'zod'
 
-import { atEnd, createHome } from './network'
-
-const CHROMIUM = process.argv[2] ?? 'chromium'
+import { atEnd } from './cleanUp'
 
 const Message = z.object({
   error: z.object({ message: z.string() }).optional(),
@@ -21,10 +20,11 @@ const Message = z.object({
 })
 type Listener = (method: string, params: unknown) => void
 
-/** Speaks the DevTools protocol over pipes, because no port of a browser can be reached from this network. */
+/** Speaks the DevTools protocol over pipes, because no port of a browser can be reached from another network. */
 const connect = (input: Writable, output: Readable) => {
   const pending = new Map<number, PromiseWithResolvers<unknown>>()
   const listeners = new Map<string, Listener>()
+  let hasEnded = false
   let lastId = 0
   let unread = ''
   output.setEncoding('utf8')
@@ -39,7 +39,13 @@ const connect = (input: Writable, output: Readable) => {
       if (id !== undefined) pending.delete(id)
     }
   })
+  output.once('close', () => {
+    hasEnded = true
+    for (const { reject } of pending.values()) reject(new Error('Chromium has ended'))
+  })
+  input.on('error', () => undefined) // It has ended, which the other pipe says too
   const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) => {
+    if (hasEnded) return Promise.reject(new Error('Chromium has ended'))
     const answer = Promise.withResolvers<unknown>()
     pending.set(++lastId, answer)
     input.write(`${JSON.stringify({ id: lastId, method, params, sessionId })}\0`)
@@ -47,20 +53,19 @@ const connect = (input: Writable, output: Readable) => {
   }
   return { listeners, send }
 }
-type Browser = ReturnType<typeof connect>
+export type Browser = ReturnType<typeof connect>
 
-/** Starts a browser in a home of its own. */
-export const startBrowser = async (id: number): Promise<Browser> => {
-  const home = await createHome(id)
+/** `enter` goes before the command, and can bring the browser into another network. */
+export const startBrowser = async (chromium = 'chromium', enter: string[] = []): Promise<Browser> => {
   const profile = await mkdtemp(join(tmpdir(), 'hydrabase-chromium-'))
-  const child = spawn('nsenter', [
-    '--target', String(home), '--net', CHROMIUM, '--headless=new', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
-  ], { env: { ...process.env, HOME: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+  atEnd(() => rm(profile, { force: true, maxRetries: 5, recursive: true }))
+  const [command = chromium, ...args] = [...enter, chromium, '--headless=new', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe', `--user-data-dir=${profile}`]
+  const child = spawn(command, args, { env: { ...process.env, HOME: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   const exited = new Promise(resolve => { child.once('exit', resolve) })
+  await once(child, 'spawn') // Throws if there is no such program
   atEnd(async () => {
     child.kill('SIGKILL')
     await exited
-    await rm(profile, { force: true, maxRetries: 5, recursive: true })
   })
   return connect(child.stdio[3] as Writable, child.stdio[4] as Readable)
 }
